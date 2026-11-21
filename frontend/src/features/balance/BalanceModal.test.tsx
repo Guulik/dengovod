@@ -1,0 +1,139 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BalanceModal } from './BalanceModal'
+import { useFinancialDateRefresh } from '../../api/useFinancialDateRefresh'
+import { currentSession, installSessionIsolation } from '../../api/session'
+import { queryKeys } from '../../api/hooks'
+import { useAuthStore } from '../../stores/authStore'
+import { useUIStore } from '../../stores/uiStore'
+import { deferred, userA, userB } from '../../test/fixtures'
+
+const balanceData = (amount: number, asOf = new Date().toISOString()) => ({
+  needs_balance_review: false,
+  computed_balance: { amount, currency: 'RUB' },
+  anchor: { id: userA.id, amount: { amount: 2000000, currency: 'RUB' }, anchored_at: '2026-11-30T08:00:00Z' },
+  as_of: asOf,
+})
+let client: QueryClient
+let stop: () => void
+const tick = async (milliseconds = 1) => { await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds) }) }
+const input = () => screen.getByRole('textbox', { name: /Новый баланс/ })
+
+function FinanceScreen() {
+  useFinancialDateRefresh()
+  return <BalanceModal />
+}
+function SessionScreen() {
+  const sessionId = useAuthStore((state) => state.sessionId)
+  return <FinanceScreen key={sessionId} />
+}
+const show = () => render(<QueryClientProvider client={client}><SessionScreen /></QueryClientProvider>)
+
+beforeEach(() => {
+  vi.useFakeTimers().setSystemTime(new Date('2026-11-30T20:59:59.000Z'))
+  useAuthStore.getState().setAuth('A', userA)
+  useUIStore.getState().setBalanceOpen(true)
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } })
+  stop = installSessionIsolation(client)
+})
+afterEach(() => {
+  cleanup()
+  stop()
+  client.clear()
+  useAuthStore.getState().logout()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+describe('balance reconciliation draft', () => {
+  it.each(['focus', 'midnight'])('preserves entered money during a real %s refetch and initializes a reopened modal from the latest balance', async (trigger) => {
+    let reads = 0
+    const latestAmount = trigger === 'focus' ? 2000000 : 1860000
+    vi.stubGlobal('fetch', vi.fn(() => {
+      reads++
+      return Promise.resolve(Response.json(balanceData(reads === 1 ? 2000000 : latestAmount)))
+    }))
+    show()
+    await tick()
+    expect(input()).toHaveValue('20000')
+    const key = queryKeys.balance(currentSession().sessionId)
+    const originalAsOf = client.getQueryData<{ as_of: string }>(key)?.as_of
+    fireEvent.change(input(), { target: { value: '12345,67' } })
+    if (trigger === 'focus') act(() => window.dispatchEvent(new Event('focus')))
+    await tick(trigger === 'focus' ? 10 : 1000)
+    await tick()
+    expect(reads).toBe(2)
+    expect(client.getQueryData<{ as_of: string }>(key)?.as_of).not.toBe(originalAsOf)
+    expect(client.getQueryData<{ computed_balance: { amount: number } }>(key)?.computed_balance.amount).toBe(latestAmount)
+    expect(input()).toHaveValue('12345,67')
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    act(() => useUIStore.getState().setBalanceOpen(true))
+    expect(input()).toHaveValue(trigger === 'focus' ? '20000' : '18600')
+  })
+
+  it('initializes an untouched field when the first balance arrives after opening', async () => {
+    const response = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn(() => response.promise))
+    show()
+    expect(input()).toHaveValue('')
+    await act(async () => { response.resolve(Response.json(balanceData(2000000))); await response.promise })
+    await tick()
+    expect(input()).toHaveValue('20000')
+  })
+
+  it('keeps input started before the first response, including clearing the field, until the modal closes', async () => {
+    const response = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn(() => response.promise))
+    show()
+    fireEvent.change(input(), { target: { value: '7890' } })
+    fireEvent.change(input(), { target: { value: '' } })
+    await act(async () => { response.resolve(Response.json(balanceData(2000000))); await response.promise })
+    await tick()
+    expect(input()).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    act(() => useUIStore.getState().setBalanceOpen(true))
+    expect(input()).toHaveValue('20000')
+  })
+
+  it('discards a closed draft before a late initial response arrives', async () => {
+    const response = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn(() => response.promise))
+    show()
+    fireEvent.change(input(), { target: { value: '7890' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    await act(async () => { response.resolve(Response.json(balanceData(2000000))); await response.promise })
+    await tick()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    act(() => useUIStore.getState().setBalanceOpen(true))
+    expect(input()).toHaveValue('20000')
+  })
+
+  it('resets the draft across profiles and ignores a late first response from the old session', async () => {
+    const oldResponse = deferred<Response>()
+    let oldSignal: AbortSignal | null | undefined
+    vi.stubGlobal('fetch', vi.fn((_url: string, options: RequestInit) => {
+      if ((options.headers as Record<string, string>).Authorization === 'Bearer A') {
+        oldSignal = options.signal
+        return oldResponse.promise
+      }
+      return Promise.resolve(Response.json(balanceData(700000)))
+    }))
+    show()
+    fireEvent.change(input(), { target: { value: '12345' } })
+    act(() => useAuthStore.getState().setAuth('B', userB))
+    expect(oldSignal?.aborted).toBe(true)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    act(() => useUIStore.getState().setBalanceOpen(true))
+    await tick()
+    expect(input()).toHaveValue('7000')
+    fireEvent.change(input(), { target: { value: '8888' } })
+    await act(async () => { oldResponse.resolve(Response.json(balanceData(2000000))); await oldResponse.promise })
+    await tick()
+    expect(input()).toHaveValue('8888')
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    act(() => useUIStore.getState().setBalanceOpen(true))
+    expect(input()).toHaveValue('7000')
+  })
+})
