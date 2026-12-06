@@ -1,6 +1,16 @@
 # DV-8: независимая e2e-приёмка
 
-Дата: 2026-11-21, Europe/Moscow. Источник ожиданий — APPROVED `docs/delivery/DV-8.md`. Итог: **новые DV-8 10/10 PASS**, затем **полный набор 44/44 PASS** (22 desktop + 22 mobile; без ошибок, flaky и пропусков). Проверенная production-база: backend `c6383e6`, frontend/HEAD `88e479b`; новые QA-файлы — в рабочей копии.
+Обновлено: **2026-12-06**, Europe/Moscow. Прогоны выполнены **2026-11-21**; сохранённый итог проверен после возобновления работы. Источник ожиданий — APPROVED `docs/delivery/DV-8.md`. Окончательный результат: **50/50 PASS** (25 desktop + 25 mobile), 0 ошибок, flaky и пропусков. Проверенная production-база: backend `c6383e6`, frontend/HEAD **`0942a45`** после исправления черновика сверки; текущий HEAD совпадает. Ранее новые DV-8 дали 10/10 PASS и полный набор 44/44 PASS на `88e479b`.
+
+## Дополнение P2: черновик сверки при автоматическом refetch
+
+После принятого полного прогона 44/44 добавлен `frontend/e2e/dv8-balance-draft.spec.ts`: **6 новых проверок**, focus/pageshow/browser midnight в desktop и mobile. После BalanceModal fix `0942a45` адресный запуск дал **6/6 PASS**, затем полный запуск — **50/50 PASS**. Эти результаты проверены по отдельным сохранённым HTML-отчётам; 44 старых PASS не выдаются за результат нового набора.
+
+Каждый сценарий открывает сверку с настоящим остатком 20000 ₽, вводит черновик `13456,78`, вызывает реальный GET `/balance` соответствующим сигналом и проверяет **тот же computed_balance при новом as_of**, сохраняя черновик. Затем отдельный реальный API-клиент изменяет якорь этого тестового профиля на 21000 ₽; pageshow вызывает ещё один настоящий GET, readonly-пояснение уже показывает 21000 ₽, а ввод остаётся `13456,78`. После «Отмена» и нового открытия поле должно содержать актуальные 21000 ₽. В midnight-сценарии меняются только часы браузера, сервер работает в реальном времени; финансовое списание при смене серверного дня не заявляется. Mobile midnight дополнительно выполняется на 320px.
+
+`npm run test:e2e:typecheck` — PASS. `npx playwright test --list e2e/dv8-balance-draft.spec.ts` — PASS, 6 проверок. Выполнены адресный `$env:E2E_BROWSER_CHANNEL='chrome'; npx playwright test e2e/dv8-balance-draft.spec.ts` и полный `$env:E2E_BROWSER_CHANNEL='chrome'; npx playwright test`. API-ответы не подменяются, production-код QA не меняется.
+
+Полный процесс успел завершиться до перерыва. При возобновлении 2026-12-06 проверены текущий HEAD `0942a45`, время изменения нового spec (2026-11-21 11:46:18) и сохранённый полный HTML report (2026-11-21 11:50:12). Его embedded ZIP содержит `total=50, expected=50, unexpected=0, flaky=0, skipped=0, ok=true, errors=[]`; проекты desktop=25, mobile-390=25. `.last-run.json` содержит `status=passed`, `failedTests=[]`. Повторный уже зелёный прогон без изменения production/spec не запускался.
 
 ## Стенд и границы доказательства
 
@@ -30,8 +40,12 @@ Desktop использует 1440×1000. Mobile стартует в 390×844; в
 - `$env:E2E_BROWSER_CHANNEL='chrome'; npx playwright test e2e/dv8-day-cost.spec.ts e2e/dv8-rollover.spec.ts` — **10/10 PASS**, exit 0, `10 passed (29.1s)`. Начало 11:38:57 MSK, duration HTML report 29112.798 мс. Адресный HTML сохранён отдельно до полного запуска.
 - `npm run lint` — PASS после окончательных изменений QA-кода.
 - `$env:E2E_BROWSER_CHANNEL='chrome'; npx playwright test` — **44/44 PASS**, exit 0, `44 passed (1.7m)`. Начало 11:39:54 MSK, duration HTML report **102965.052 мс**. DV-8 day-cost 6/6; DV-8 rollover 4/4; прежние 34/34 — без изменения ожиданий.
-- Независимо прочитаны ZIP внутри обоих HTML-отчётов: targeted `total=10, expected=10`, full `total=44, expected=44`; в обоих `unexpected=0, flaky=0, skipped=0, ok=true, errors=[]`. Последний `.last-run.json`: `status=passed`, `failedTests=[]`.
+- Независимо прочитаны ZIP первоначальных HTML-отчётов: targeted `total=10, expected=10`, прежний full `total=44, expected=44`; в обоих `unexpected=0, flaky=0, skipped=0, ok=true, errors=[]`. Прежний full позже заменён окончательным отчётом 50/50.
 - Полный запуск использовал SQLite `%TEMP%/dengovod-e2e-F0EP00/test.sqlite`; после teardown каталог отсутствует. Backend и frontend production-сборки успешны. Live 5173/8080 и пользовательская БД не использовались.
+- После BalanceModal fix: `$env:E2E_BROWSER_CHANNEL='chrome'; npx playwright test e2e/dv8-balance-draft.spec.ts` — **6/6 PASS**, exit 0, `6 passed (16.8s)`. Начало **2026-11-21 11:47:46 MSK**, duration отдельного HTML report **16763.304 мс**, 0 ошибок/flaky/пропусков.
+- Окончательный `$env:E2E_BROWSER_CHANNEL='chrome'; npx playwright test` на `0942a45` — **50/50 PASS** по сохранённому полному HTML report и `.last-run.json`. Начало **2026-11-21 11:48:27 MSK**, duration **104187.510 мс (104.2 с)**. По файлам: calendar-midnight 2/2; balance-draft 6/6; day-cost 6/6; rollover 4/4; plan-fact 12/12; regression 10/10; salary 6/6; session-mutation 2/2; visual 2/2.
+- `npm run lint` — PASS при окончательном запуске с новым balance-draft spec.
+- Окончательный запуск использовал SQLite `%TEMP%/dengovod-e2e-IfdbUB/test.sqlite`; при проверке 2026-12-06 каталог отсутствует. Число 50 подтверждено embedded ZIP, а не одним флагом passed адресного запуска.
 
 ## Артефакты
 
@@ -39,6 +53,7 @@ Desktop использует 1440×1000. Mobile стартует в 390×844; в
 
 - Полный HTML report: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\report\index.html`.
 - Адресный DV-8 HTML report: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\dv8-targeted-report\index.html`.
+- Адресный balance-draft HTML report 6/6: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\dv8-balance-draft-targeted-report\index.html`.
 - Редактор в viewport 390px, текущая стоимость 1000 ₽: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\visual\dv8-editor-390.png`.
 - Текущий остаток 17600 ₽ в viewport 390px: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\visual\dv8-balance-390.png`.
 - Редактор в viewport 320px, текущая стоимость 700 ₽: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\visual\dv8-editor-320.png`.
@@ -51,6 +66,7 @@ Desktop использует 1440×1000. Mobile стартует в 390×844; в
 - `frontend/e2e/dv8-helpers.ts`.
 - `frontend/e2e/dv8-day-cost.spec.ts`.
 - `frontend/e2e/dv8-rollover.spec.ts`.
+- Дополнение P2: `frontend/e2e/dv8-balance-draft.spec.ts`.
 - `docs/qa/dv8-e2e-report.md`.
 
 Production src/backend, delivery-документы, Playwright config/package, ветки и git-состояние QA не изменены. Блокирующих дефектов в покрытых браузерных сценариях не обнаружено. Финансовый переход серверного дня и реальный сон ОС не покрываются этим e2e; их нельзя выводить из успешного browser clock/DOM focus. Независимые Go/API fake Now и component tests остаются необходимой частью общей приёмки, итоговое решение о поставке принимает техлид.
