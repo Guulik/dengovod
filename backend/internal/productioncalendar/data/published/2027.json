@@ -1,0 +1,25 @@
+{
+  "country": "RU",
+  "year": 2027,
+  "status": "VERIFIED",
+  "source": {
+    "name": "XMLCalendar",
+    "url": "https://raw.githubusercontent.com/xmlcalendar/data/master/ru/2027/calendar.xml",
+    "retrieved_at": "2026-12-06T13:07:58.503438Z",
+    "source_date": "2026-09-30",
+    "sha256": "0477d82967468c8f1948a791209acde120dbea6814ddf5fc63869eade6be2598"
+  },
+  "normalizer_version": 1,
+  "revision": "sha256:6ff5da630f4c1fcd4183baa6b5e064c0c8a76aa4f77c27bca0e14742b91a2c4e",
+  "verification": {
+    "source_sha256": "0477d82967468c8f1948a791209acde120dbea6814ddf5fc63869eade6be2598",
+    "verified_by": "backend reviewer; approved by techlead 2026-12-06",
+    "verified_at": "2026-12-06T13:10:51.2862586Z",
+    "references": [
+      "https://pravo.ppt.ru/postanovlenie/pravitelstvo/n-1187-354781",
+      "https://www.sechenov.ru/pressroom/publications/prikaz-minzdravsotsrazvitiya-rossii-ot-13-avgusta-2009-g-n-588n-g-moskva2/",
+      "https://www.consultant.ru/document/cons_doc_LAW_34683/86287a710c97a09cdcebbbf1434ea8ee3f5cdf50/",
+      "https://www.consultant.ru/document/cons_doc_LAW_34683/98ef2900507766e70ff29c0b9d8e2353ea80a1cf/"
+    ]
+  }
+}

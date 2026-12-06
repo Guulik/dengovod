@@ -1,0 +1,15 @@
+{
+  "country": "RU",
+  "year": 2024,
+  "status": "CANDIDATE",
+  "source": {
+    "name": "XMLCalendar",
+    "url": "https://raw.githubusercontent.com/xmlcalendar/data/master/ru/2024/calendar.xml",
+    "retrieved_at": "2026-12-06T13:07:36.3660966Z",
+    "source_date": "2023-09-30",
+    "sha256": "1959230340ff75d3186126fe8140b3ca5aef981aa078113270affc7e7683d548"
+  },
+  "normalizer_version": 1,
+  "revision": "sha256:0cbbef0253a4059de5816ddc0f28499d7427729a108362c11eb0dc59f58113a9",
+  "verification": null
+}

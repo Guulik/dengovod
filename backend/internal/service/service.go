@@ -8,16 +8,33 @@ import (
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 	"github.com/alshatilov/dengovod/backend/internal/domain/repository"
+	"github.com/alshatilov/dengovod/backend/internal/productioncalendar"
 	"github.com/google/uuid"
 )
 
 type App struct {
-	store repository.Store
-	Now   func() time.Time
+	store     repository.Store
+	Now       func() time.Time
+	calendars productioncalendar.Provider
 }
 
-func New(store repository.Store) *App {
-	return &App{store: store, Now: func() time.Time { return time.Now().UTC() }}
+type Option func(*App)
+
+func WithProductionCalendar(provider productioncalendar.Provider) Option {
+	return func(app *App) { app.calendars = provider }
+}
+func New(store repository.Store, options ...Option) *App {
+	app := &App{store: store, Now: func() time.Time { return time.Now().UTC() }, calendars: productioncalendar.Embedded()}
+	for _, option := range options {
+		option(app)
+	}
+	return app
+}
+func (a *App) ProductionCalendarYears(ctx context.Context) ([]int, error) {
+	return a.calendars.Years(ctx)
+}
+func (a *App) ProductionCalendar(ctx context.Context, year int) (productioncalendar.Calendar, error) {
+	return a.calendars.Year(ctx, year)
 }
 
 func (a *App) Login(ctx context.Context, login string) (domain.User, string, error) {
