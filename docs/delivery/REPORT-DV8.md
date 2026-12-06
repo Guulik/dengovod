@@ -16,7 +16,7 @@
 - 88 frontend unit/component tests, сборка, lint и e2e typecheck.
 - 50 независимых e2e: 25 desktop и 25 mobile, включая редактор стоимости дня, приоритет повторного сохранения, ноль, reload, реальные API refresh и черновик сверки. Финансовая смена серверного дня проверяется Go fake Now; browser clock проверяет запросы и интерфейс, а не перевод реальных серверных часов.
 - Backend production и QA review: No findings. Frontend review нашёл P2 с черновиком, после исправления `0942a45` — No findings.
-- Итоговый GitHub CI [47651615202](https://github.com/Guulik/dengovod/actions/runs/47651615202) на3792125 прошёл backend с race detector, frontend и50e2e. PR10 слит06.12.2026 вmain, merge4f7fceb57be89570a8a0a5bdb3e293276b2790c6; issue8 закрыт.
+- Итоговый GitHub CI [47651615202](https://github.com/Guulik/dengovod/actions/runs/47651615202) на `3792125` прошёл backend с race detector, frontend и 50 e2e. PR #10 слит 06.12.2026 в main, merge `4f7fceb57be89570a8a0a5bdb3e293276b2790c6`; issue #8 закрыт. Контрольный [CI main47651899556](https://github.com/Guulik/dengovod/actions/runs/47651899556) также завершился success.
 
 Подробные команды и доказательства: [business report](../qa/dv8-business-report.md), [e2e report](../qa/dv8-e2e-report.md). Проверки выполнялись с временными базами; реальные данные пользователя не использовались. До локального обновления сохранён SQLite-backup `backend/data/dengovod.before-DV8-20261121-114453.db`.
 
