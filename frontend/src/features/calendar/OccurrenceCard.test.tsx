@@ -6,11 +6,22 @@ import { occurrenceFixture, deferred, userA } from '../../test/fixtures'
 import { useAuthStore } from '../../stores/authStore'
 import { useUIStore } from '../../stores/uiStore'
 import { today } from '../../lib/dates'
+import { queryKeys } from '../../api/hooks'
+import { currentSession } from '../../api/session'
 
 let client: QueryClient
 beforeEach(() => { useAuthStore.getState().setAuth('A', userA); client = new QueryClient({ defaultOptions: { mutations: { retry: false } } }) })
 afterEach(() => { client.clear(); useAuthStore.getState().logout(); vi.unstubAllGlobals(); vi.useRealTimers() })
 describe('actions target a single occurrence', () => {
+  it('names a preserved salary fact from its own category snapshot without loading its series', () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    client.setQueryData(queryKeys.categories(currentSession().sessionId), { categories: [{ id: occurrenceFixture.event_id, name: 'Другое имя', kind: 'INCOME', is_default: true, system_code: 'SALARY' }] })
+    render(<QueryClientProvider client={client}><OccurrenceCard occurrence={{ ...occurrenceFixture, category_id: occurrenceFixture.event_id, comment: '', status: 'CONFIRMED', series_deleted: true }} /></QueryClientProvider>)
+    expect(screen.getByText('Зарплата', { exact: true })).toBeInTheDocument()
+    expect(screen.getByText(/Серия удалена/)).toBeInTheDocument()
+    expect(fetchMock.mock.calls.every(([url]) => !(url as string).includes('/events'))).toBe(true)
+  })
   it('captures now at confirmation after midnight and retries the same instant for an existing occurrence', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-11-30T20:59:00.000Z'))
     const occurrence = { ...occurrenceFixture, occurrence_date: '2026-11-30' }

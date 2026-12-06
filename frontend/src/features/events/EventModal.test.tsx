@@ -8,6 +8,7 @@ import { installSessionIsolation, currentSession } from '../../api/session'
 import { queryKeys } from '../../api/hooks'
 import { deferred, eventFixture, occurrenceFixture, userA } from '../../test/fixtures'
 import { today } from '../../lib/dates'
+import { productionCalendarFixture } from '../../test/productionCalendarFixture'
 
 let client: QueryClient
 let stop: () => void
@@ -17,6 +18,8 @@ beforeEach(() => {
   stop = installSessionIsolation(client)
   client.setQueryData(queryKeys.events(currentSession().sessionId), { events: [] })
   client.setQueryData(queryKeys.categories(currentSession().sessionId), { categories: [{ id: eventFixture.id, name: 'Зарплата', kind: 'INCOME', is_default: true, system_code: 'SALARY' }] })
+  client.setQueryData(queryKeys.productionCalendarYears(currentSession().sessionId), { available_years: [2024, 2025, 2026] })
+  client.setQueryData(queryKeys.productionCalendar(currentSession().sessionId, 2026), productionCalendarFixture(2026))
   useUIStore.getState().setSelectedDate(today())
   useUIStore.getState().openEvent()
 })
@@ -24,6 +27,33 @@ afterEach(() => { stop(); client.clear(); useAuthStore.getState().logout(); vi.u
 const show = () => render(<QueryClientProvider client={client}><EventModal /></QueryClientProvider>)
 
 describe('event entry and first occurrence confirmation', () => {
+  it('saves manual salary money with an unavailable calendar and leaves its comment empty', async () => {
+    const fetchMock = vi.fn((url: string, init: RequestInit) => {
+      if (url.includes('/production-calendar')) return Promise.resolve(Response.json({ error: { code: 'PRODUCTION_CALENDAR_YEAR_UNAVAILABLE', message: 'Нет календаря' } }, { status: 404 }))
+      if (init.method === 'POST') {
+        const body = JSON.parse(init.body as string)
+        return Promise.resolve(Response.json({ ...eventFixture, ...body }))
+      }
+      return Promise.resolve(Response.json(url.includes('/categories') ? { categories: [] } : { events: [] }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    show()
+    fireEvent.click(screen.getByLabelText('Доход'))
+    fireEvent.change(screen.getByLabelText('Категория'), { target: { value: eventFixture.id } })
+    fireEvent.change(screen.getByLabelText('Сумма, ₽'), { target: { value: '12345,67' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Калькулятор зарплаты' }))
+    fireEvent.change(screen.getByLabelText('Расчётный месяц'), { target: { value: '2100-01' } })
+    await waitFor(() => expect(screen.getByText(/Проверенный календарь на 2100 год недоступен/)).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Применить к сумме' })).toBeDisabled()
+    const form = screen.getByRole('button', { name: 'Сохранить' }).closest('form')!
+    expect(form.checkValidity()).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const posts = fetchMock.mock.calls.filter(([, init]) => init.method === 'POST')
+    expect(posts).toHaveLength(1)
+    expect(posts[0][0]).toBe('/api/v1/events')
+    expect(JSON.parse(posts[0][1].body as string)).toMatchObject({ amount: { amount: 1234567, currency: 'RUB' }, comment: '', kind: 'INCOME' })
+  })
   it.each(['save after midnight', 'POST crosses midnight'])('materializes now before POST and preserves the same instant on retry: %s', async (scenario) => {
     const before = '2026-11-30T20:59:00.000Z'
     const after = '2026-11-30T21:01:00.000Z'
@@ -71,20 +101,21 @@ describe('event entry and first occurrence confirmation', () => {
     show()
     fireEvent.click(screen.getByLabelText('Доход'))
     fireEvent.change(screen.getByLabelText('Категория'), { target: { value: eventFixture.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Калькулятор зарплаты' }))
     const date = screen.getByLabelText('Дата начала')
     const paymentDate = '2026-11-10'
     fireEvent.change(date, { target: { value: paymentDate } })
     fireEvent.change(screen.getByLabelText('Сумма, ₽'), { target: { value: '123' } })
     fireEvent.change(screen.getByLabelText('Оклад за полный месяц, ₽'), { target: { value: '100000' } })
-    fireEvent.change(screen.getByLabelText('Расчётный месяц'), { target: { value: '2026-04' } })
-    fireEvent.change(screen.getByLabelText('Отработано календарных дней'), { target: { value: '15' } })
+    fireEvent.change(screen.getByLabelText('Расчётный месяц'), { target: { value: '2026-01' } })
+    fireEvent.change(screen.getByLabelText('Отработано рабочих дней'), { target: { value: '10' } })
     expect(screen.getByLabelText('Сумма, ₽')).toHaveValue('123')
     fireEvent.click(screen.getByRole('button', { name: 'Применить к сумме' }))
-    expect(screen.getByLabelText('Сумма, ₽')).toHaveValue('50000')
+    expect(screen.getByLabelText('Сумма, ₽')).toHaveValue('66666,67')
     expect(date).toHaveValue(paymentDate)
     fireEvent.change(screen.getByLabelText('Сумма, ₽'), { target: { value: '48000,55' } })
     expect(screen.getByLabelText('Сумма, ₽')).toHaveValue('48000,55')
-    fireEvent.change(screen.getByLabelText('Отработано календарных дней'), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText('Отработано рабочих дней'), { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: 'Применить к сумме' }))
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
     await waitFor(() => expect(screen.getByText('Введите положительную сумму в допустимом диапазоне')).toBeInTheDocument())

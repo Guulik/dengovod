@@ -7,6 +7,7 @@ import {
 import { apiNoContent, apiRequest } from './client'
 import { useAuthStore } from '../stores/authStore'
 import { assertCurrentSession, isCurrentSession, type Session } from './session'
+import { productionCalendarSchemaForYear, productionCalendarYearsSchema } from './productionCalendar'
 
 export const queryKeys = {
   session: (sessionId: number) => ['private', sessionId] as const,
@@ -16,6 +17,8 @@ export const queryKeys = {
   categories: (sessionId: number) => ['private', sessionId, 'categories'] as const,
   settings: (sessionId: number) => ['private', sessionId, 'settings'] as const,
   overrides: (sessionId: number) => ['private', sessionId, 'day-cost-overrides'] as const,
+  productionCalendarYears: (sessionId: number) => ['private', sessionId, 'production-calendar'] as const,
+  productionCalendar: (sessionId: number, year: number) => ['private', sessionId, 'production-calendar', year] as const,
   calendar: (sessionId: number, from: string, to: string) => ['private', sessionId, 'calendar', from, to] as const,
 }
 function useSession(): Session {
@@ -24,6 +27,19 @@ function useSession(): Session {
   return { token, sessionId }
 }
 const rub = (amount: number) => ({ amount, currency: 'RUB' as const })
+
+export function useProductionCalendarYears(enabled: boolean) {
+  const session = useSession()
+  return useQuery({ queryKey: queryKeys.productionCalendarYears(session.sessionId), queryFn: ({ signal }) => apiRequest('/production-calendar', productionCalendarYearsSchema, { session, signal }), enabled: enabled && !!session.token })
+}
+export function useProductionCalendar(year: number, enabled: boolean) {
+  const session = useSession()
+  return useQuery({
+    queryKey: queryKeys.productionCalendar(session.sessionId, year),
+    queryFn: ({ signal }) => apiRequest(`/production-calendar/${String(year).padStart(4, '0')}`, productionCalendarSchemaForYear(year), { session, signal }),
+    enabled: enabled && !!session.token && Number.isInteger(year) && year >= 1 && year <= 9999,
+  })
+}
 
 export function useLogin() {
   const session = useSession()
@@ -54,9 +70,9 @@ export function useEvents() {
   const session = useSession()
   return useQuery({ queryKey: queryKeys.events(session.sessionId), queryFn: ({ signal }) => apiRequest('/events', eventsSchema, { session, signal }), enabled: !!session.token })
 }
-export function useCategories() {
+export function useCategories(enabled = true) {
   const session = useSession()
-  return useQuery({ queryKey: queryKeys.categories(session.sessionId), queryFn: ({ signal }) => apiRequest('/categories', categoriesSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ queryKey: queryKeys.categories(session.sessionId), queryFn: ({ signal }) => apiRequest('/categories', categoriesSchema, { session, signal }), enabled: !!session.token && enabled })
 }
 export function useSettings() {
   const session = useSession()
