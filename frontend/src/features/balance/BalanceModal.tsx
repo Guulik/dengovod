@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { errorMessage } from '../../api/client'
 import { useBalance, useSetAnchor } from '../../api/hooks'
 import { Button, ErrorNotice, Field, Input, Modal } from '../../components/ui'
@@ -13,9 +13,16 @@ export function BalanceModal() {
   const { data: balance } = useBalance()
   const setAnchor = useSetAnchor()
   const [amount, setAmount] = useState('')
+  const draftInitialized = useRef(false)
 
   useEffect(() => {
-    if (!balance || !open) return
+    if (!open) {
+      draftInitialized.current = false
+      setAmount('')
+      return
+    }
+    if (!balance || draftInitialized.current) return
+    draftInitialized.current = true
     setAmount(kopecksToInput(balance.computed_balance.amount))
   }, [balance, open])
 
@@ -35,7 +42,7 @@ export function BalanceModal() {
     <Modal open={open} onClose={() => setBalanceOpen(false)} title="Текущий баланс">
       <div className="space-y-4">
         <p className="text-sm text-stone-600">
-          Укажите, сколько денег у вас сейчас. Прогноз и «деньги на жизнь» пересчитаются от этой точки.
+          Текущий баланс — расчётный остаток с учётом подтверждённых операций и стоимости завершённых дней. Сверьте его с деньгами на счетах и укажите реальную сумму сейчас: дальнейший расчёт начнётся от этой точки.
         </p>
         {balance && (
           <div className="rounded-2xl bg-stone-100 p-4 text-sm">
@@ -50,7 +57,11 @@ export function BalanceModal() {
           </div>
         )}
         <Field label="Новый баланс, ₽" hint="Сумма на счетах прямо сейчас">
-          <Input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} autoFocus />
+          <Input inputMode="decimal" value={amount} onChange={(event) => {
+            // A user can start typing before the first balance response arrives.
+            draftInitialized.current = true
+            setAmount(event.target.value)
+          }} autoFocus />
         </Field>
         {setAnchor.error && <ErrorNotice>{errorMessage(setAnchor.error)}</ErrorNotice>}
         <div className="flex justify-end gap-2">
