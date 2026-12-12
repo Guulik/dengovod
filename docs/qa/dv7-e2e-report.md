@@ -1,6 +1,22 @@
 # DV-7: независимая e2e-приёмка
 
-Дата подготовки: 2026-12-06, Europe/Moscow. Источник ожиданий — APPROVED `docs/delivery/DV-7.md`, issues #7/#11/#12. Подготовлены **7 новых сценариев × 2 проекта = 14 проверок**. Ожидаемый полный набор после адаптации существующих ожиданий — **64 проверки**. Браузерный запуск пока не выполнялся: ждём сообщения техлида о готовности backend/frontend.
+Обновлено: **2026-12-12**, Europe/Moscow. Источник ожиданий — APPROVED `docs/delivery/DV-7.md`, issues #7/#11/#12. **Окончательная production-база: backend `ea334fc`, frontend/HEAD `c43f7c2`. Итог — 66/66 PASS, 33 desktop + 33 mobile, 0 failed, 0 skipped, 0 flaky, errors=[].** После полного зелёного результата QA-файлы заморожены.
+
+История до последнего fix: на frontend checkpoint `f806fba` новые DV-7 дали **14/14 PASS**, затем полный набор — **64/64 PASS**. Дополнительная native-month проверка выявила P2 (**2/2 FAIL**), не покрытый исходными 64. После production fix `c43f7c2` адресный повтор — **2/2 PASS, 0 skipped**, затем итоговый полный — **66/66 PASS**. Все исходные и окончательные отчёты сохранены раздельно.
+
+## P2: незавершённый type=month — воспроизведение и исправление
+
+Независимый `frontend/e2e/dv7-native-month.spec.ts` работает с реальным Chrome, настоящим API и новой SQLite. До исправления, без подмены JSON и без присваивания DOM value/validity, воспроизведено:
+
+1. В новом доходе SALARY указать ручные **1234 ₽** и раскрыть помощник; оклад 100000, месяц 2026-01, число рабочих дней 10 дают обычный расчёт.
+2. Щёлкнуть сегмент нативного месяца и удалить его клавишей Backspace; альтернативная последовательность теста — ArrowRight → Backspace. После Tab: `value=""`, `validity.badInput=true`, `validity.valid=false`.
+3. Нажать «Сохранить» при раскрытом помощнике и неизменной положительной ручной сумме.
+
+Ожидалось: событие сохраняется с amount=123400, ошибка помощника не блокирует основной form. Фактически: форма остаётся открытой, в обоих trace.network **0 POST /api/v1/events**. Assert закрытия формы не проходит; это реальное native-validation ограничение UI, не ошибка QA-селектора/API. Нативные флаги приложены к HTML report как `native-month-validity`. Ни collapse, ни force click, ни обход native validation тестом не применялись.
+
+Исходный адресный `$env:E2E_BROWSER_CHANNEL='chrome'; npx.cmd playwright test e2e/dv7-native-month.spec.ts` — **2 FAIL, 0 PASS, 0 skipped**, exit 1, 35.6 с. Это тот же production JS `index-D8p7b_vg.js`, что в исходном зелёном прогоне 64. Повторов/полного набора до сигнала готовности fix не выполнялось.
+
+После production fix `c43f7c2` выполнена та же адресная команда: **2 PASS, 0 failed, 0 skipped, 0 flaky**, exit 0, 10.8 с. В обоих приложенных native metadata и в итоговом полном прогоне сохранены **`value="", badInput=true, valid=false`** — сценарий действительно воспроизвёл нативное незавершённое поле и не был пропущен. Нажатие «Сохранить» теперь создаёт через настоящий API событие с ручной суммой **123400 коп.**, что дополнительно подтверждено GET списка событий. Проверка успешна в desktop и mobile-390; финансовые/валидационные assertions QA не ослаблялись.
 
 ## Изоляция
 
@@ -20,7 +36,7 @@
 - Загрузка другого года: применение блокируется до получения подходящих данных; поздний реальный ответ 2025 не переписывает выбранный январь 2026, норму 15, результат и ручную сумму.
 - Пустой комментарий SALARY показывает «Зарплата», а API сохраняет пустую строку. Свой комментарий имеет приоритет. После подтверждения и редактирования категории/комментария серии факт сохраняет «Зарплата» по снимку. Доход без категории и комментария остаётся «Без комментария». Все названия повторно проверяются после reload.
 
-Проекты: desktop 1440×1000 и mobile 390×844. В основных мобильных сценариях выполняется resize до 320×844 перед применением/сохранением, сменой календаря или повторным раскрытием. Проверяется отсутствие горизонтальной прокрутки.
+Проекты: desktop 1440×1000 и mobile 390×844. В основных мобильных сценариях выполняется resize до 320×844 перед применением/сохранением, сменой календаря или повторным раскрытием. Отсутствие горизонтальной прокрутки проверено. На обеих ширинах визуально просмотрены реальные viewport-снимки с суммой, кнопкой раскрытия, окладом, месяцем, нормой, числом дней, результатом, применением и подписью источника. Поля и текст читаются, горизонтальной обрезки нет. Высокий помощник доступен через штатную вертикальную прокрутку модального окна. Обрезка первоначального element-crop со sticky header исправлена только в QA-захвате: сохраняются два реальных положения viewport, DOM не меняется.
 
 ## Намеренная адаптация старых сценариев
 
@@ -34,20 +50,43 @@
 
 Сохранены проверки ручной корректировки суммы, DTO, reload, выплаты, нулевой операции и неверного ввода. Другие прежние сценарии не менялись, под фактические баги ожидания не подгонялись.
 
-## Подготовительные команды
+## Команды и результаты
 
 Рабочая директория: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend`.
 
-- `npm.cmd run test:e2e:typecheck` — PASS после подготовки новых и адаптации старых сценариев.
+- `npm.cmd run test:e2e:typecheck` — PASS, включая дополнительный native-month spec.
+- `npm.cmd run lint` — PASS, включая новый native-month spec.
 - `npx playwright test --list e2e/dv7-calculator.spec.ts e2e/dv7-calendar-errors.spec.ts e2e/dv7-salary-title.spec.ts` — PASS, 14 проверок.
 - `npx.cmd playwright test --list` — PASS, полный discovery: **64 проверки в 12 файлах**. Это обнаружение тестов, не браузерный прогон.
-- Адресный браузерный запуск после сигнала готовности: `$env:E2E_BROWSER_CHANNEL='chrome'; npx.cmd playwright test e2e/dv7-calculator.spec.ts e2e/dv7-calendar-errors.spec.ts e2e/dv7-salary-title.spec.ts`.
-- Затем адресные адаптированные старые salary/visual и полный набор после успешных новых проверок.
+- Прежний адресный старт 2026-12-06 отменён по прямой просьбе пользователя после 5 завершённых PASS; это **отмена**, не product failure и не полный результат.
+- `$env:E2E_BROWSER_CHANNEL='chrome'; npx.cmd playwright test e2e/dv7-calculator.spec.ts e2e/dv7-calendar-errors.spec.ts e2e/dv7-salary-title.spec.ts` — **14/14 PASS**, exit 0, `14 passed (51.6s)`. Начало **2026-12-12 09:32:24 MSK**, HTML duration **51560.421 мс**; desktop 7, mobile 7.
+- `$env:E2E_BROWSER_CHANNEL='chrome'; npx.cmd playwright test` — **64/64 PASS**, exit 0, `64 passed (2.2m)`. Начало **2026-12-12 09:34:05 MSK**, HTML duration **129439.727 мс (129.4 с)**; desktop 32, mobile 32.
+- Независимо прочитаны embedded ZIP обоих зелёных отчётов: `total=14/64, expected=14/64, unexpected=0, flaky=0, skipped=0, ok=true, errors=[]`. Зелёный полный `.last-run.json` также был `passed`, `failedTests=[]`. После добавления отдельного P2 последний report/results относятся к двум красным native-month проверкам, а зелёные HTML архивированы.
+- Полный запуск работал с `%TEMP%/dengovod-e2e-dcJ2io/test.sqlite`; после teardown каталога нет, слушателей 4179/18089 — 0. Перед первым запуском 12.12 оба порта были свободны; чужие процессы не останавливались. Браузер: установленный Chrome **158.0.8127.108**, Playwright 1.65.1; это Chrome fallback, не пользовательский профиль браузера. Production build и Go backend успешны.
+- После fix `c43f7c2`: `$env:E2E_BROWSER_CHANNEL='chrome'; npx.cmd playwright test e2e/dv7-native-month.spec.ts` — **2/2 PASS**, exit 0, `2 passed (10.8s)`. Начало **2026-12-12 09:44:13 MSK**, HTML duration **10770.609 мс**; failed/skipped/flaky=0. Исходный красный repro не перезаписан.
+- Окончательный `$env:E2E_BROWSER_CHANNEL='chrome'; npx.cmd playwright test` — **66/66 PASS**, exit 0, `66 passed (2.1m)`. Начало **2026-12-12 09:45:21 MSK**, HTML duration **127338.500 мс (127.3 с)**; desktop=33, mobile-390=33.
+- Независимая проверка embedded ZIP окончательного полного отчёта: `total=66, expected=66, unexpected=0, skipped=0, flaky=0, ok=true, errors=[]`. По файлам: calendar-midnight 2; DV7 calculator 8, calendar-errors 4, native-month 2, salary-title 2; DV8 draft 6, day-cost 6, rollover 4; plan/fact 12; regression 10; salary 6; session-mutation 2; visual 2. Во всех expected=total и skipped=0. `.last-run.json`: `status=passed`, `failedTests=[]`.
+- Итоговый стенд использовал `%TEMP%/dengovod-e2e-SjIMGR/test.sqlite`; после teardown каталог отсутствует, слушателей на 4179/18089 — 0. В production и тестовых файлах после полного зелёного прогона изменений QA не делал; завершён только этот отчёт.
+
+## Артефакты
+
+Абсолютные пути:
+
+- Зелёный полный HTML report **64/64**: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\dv7-full-64-report\index.html`.
+- Зелёный адресный DV-7 report **14/14**: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\dv7-targeted-report\index.html`.
+- Красный native-month report до fix **2 FAIL**: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\dv7-native-month-before-fix-report\index.html`.
+- Зелёный native-month report после fix **2/2 PASS**: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\dv7-native-month-after-fix-report\index.html`.
+- Окончательный полный report **66/66 PASS**: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\dv7-full-66-report\index.html` (также в стандартном `report/index.html`).
+- Его screenshot/error-context/trace по проектам: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\history\dv7-native-month-before-fix-results\`.
+- Ввод и раскрытие, 390px: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\visual\dv7-calculator-inputs-390.png`.
+- Ввод и раскрытие, 320px: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\visual\dv7-calculator-inputs-320.png`.
+- Результат/применение, 390px: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\visual\dv7-calculator-viewport-390.png`.
+- Результат/применение, 320px: `C:\Users\sasha\Documents\ChatGPT\ДЕньговод\frontend\e2e\.artifacts\visual\dv7-calculator-viewport-320.png`.
 
 ## Изменённые QA-файлы
 
-- Новые: `frontend/e2e/dv7-helpers.ts`, `dv7-calculator.spec.ts`, `dv7-calendar-errors.spec.ts`, `dv7-salary-title.spec.ts`.
+- Новые: `frontend/e2e/dv7-helpers.ts`, `dv7-calculator.spec.ts`, `dv7-calendar-errors.spec.ts`, `dv7-salary-title.spec.ts`; дополнительная P2-регрессия — `dv7-native-month.spec.ts`.
 - Намеренно адаптированы: `frontend/e2e/salary.spec.ts`, `frontend/e2e/zz-visual.spec.ts`.
 - Отчёт: `docs/qa/dv7-e2e-report.md`.
 
-Бизнес-сценарии пока не объявлены пройденными. Возможные ограничения опубликованных годов, UI и фактические дефекты будут зафиксированы после исполнения на готовой production-сборке.
+Native-month P2 закрыт независимыми **2/2** и окончательным полным **66/66**, без skip и без обходов QA. Открытых блокирующих дефектов в покрытых браузерных сценариях нет. QA-файлы заморожены; продуктовый код и git QA не менял, финансовые ожидания не ослаблялись. Проверки источников/импорта, повреждённых provider-наборов и полный CI остаются отдельными доказательствами техлида и независимой backend/frontend приёмки.

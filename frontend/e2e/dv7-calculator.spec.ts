@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { assertNoHorizontalOverflow, dayCell, dayDetail, loginUI, seedProfile, uniqueLogin } from './helpers'
-import { applySalary, chooseWorkedDate, dateChoice, expandDv7Salary, openDv7Salary, readProductionYear, saveDv7Event, workedCount } from './dv7-helpers'
+import { applySalary, captureDv7Salary, chooseWorkedDate, dateChoice, expandDv7Salary, openDv7Salary, readProductionYear, saveDv7Event, workedCount } from './dv7-helpers'
 
 test('DV7: январь 2026 — 10/15 = 66666,67, полный оклад и явное применение с сохранением даты выплаты', async ({ page, request }, testInfo) => {
   const profile = await seedProfile(request, 10000)
@@ -19,7 +19,11 @@ test('DV7: январь 2026 — 10/15 = 66666,67, полный оклад и я
   await expect(controls.modal.getByLabel('Дата начала', { exact: true })).toHaveValue(controls.payout)
   await applySalary(controls.panel).click()
   await expect(controls.modal.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('66666,67')
-  if (testInfo.project.name === 'mobile-390') await page.setViewportSize({ width: 320, height: 844 })
+  if (testInfo.project.name === 'mobile-390') {
+    await captureDv7Salary(page, controls.panel, 390)
+    await page.setViewportSize({ width: 320, height: 844 })
+    await captureDv7Salary(page, controls.panel, 320)
+  }
   await workedCount(controls.panel).fill('15')
   await expect(controls.panel).toContainText(/Итого: 100\s*000/)
   await expect(controls.panel).toContainText('15 из 15')

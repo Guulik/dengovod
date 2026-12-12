@@ -1,4 +1,6 @@
 import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import { mkdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { calendar, dayCell, dayDetail, moscowToday } from './helpers'
 
 export type ProductionDay = { date: string; type: 'WORKING' | 'SHORTENED' | 'DAY_OFF' | 'HOLIDAY' }
@@ -46,6 +48,17 @@ export async function expandDv7Salary(controls: Awaited<ReturnType<typeof openDv
 export const workedCount = (panel: Locator) => panel.getByLabel('Отработано рабочих дней')
 export const applySalary = (panel: Locator) => panel.getByRole('button', { name: 'Применить к сумме', exact: true })
 export const dateChoice = (panel: Locator, date: string) => panel.getByRole('checkbox', { name: new RegExp(date) })
+
+export async function captureDv7Salary(page: Page, panel: Locator, width: number) {
+  const directory = resolve('e2e/.artifacts/visual')
+  await mkdir(directory, { recursive: true })
+  // Capture actual viewport states: an element crop inside the scrolling modal
+  // can include its sticky header and omit clipped inputs.
+  await panel.getByLabel('Оклад за полный месяц, ₽').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: resolve(directory, `dv7-calculator-inputs-${width}.png`), fullPage: false })
+  await applySalary(panel).scrollIntoViewIfNeeded()
+  await page.screenshot({ path: resolve(directory, `dv7-calculator-viewport-${width}.png`), fullPage: false })
+}
 
 export async function chooseWorkedDate(panel: Locator, date: string) {
   const checkbox = dateChoice(panel, date)
