@@ -1,0 +1,25 @@
+{
+  "country": "RU",
+  "year": 2026,
+  "status": "VERIFIED",
+  "source": {
+    "name": "XMLCalendar",
+    "url": "https://raw.githubusercontent.com/xmlcalendar/data/master/ru/2026/calendar.xml",
+    "retrieved_at": "2026-12-06T13:07:52.1988073Z",
+    "source_date": "2025-09-30",
+    "sha256": "6126ba27b6fc85835122ee029c164e9f93ae2f8927f7e0a22c7fbd4c83f8c852"
+  },
+  "normalizer_version": 1,
+  "revision": "sha256:120365d95a5a09960a3633406a5e78c272c70342a0e3c89d2ccab4adca93d82c",
+  "verification": {
+    "source_sha256": "6126ba27b6fc85835122ee029c164e9f93ae2f8927f7e0a22c7fbd4c83f8c852",
+    "verified_by": "backend reviewer; approved by techlead 2026-12-06",
+    "verified_at": "2026-12-06T13:10:48.0525035Z",
+    "references": [
+      "https://proinfosoft.ru/assets/files/news/2025/24092025N1466.pdf",
+      "https://www.sechenov.ru/pressroom/publications/prikaz-minzdravsotsrazvitiya-rossii-ot-13-avgusta-2009-g-n-588n-g-moskva2/",
+      "https://www.consultant.ru/document/cons_doc_LAW_34683/86287a710c97a09cdcebbbf1434ea8ee3f5cdf50/",
+      "https://www.consultant.ru/document/cons_doc_LAW_34683/98ef2900507766e70ff29c0b9d8e2353ea80a1cf/"
+    ]
+  }
+}

@@ -1,2 +1,4 @@
 # Embedded migrations must have identical bytes on Windows and Unix builds.
 backend/internal/repository/sqlite/migrations/*.sql text eol=lf
+# Calendar provenance hashes cover exact upstream bytes on every platform.
+backend/internal/productioncalendar/data/** -text

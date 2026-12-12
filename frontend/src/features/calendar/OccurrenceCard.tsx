@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { useSetOccurrenceState, type OccurrencePayload } from '../../api/hooks'
+import { useCategories, useSetOccurrenceState, type OccurrencePayload } from '../../api/hooks'
 import type { Occurrence } from '../../api/schemas'
 import { errorMessage } from '../../api/client'
 import { Button, ErrorNotice } from '../../components/ui'
@@ -9,11 +9,13 @@ import { defaultEffectiveTime, effectiveTimeToApi, moscowDateTime } from '../../
 import { useUIStore } from '../../stores/uiStore'
 import { FactFields } from '../events/FactFields'
 import { currentSession, isCurrentSession } from '../../api/session'
+import { eventTitle } from '../../lib/eventTitle'
 
 const statusLabels = { PLANNED: 'План', CONFIRMED: 'Факт', CANCELLED: 'Отменено' }
 
 export function OccurrenceCard({ occurrence }: { occurrence: Occurrence }) {
   const update = useSetOccurrenceState()
+  const categories = useCategories(occurrence.kind === 'INCOME' && !occurrence.comment.trim() && !!occurrence.category_id)
   const openEvent = useUIStore((state) => state.openEvent)
   const [confirming, setConfirming] = useState(false)
   const [effectiveTime, setEffectiveTime] = useState(() => defaultEffectiveTime(occurrence.occurrence_date))
@@ -48,7 +50,7 @@ export function OccurrenceCard({ occurrence }: { occurrence: Occurrence }) {
     <article className="grid gap-3 rounded-2xl border border-stone-200 bg-white p-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="break-words text-sm font-bold">{occurrence.comment || 'Без комментария'}</p>
+          <p className="break-words text-sm font-bold">{eventTitle(occurrence, categories.data?.categories)}</p>
           <p className="mt-1 text-xs text-stone-500">{statusLabels[occurrence.status]} · {occurrence.kind === 'INCOME' ? 'Доход' : occurrence.necessity === 'OPTIONAL' ? 'Необязательный расход' : 'Обязательный расход'}</p>
         </div>
         <strong className={`shrink-0 ${occurrence.kind === 'INCOME' ? 'text-emerald-700' : 'text-stone-900'}`}>{occurrence.kind === 'INCOME' ? '+' : '−'}{formatMoney(occurrence.amount)}</strong>

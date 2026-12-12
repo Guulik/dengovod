@@ -10,6 +10,7 @@ import (
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
+	"github.com/alshatilov/dengovod/backend/internal/productioncalendar"
 	"github.com/alshatilov/dengovod/backend/internal/service"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -92,6 +93,8 @@ func NewRouter(app *service.App) http.Handler {
 			r.Get("/categories", h.listCategories)
 			r.Get("/calendar", h.calendar)
 			r.Get("/forecast", h.forecast)
+			r.Get("/production-calendar", h.productionCalendarYears)
+			r.Get("/production-calendar/{year}", h.productionCalendar)
 		})
 	})
 	return r
@@ -593,6 +596,14 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 func respondError(w http.ResponseWriter, err error) {
+	if errors.Is(err, productioncalendar.ErrYearUnavailable) {
+		writeError(w, http.StatusNotFound, "PRODUCTION_CALENDAR_YEAR_UNAVAILABLE", "verified calendar is not available for this year", "")
+		return
+	}
+	if errors.Is(err, productioncalendar.ErrUnavailable) {
+		writeError(w, http.StatusServiceUnavailable, "PRODUCTION_CALENDAR_UNAVAILABLE", "published calendar is unavailable", "")
+		return
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		writeError(w, http.StatusServiceUnavailable, "CALCULATION_TIMEOUT", "request exceeded the processing deadline", "")
 		return
