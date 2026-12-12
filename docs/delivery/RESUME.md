@@ -1,4 +1,19 @@
-# Состояние Деньговода после DV-7
+# Состояние Деньговода: активная PWA-разработка
+
+## Текущая работа
+
+Пользователь12.12.2026 разрешил создать issues PWA и продолжать реализацию, затем повторно подтвердил «продолжаем» после временного лимита. Созданы открытые #15 (установка/оболочка), #16 (локальные снимки), #17 (очередь/синхронизация), #18 (HTTPS/защита). Канонический план и границы — [PWA.md](PWA.md).
+
+- Основной checkout: release/DV-15, APPROVED [DV-15.md](DV-15.md). Frontend исполнитель пишет оболочку с vite-plugin-pwa2.0.0, PWA_BUILD_ID=A/B, public-only cache и управляемыми обновлениями; QA e2e — отдельный SW-enabled стенд4180/18090 и сценарии. Старые66 e2e оставлены сSW:block. Перед финальным прогоном дождаться production-freeze.
+- Backend параллельно в отдельном `C:/Users/sasha/Documents/ChatGPT/ДЕньговод/.worktrees/A-3`, ветка release/A-3. ТЗ docs/delivery/A-3.md находится ТАМ и закоммичен в3ba2cf6. Исполнитель и QA business работают только с явным workdir этого checkout. Квитанции POST+PUT, версии послеundo, datasetID, атомарность/повторы, миграция004. Root основной backend этой веткой15 не меняет.
+- Принято P2 reviewer: обе keyed-команды требуют X-Dataset-ID, проверяемый вwriterTx до квитанции/эффекта; иначе400/409DATASET_MISMATCH. Service signatures CreateEventKeyed(ctx,event,key,datasetID), ChangeOccurrenceKeyed(ctx,userID,eventID,date,change,key,datasetID), uuid.UUID datasetID. Synccontext DTO: dataset_id,owner_id,protocol=offline-operations/v1,capabilities{keyed_event_create,keyed_occurrence_change,expected_revisions}=true.
+- Frontend npm audit14 findings разбирает reviewer: частьпрежних, новые build-time Workbox/glob/minimatch. Не делать слепой auditfix; запросили runtime/build severity и допустимые патчи. Ранний SW-риск: первый fetchlistener послеrespondWith обязан не дать Workbox обработать то же событие (stopImmediatePropagation), иначе ошибки/нарушениеизоляции.
+- Пользователю задан один вопрос: личнаяPWA+отдельноеdemo или толькоучебноеdemo. Ответ пока не пришёл. Существующий входпоимени/UUID незащищаетпубличныефинансы; публичныйdeploy/реальнуюБД не запускать, отсутствиеответанесогласие.15/A-3 и16/17можно делать независимо, authиactualdeploy18ждут решения и конкретного домена/аккаунта/стоимости.
+- Временный отказ авто-проверки из-за usage limit до14:29 разрешился: после проверки часов15:58MSK git-команды успешно прошли. Не обходить новые отказы и не менять модели агентов без запроса пользователя.
+
+Все git/ветки/PR/docs delivery толькоroot; исполнители пишут своиproduction+unit, QA — отдельные тесты/отчёты. Не смешивать checkout. Никаких реальных backend/data/O: в тестах. Послеfreeze каждого этапа независимые QA/review/CI, затем разрешённый пользователем merge. Лабы другого проекта не трогать. Физическую установку на телефон не выдавать за доказаннуюmanifest/viewportпроверку.
+
+## Завершённый предыдущий этап
 
 Обновлено 12.12.2026. Пользователь попросил закончить последнюю поставку и залить изменения на GitHub. [PR #14](https://github.com/Guulik/dengovod/pull/14) содержит #7/#11/#12; точный статус CI и слияния проверять в GitHub.
 
