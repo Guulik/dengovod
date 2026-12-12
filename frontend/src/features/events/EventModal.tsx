@@ -15,6 +15,8 @@ import { currentSession, isCurrentSession } from '../../api/session'
 import { defaultEffectiveTime, effectiveTimeToApi, firstOccurrenceDate } from '../../lib/occurrences'
 import { FactFields } from './FactFields'
 
+const validDate = (value: string) => firstOccurrenceDate({ type: 'NONE', start_date: value, day_of_month: null, interval_days: null, until_date: null }) === value
+
 const schema = z.object({
   kind: z.enum(['INCOME', 'EXPENSE']),
   necessity: z.enum(['REQUIRED', 'OPTIONAL']),
@@ -22,16 +24,19 @@ const schema = z.object({
   categoryId: z.string(),
   comment: z.string().max(240, 'Не больше 240 символов'),
   recurrenceType: z.enum(['NONE', 'MONTHLY_ON_DAY', 'EVERY_N_DAYS']),
-  startDate: z.string().min(1, 'Выберите дату'),
+  startDate: z.string().refine(validDate, 'Выберите корректную дату'),
   dayOfMonth: z.string(),
   intervalDays: z.string(),
   untilDate: z.string(),
 }).superRefine((value, ctx) => {
-  if (value.recurrenceType === 'MONTHLY_ON_DAY' && !(Number(value.dayOfMonth) >= 1 && Number(value.dayOfMonth) <= 31)) {
-    ctx.addIssue({ code: 'custom', path: ['dayOfMonth'], message: 'Укажите день от 1 до 31' })
+  if (value.recurrenceType === 'MONTHLY_ON_DAY' && !(Number.isInteger(Number(value.dayOfMonth)) && Number(value.dayOfMonth) >= 1 && Number(value.dayOfMonth) <= 31)) {
+    ctx.addIssue({ code: 'custom', path: ['dayOfMonth'], message: 'Укажите целый день от 1 до 31' })
   }
-  if (value.recurrenceType === 'EVERY_N_DAYS' && !(Number(value.intervalDays) >= 1)) {
-    ctx.addIssue({ code: 'custom', path: ['intervalDays'], message: 'Минимум 1 день' })
+  if (value.recurrenceType === 'EVERY_N_DAYS' && !(Number.isSafeInteger(Number(value.intervalDays)) && Number(value.intervalDays) >= 1)) {
+    ctx.addIssue({ code: 'custom', path: ['intervalDays'], message: 'Укажите целое безопасное число дней от 1' })
+  }
+  if (value.recurrenceType !== 'NONE' && value.untilDate && (!validDate(value.untilDate) || value.untilDate < value.startDate)) {
+    ctx.addIssue({ code: 'custom', path: ['untilDate'], message: 'Выберите корректную дату не раньше начала серии' })
   }
 })
 type FormData = z.infer<typeof schema>
@@ -60,6 +65,7 @@ export function EventModal() {
   const [budget, setBudget] = useState(false)
   const [validationError, setValidationError] = useState('')
   const locked = useRef(false)
+  const formRef = useRef<HTMLFormElement>(null)
   const save = useSaveEvent(existing)
   const confirm = useSetOccurrenceState()
   const remove = useDeleteEvent()
@@ -111,6 +117,13 @@ export function EventModal() {
     if (locked.current || (editingEventId && !existing)) return
     const session = currentSession()
     setValidationError('')
+    // Native partial date/number edits can expose an empty or stale RHF value.
+    // Check only main inputs and execution time, never the calculator's helper month.
+    const mainInputs = formRef.current?.querySelectorAll<HTMLInputElement>('input[name], input[type="datetime-local"]')
+    if (mainInputs && [...mainInputs].some((input) => input.validity.badInput)) {
+      setValidationError('Завершите ввод даты или числа операции')
+      return
+    }
     let time: string | undefined
     try {
       if (!existing && asFact && !future) time = effectiveTimeToApi(effectiveTime)
@@ -129,7 +142,7 @@ export function EventModal() {
         start_date: data.startDate,
         day_of_month: data.recurrenceType === 'MONTHLY_ON_DAY' ? Number(data.dayOfMonth) : null,
         interval_days: data.recurrenceType === 'EVERY_N_DAYS' ? Number(data.intervalDays) : null,
-        until_date: data.untilDate || null,
+        until_date: data.recurrenceType === 'NONE' ? null : data.untilDate || null,
       },
     }
     locked.current = true
@@ -177,7 +190,7 @@ export function EventModal() {
         <Button disabled={pending} onClick={() => void retryConfirmation().catch(() => undefined)}>{pending ? 'Подтверждаем…' : 'Повторить подтверждение'}</Button>
         <Button variant="ghost" disabled={pending} onClick={closeEvent}>Закрыть — проверить в календаре</Button>
       </div> : (
-      <form className="grid gap-5" onSubmit={handleSubmit((data) => submit(data).catch(() => undefined))}>
+      <form ref={formRef} noValidate className="grid gap-5" onSubmit={handleSubmit((data) => submit(data).catch(() => undefined))}>
         {existing && <p className="rounded-xl bg-stone-100 p-3 text-sm text-stone-600">Вы изменяете серию. Суммы и даты уже подтверждённых фактов сохранятся. Подтверждение отдельного вхождения доступно в деталях дня.</p>}
         <div className="grid grid-cols-2 gap-2 rounded-xl bg-stone-100 p-1">
           {(['EXPENSE', 'INCOME'] as const).map((value) => (
@@ -226,7 +239,7 @@ export function EventModal() {
         </div>
         {recurrenceType === 'MONTHLY_ON_DAY' && <Field label="День месяца" error={errors.dayOfMonth?.message}><Input type="number" min="1" max="31" {...register('dayOfMonth')} /></Field>}
         {recurrenceType === 'EVERY_N_DAYS' && <Field label="Интервал, дней" error={errors.intervalDays?.message}><Input type="number" min="1" {...register('intervalDays')} /></Field>}
-        {recurrenceType !== 'NONE' && <Field label="Повторять до (необязательно)"><Input type="date" {...register('untilDate')} /></Field>}
+        {recurrenceType !== 'NONE' && <Field label="Повторять до (необязательно)" error={errors.untilDate?.message}><Input type="date" {...register('untilDate')} /></Field>}
         {!existing && <div className="grid gap-3">
           <Field label="Состояние первого вхождения">
             <Select value={!future && asFact ? 'CONFIRMED' : 'PLANNED'} disabled={pending} onChange={(event) => setAsFact(event.target.value === 'CONFIRMED')}>
