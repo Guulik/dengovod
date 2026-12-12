@@ -30,11 +30,11 @@ const rub = (amount: number) => ({ amount, currency: 'RUB' as const })
 
 export function useProductionCalendarYears(enabled: boolean) {
   const session = useSession()
-  return useQuery({ queryKey: queryKeys.productionCalendarYears(session.sessionId), queryFn: ({ signal }) => apiRequest('/production-calendar', productionCalendarYearsSchema, { session, signal }), enabled: enabled && !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.productionCalendarYears(session.sessionId), queryFn: ({ signal }) => apiRequest('/production-calendar', productionCalendarYearsSchema, { session, signal }), enabled: enabled && !!session.token })
 }
 export function useProductionCalendar(year: number, enabled: boolean) {
   const session = useSession()
-  return useQuery({
+  return useQuery({ networkMode: 'always',
     queryKey: queryKeys.productionCalendar(session.sessionId, year),
     queryFn: ({ signal }) => apiRequest(`/production-calendar/${String(year).padStart(4, '0')}`, productionCalendarSchemaForYear(year), { session, signal }),
     enabled: enabled && !!session.token && Number.isInteger(year) && year >= 1 && year <= 9999,
@@ -43,7 +43,7 @@ export function useProductionCalendar(year: number, enabled: boolean) {
 
 export function useLogin() {
   const session = useSession()
-  return useMutation({
+  return useMutation({ networkMode: 'always',
     mutationFn: (login: string) => apiRequest('/auth/login', loginSchema, { method: 'POST', body: { login }, session }),
     onSuccess: ({ token, user }) => {
       if (isCurrentSession(session)) useAuthStore.getState().setAuth(token, user)
@@ -52,15 +52,15 @@ export function useLogin() {
 }
 export function useForecast() {
   const session = useSession()
-  return useQuery({ queryKey: queryKeys.forecast(session.sessionId), queryFn: ({ signal }) => apiRequest('/forecast', forecastSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.forecast(session.sessionId), queryFn: ({ signal }) => apiRequest('/forecast', forecastSchema, { session, signal }), enabled: !!session.token })
 }
 export function useBalance() {
   const session = useSession()
-  return useQuery({ queryKey: queryKeys.balance(session.sessionId), queryFn: ({ signal }) => apiRequest('/balance', balanceSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.balance(session.sessionId), queryFn: ({ signal }) => apiRequest('/balance', balanceSchema, { session, signal }), enabled: !!session.token })
 }
 export function useCalendar(from: string, to: string) {
   const session = useSession()
-  return useQuery({
+  return useQuery({ networkMode: 'always',
     queryKey: queryKeys.calendar(session.sessionId, from, to),
     queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ from, to })}`, calendarSchema, { session, signal }),
     enabled: !!session.token && Boolean(from && to),
@@ -68,19 +68,19 @@ export function useCalendar(from: string, to: string) {
 }
 export function useEvents() {
   const session = useSession()
-  return useQuery({ queryKey: queryKeys.events(session.sessionId), queryFn: ({ signal }) => apiRequest('/events', eventsSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.events(session.sessionId), queryFn: ({ signal }) => apiRequest('/events', eventsSchema, { session, signal }), enabled: !!session.token })
 }
 export function useCategories(enabled = true) {
   const session = useSession()
-  return useQuery({ queryKey: queryKeys.categories(session.sessionId), queryFn: ({ signal }) => apiRequest('/categories', categoriesSchema, { session, signal }), enabled: !!session.token && enabled })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.categories(session.sessionId), queryFn: ({ signal }) => apiRequest('/categories', categoriesSchema, { session, signal }), enabled: !!session.token && enabled })
 }
 export function useSettings() {
   const session = useSession()
-  return useQuery({ queryKey: queryKeys.settings(session.sessionId), queryFn: ({ signal }) => apiRequest('/settings', settingsSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.settings(session.sessionId), queryFn: ({ signal }) => apiRequest('/settings', settingsSchema, { session, signal }), enabled: !!session.token })
 }
 export function useOverrides() {
   const session = useSession()
-  return useQuery({ queryKey: queryKeys.overrides(session.sessionId), queryFn: ({ signal }) => apiRequest('/day-cost-overrides', overridesSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.overrides(session.sessionId), queryFn: ({ signal }) => apiRequest('/day-cost-overrides', overridesSchema, { session, signal }), enabled: !!session.token })
 }
 
 export type EventPayload = {
@@ -111,7 +111,7 @@ function useInvalidateFinancials(session: Session) {
 export function useSaveEvent(existing?: Event) {
   const session = useSession()
   const invalidate = useInvalidateFinancials(session)
-  return useMutation({
+  return useMutation({ networkMode: 'always',
     mutationFn: (payload: EventPayload) => apiRequest(existing ? `/events/${existing.id}` : '/events', eventSchema, {
       method: existing ? 'PUT' : 'POST', body: payload, session,
     }),
@@ -121,7 +121,7 @@ export function useSaveEvent(existing?: Event) {
 export function useDeleteEvent() {
   const session = useSession()
   const invalidate = useInvalidateFinancials(session)
-  return useMutation({
+  return useMutation({ networkMode: 'always',
     mutationFn: (id: string) => apiNoContent(`/events/${id}`, { method: 'DELETE', session }),
     onSuccess: invalidate,
   })
@@ -136,7 +136,7 @@ export type OccurrencePayload = {
 export function useSetOccurrenceState() {
   const session = useSession()
   const invalidate = useInvalidateFinancials(session)
-  return useMutation({
+  return useMutation({ networkMode: 'always',
     mutationFn: ({ eventId, occurrenceDate, ...body }: OccurrencePayload) => apiRequest(
       `/events/${eventId}/occurrences/${occurrenceDate}`, occurrenceStateSchema, { method: 'PUT', body, session },
     ),
@@ -151,7 +151,7 @@ export type SettingsPayload = {
 export function useSaveSettings() {
   const session = useSession()
   const invalidate = useInvalidateFinancials(session)
-  return useMutation({
+  return useMutation({ networkMode: 'always',
     mutationFn: (payload: SettingsPayload) => apiRequest('/settings', settingsSchema, { method: 'PUT', body: payload, session }),
     onSuccess: invalidate,
   })
@@ -159,7 +159,7 @@ export function useSaveSettings() {
 export function useSetAnchor() {
   const session = useSession()
   const invalidate = useInvalidateFinancials(session)
-  return useMutation({
+  return useMutation({ networkMode: 'always',
     mutationFn: (amount: number) => apiRequest('/balance/anchor', balanceSchema, {
       method: 'POST', body: { amount: rub(amount), anchored_at: new Date().toISOString() }, session,
     }),
@@ -175,7 +175,7 @@ export type OverridePayload = {
 export function useSaveOverride(id?: string) {
   const session = useSession()
   const invalidate = useInvalidateFinancials(session)
-  return useMutation({
+  return useMutation({ networkMode: 'always',
     mutationFn: (payload: OverridePayload) => apiRequest(id ? `/day-cost-overrides/${id}` : '/day-cost-overrides', overrideSchema, {
       method: id ? 'PUT' : 'POST', body: payload, session,
     }),
@@ -185,7 +185,7 @@ export function useSaveOverride(id?: string) {
 export function useDeleteOverride() {
   const session = useSession()
   const invalidate = useInvalidateFinancials(session)
-  return useMutation({
+  return useMutation({ networkMode: 'always',
     mutationFn: (id: string) => apiNoContent(`/day-cost-overrides/${id}`, { method: 'DELETE', session }),
     onSuccess: invalidate,
   })

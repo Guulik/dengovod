@@ -1,32 +1,51 @@
-# React + TypeScript + Vite
+# Frontend Деньговода
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+`npm ci`, затем `npm run dev`. API в dev проксируется на `http://localhost:8080`.
+Проверки: `npm test -- --run`, `npx tsc -b`, `npm run lint`, `npm run build`.
+`npm run preview` открывает готовую production-сборку; для PWA нужен HTTPS
+или поддерживаемый браузером localhost. В dev service worker не регистрируется.
 
-Currently, two official plugins are available:
+## PWA, этап #15
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Точно закреплён `vite-plugin-pwa@2.0.0`, режим `generateSW`. Регистрация ручная,
+новая версия активируется по кнопке. Открытые диалоги, детали дня, ввод имени
+и незавершённые mutations блокируют применение. Другая вкладка не перезагружается.
 
-## React Compiler
+Precache содержит только публичную оболочку: HTML, сборочные JS/CSS,
+иконки и manifest. Ранний обработчик `public/pwa-runtime.js` отправляет API,
+авторизованные запросы и любые записи напрямую в сеть с `no-store` и
+останавливает последующие обработчики. API client также использует `no-store`.
+Финансовые snapshots и очередь записей отсутствуют. Без сети сохранение сразу
+возвращает ошибку, а не ждёт повторной отправки при подключении.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Каждая сборка получает отдельное имя публичного precache по содержимому исходников.
+Старые поколения сохраняются: активная старая вкладка может дочитать свой
+ресурс с content hash после обновления другой вкладки. Автоматическая очистка
+этих поколений отключена, поэтому хранилище публичных ресурсов растёт с числом
+обновлений и остаётся под квотой браузера. Приложение не обещает готовность
+финансовых данных без сети; индикатор готовности относится только к оболочке.
 
-## Expanding the Oxlint configuration
+Перед разрешённым reload в sessionStorage записываются только userID и выбранные
+месяц/дата. Checkpoint читается один раз, проверяется по userID, очищается при
+logout или смене аккаунта. Токены и финансовые поля туда не добавляются.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+Для двух разных сборок одного исходного состояния доступен `PWA_BUILD_ID`.
+Например, в PowerShell:
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```powershell
+$env:PWA_BUILD_ID = 'A'
+npm run build -- --outDir dist-a
+$env:PWA_BUILD_ID = 'B'
+npm run build -- --outDir dist-b
+Remove-Item Env:PWA_BUILD_ID
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Эти два каталога нужно по очереди отдавать с одного origin. Независимый PWA
+стенд запускается через `npm run test:e2e:pwa`; старые e2e используют свой
+прежний config с заблокированным SW. Физическая установка на телефон и
+публичный HTTPS проверяются отдельно в этапе #18.
+
+Иконки находятся в `public/pwa-icons`, исходный SVG — `public/favicon.svg`.
+Для повторной локальной генерации: `node scripts/generate-icons.mjs` (нужен
+установленный Chrome). Готовые PNG включены в репозиторий; сборка не требует
+Chrome или загрузки внешних изображений.

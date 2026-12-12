@@ -29,10 +29,12 @@ type RequestOptions = Omit<RequestInit, 'body'> & { body?: unknown; session?: Se
 async function request(path: string, options: RequestOptions, noContent = false): Promise<unknown> {
   const { session = currentSession(), body, signal, ...init } = options
   assertCurrentSession(session)
+  if (navigator.onLine === false) throw new ApiError(0, 'OFFLINE', 'Нет сети. Финансовые данные недоступны для обновления; сохранение требует подключения.')
   const active = sessionRequestSignal(signal)
   try {
     const response = await fetch(`${BASE_URL}${path}`, {
       ...init,
+      cache: 'no-store',
       signal: active.signal,
       headers: {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -40,6 +42,10 @@ async function request(path: string, options: RequestOptions, noContent = false)
         ...init.headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch((error: unknown) => {
+      assertCurrentSession(session)
+      if (error instanceof TypeError) throw new ApiError(0, 'NETWORK_ERROR', 'Не удалось подключиться к серверу. Показанные данные могли устареть; сохранение требует подключения.')
+      throw error
     })
     assertCurrentSession(session)
     if (!response.ok) {
