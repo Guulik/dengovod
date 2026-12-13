@@ -6,9 +6,11 @@ import { currentSession, isCurrentSession } from '../../api/session'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
 import { formatDate } from '../../lib/dates'
 import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
+import { useUpdateBlocker } from '../../pwa/updateGuard'
 
 export function DayCostEditor({ date, currentCost }: { date: string; currentCost?: Money }) {
   const [editing, setEditing] = useState(false)
+  useUpdateBlocker(editing)
   const [amount, setAmount] = useState('')
   const locked = useRef(false)
   // Append a single-day rule on every save. Updating an old rule would retain its

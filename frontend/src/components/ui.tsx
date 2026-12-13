@@ -2,6 +2,7 @@ import { X } from 'lucide-react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
 import { twMerge } from 'tailwind-merge'
 import clsx from 'clsx'
+import { useUpdateBlocker } from '../pwa/updateGuard'
 
 const cn = (...values: Parameters<typeof clsx>) => twMerge(clsx(...values))
 
@@ -57,6 +58,7 @@ type ModalProps = {
   wide?: boolean
 }
 export function Modal({ open, title, children, onClose, wide }: ModalProps) {
+  useUpdateBlocker(open)
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-stone-950/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}>

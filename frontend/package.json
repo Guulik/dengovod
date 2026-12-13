@@ -11,6 +11,7 @@
     "test:e2e": "playwright test",
     "test:e2e:desktop": "playwright test --project=desktop",
     "test:e2e:typecheck": "tsc --project e2e/tsconfig.json",
+    "test:e2e:pwa": "playwright test --config playwright.pwa.config.ts",
     "test:e2e:report": "playwright show-report e2e/.artifacts/report",
     "preview": "vite preview"
   },
@@ -45,6 +46,7 @@
     "tailwindcss": "^4.3.2",
     "typescript": "~6.0.2",
     "vite": "^8.1.1",
+    "vite-plugin-pwa": "2.0.0",
     "vitest": "^4.1.10"
   }
 }

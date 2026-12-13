@@ -7,6 +7,7 @@ import { useLogin } from '../../api/hooks'
 import { errorMessage } from '../../api/client'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
 import { useAuthStore } from '../../stores/authStore'
+import { useUpdateBlocker } from '../../pwa/updateGuard'
 
 const schema = z.object({ login: z.string().trim().min(2, 'Введите хотя бы 2 символа').max(64) })
 type FormData = z.infer<typeof schema>
@@ -14,10 +15,11 @@ type FormData = z.infer<typeof schema>
 export function LoginPage() {
   const token = useAuthStore((state) => state.token)
   const login = useLogin()
-  const { register, handleSubmit, formState: { errors } } = useForm<FormData>({
+  const { register, watch, handleSubmit, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema),
     defaultValues: { login: '' },
   })
+  useUpdateBlocker(!!watch('login'))
 
   if (token) return <Navigate to="/" replace />
 

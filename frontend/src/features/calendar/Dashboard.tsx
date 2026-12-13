@@ -84,9 +84,10 @@ function DayCell({ arg, day, currentDate }: { arg: DayCellContentArg; day?: Cale
 
 function CalendarView({ days, onRange, currentDate }: { days: CalendarDay[]; onRange: (from: string, to: string) => void; currentDate: string }) {
   const byDate = useMemo(() => new Map(days.map((day) => [day.date, day])), [days])
-  const visibleMonth = useRef(currentDate)
+  const visibleMonth = useRef(useUIStore.getState().visibleMonth ?? currentDate)
   const datesSet = useCallback((info: DatesSetArg) => {
     visibleMonth.current = toApiDate(info.view.currentStart)
+    useUIStore.getState().setVisibleMonth(visibleMonth.current)
     onRange(toApiDate(info.start), toApiDate(subDays(info.end, 1)))
   }, [onRange])
   return (
