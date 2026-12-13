@@ -5,6 +5,11 @@
 `npm run preview` открывает готовую production-сборку; для PWA нужен HTTPS
 или поддерживаемый браузером localhost. В dev service worker не регистрируется.
 
+Для локального показа через Tailscale Serve выполните `npm run build`, затем
+`npm run serve:local`. Сервер отдаёт `dist` на `127.0.0.1:4173` и передаёт
+`/api` в отдельно запущенный backend на `127.0.0.1:8080`.
+`GET /__health` проверяет только локальный frontend-сервер.
+
 ## PWA, этап #15
 
 Точно закреплён `vite-plugin-pwa@2.0.0`, режим `generateSW`. Регистрация ручная,
