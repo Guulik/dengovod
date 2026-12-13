@@ -18,7 +18,7 @@ export function PwaControls({ enabled = import.meta.env.PROD }: { enabled?: bool
   if (!enabled && !pwa.offline) return null
   return <aside aria-label="Приложение и подключение" className="border-b border-stone-200 bg-[#fcfbf8] text-stone-700">
     <div className="mx-auto grid max-w-[1480px] gap-2 px-4 py-2 text-xs sm:px-6">
-      {pwa.offline && <p role="status">Нет сети. Финансовые данные не обновляются, сохранение требует подключения. После открытия без сети доступна только оболочка приложения.</p>}
+      {pwa.offline && <p role="status">Нет связи с сервером. Финансовые данные не обновляются, сохранение требует подключения. После открытия без сети доступна только оболочка приложения.</p>}
       {enabled && <>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {pwa.shellReady && <span>Оболочка готова к открытию без сети</span>}

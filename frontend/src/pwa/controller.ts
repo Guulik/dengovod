@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { useAuthStore } from '../stores/authStore'
+import { checkApiConnection } from '../api/client'
 import { isUpdateBlocked } from './updateGuard'
 import { clearNavigationCheckpoint, saveNavigationCheckpoint } from './navigation'
 import { usePwaState, type InstallEvent } from './state'
@@ -17,6 +18,7 @@ export function createPwaController({ client, production, secure, container, rel
   let reloading = false
   let needsReload = false
   let disposed = false
+  let probe: AbortController | undefined
   let previousController = container?.controller
   let lastActive: ServiceWorker | undefined
   let started: Promise<void> | undefined
@@ -93,10 +95,15 @@ export function createPwaController({ client, production, secure, container, rel
   const start = () => {
     if (started) return started
     started = (async () => {
-      const online = () => usePwaState.setState({ offline: navigator.onLine === false })
-      listen(window, 'online', online)
-      listen(window, 'offline', online)
-      online()
+      const checkConnection = () => {
+        probe?.abort()
+        probe = new AbortController()
+        void checkApiConnection(probe.signal)
+      }
+      listen(window, 'online', checkConnection)
+      listen(window, 'offline', checkConnection)
+      listen(window, 'focus', checkConnection)
+      if (navigator.onLine === false) checkConnection()
       if (!production || !secure) return
       const media = window.matchMedia?.('(display-mode: standalone)')
       const standalone = () => usePwaState.setState({ standalone: !!media?.matches || !!(navigator as Navigator & { standalone?: boolean }).standalone })
@@ -117,7 +124,7 @@ export function createPwaController({ client, production, secure, container, rel
         listen(result, 'updatefound', inspectRegistration)
         inspectRegistration()
         const checkUpdate = () => {
-          if (navigator.onLine !== false) void result.update().catch(() => undefined)
+          void result.update().catch(() => undefined)
         }
         listen(window, 'online', checkUpdate)
         listen(window, 'focus', checkUpdate)
@@ -178,6 +185,7 @@ export function createPwaController({ client, production, secure, container, rel
   }
   return { start, applyUpdate, dispose: () => {
     disposed = true
+    probe?.abort()
     requestedWorker = undefined
     removers.splice(0).forEach((remove) => remove())
   } }

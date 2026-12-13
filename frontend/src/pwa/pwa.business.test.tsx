@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { PwaControls } from './PwaControls'
 import * as pwaController from './controller'
 import { initialPwaState, usePwaState } from './state'
@@ -8,7 +9,8 @@ import { useUpdateBlockers } from './updateGuard'
 import { useUIStore } from '../stores/uiStore'
 import { useAuthStore } from '../stores/authStore'
 import { BalanceModal } from '../features/balance/BalanceModal'
-import { deferred } from '../test/fixtures'
+import { LoginPage } from '../features/auth/LoginPage'
+import { deferred, userA } from '../test/fixtures'
 
 // Only browser capabilities are substituted. The real controller, state,
 // mutation lifecycle, PWA controls and financial dialog handle every action.
@@ -65,6 +67,7 @@ afterEach(() => {
   cleanup()
   controller.dispose()
   client.clear()
+  onlineManager.setOnline(true)
   useAuthStore.getState().logout()
   usePwaState.setState({ ...initialPwaState, offline: false })
   useUpdateBlockers.setState({ ids: new Set() })
@@ -102,15 +105,44 @@ describe('DV15 independent observable PWA business scenarios (browser facade, no
   })
 
   it('shows an honest offline status and returns to online without pretending financial persistence', async () => {
+    const transport = vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    vi.stubGlobal('fetch', transport)
     await openControls()
-    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     act(() => { window.dispatchEvent(new Event('offline')) })
-    expect(screen.getByRole('status')).toHaveTextContent('Финансовые данные не обновляются')
+    expect(await screen.findByRole('status')).toHaveTextContent('Финансовые данные не обновляются')
     expect(screen.getByRole('status')).toHaveTextContent('сохранение требует подключения')
-    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
     act(() => { window.dispatchEvent(new Event('online')) })
-    expect(screen.queryByText(/Нет сети/)).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(/Нет сети/)).not.toBeInTheDocument())
+    expect(transport).toHaveBeenCalledTimes(2)
     expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('signs in through a reachable API when the browser reports offline', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    onlineManager.setOnline(false)
+    const transport = vi.fn<typeof fetch>(async (url) => {
+      if (url === '/api/v1/settings') return new Response(null, { status: 401 })
+      if (url === '/api/v1/auth/login') return Response.json({ token: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', user: userA })
+      throw new Error(`Unexpected request: ${String(url)}`)
+    })
+    vi.stubGlobal('fetch', transport)
+    render(<QueryClientProvider client={client}>
+      <PwaControls enabled />
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/" element={<h1>План на месяц</h1>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>)
+    await act(async () => { await controller.start() })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Имя пользователя' }), { target: { value: 'profile-a' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }))
+    expect(await screen.findByRole('heading', { name: 'План на месяц' })).toBeVisible()
+    expect(transport).toHaveBeenCalledWith('/api/v1/auth/login', expect.objectContaining({ method: 'POST' }))
+    expect(screen.queryByText(/Нет сети/)).not.toBeInTheDocument()
+    expect(navigator.onLine).toBe(false)
   })
 
   it('Later postpones a waiting update; returning to the prompt still requires an explicit acceptance', async () => {

@@ -12,7 +12,7 @@ export type PwaState = {
   message: string | null
 }
 export const initialPwaState: PwaState = {
-  offline: typeof navigator !== 'undefined' && navigator.onLine === false,
+  offline: false,
   shellReady: false, updateAvailable: false, updateDismissed: false, applying: false,
   standalone: false, installEvent: null, message: null,
 }

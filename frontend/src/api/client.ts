@@ -1,9 +1,37 @@
 import type { ZodType } from 'zod'
 import { apiErrorSchema } from './schemas'
 import { useAuthStore } from '../stores/authStore'
+import { usePwaState } from '../pwa/state'
 import { assertCurrentSession, currentSession, isCurrentSession, sessionRequestSignal, type Session } from './session'
 
 const BASE_URL = '/api/v1'
+let requestSequence = 0
+let latestConnectionResult = 0
+
+async function fetchApi(url: string, options: RequestInit): Promise<Response> {
+  const sequence = ++requestSequence
+  const report = (offline: boolean) => {
+    if (options.signal?.aborted || sequence < latestConnectionResult) return
+    latestConnectionResult = sequence
+    usePwaState.setState({ offline })
+  }
+  try {
+    const response = await fetch(url, { ...options, cache: 'no-store' })
+    report([502, 503, 504].includes(response.status))
+    return response
+  } catch (error) {
+    if (error instanceof TypeError) report(true)
+    throw error
+  }
+}
+
+export async function checkApiConnection(signal: AbortSignal): Promise<void> {
+  // A 401 without credentials still proves the API answered.
+  await fetchApi(`${BASE_URL}/settings`, { signal }).then(
+    (response) => response.body?.cancel(),
+    () => undefined,
+  ).catch(() => undefined)
+}
 
 export class ApiError extends Error {
   readonly status: number
@@ -29,12 +57,10 @@ type RequestOptions = Omit<RequestInit, 'body'> & { body?: unknown; session?: Se
 async function request(path: string, options: RequestOptions, noContent = false): Promise<unknown> {
   const { session = currentSession(), body, signal, ...init } = options
   assertCurrentSession(session)
-  if (navigator.onLine === false) throw new ApiError(0, 'OFFLINE', 'Нет сети. Финансовые данные недоступны для обновления; сохранение требует подключения.')
   const active = sessionRequestSignal(signal)
   try {
-    const response = await fetch(`${BASE_URL}${path}`, {
+    const response = await fetchApi(`${BASE_URL}${path}`, {
       ...init,
-      cache: 'no-store',
       signal: active.signal,
       headers: {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
