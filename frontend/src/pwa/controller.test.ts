@@ -113,6 +113,62 @@ describe('manual production PWA lifecycle', () => {
     expect(h.applyUpdate()).toBe(true)
     expect(h.reload).toHaveBeenCalledTimes(1)
   })
+  it.each([false, true])('applies a selected worker on an uncontrolled first page, late blocker=%s', async (lateBlocker) => {
+    const h = waiting()
+    h.container.controller = null
+    await h.start()
+    expect(h.applyUpdate()).toBe(true)
+    expect(h.next.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' })
+    new Worker().transition('activated')
+    expect(h.reload).not.toHaveBeenCalled()
+    useUIStore.getState().setBalanceOpen(lateBlocker)
+    h.container.registration.waiting = null
+    h.next.transition('activated')
+    expect(usePwaState.getState().applying).toBe(false)
+    expect(h.reload).toHaveBeenCalledTimes(lateBlocker ? 0 : 1)
+    if (lateBlocker) {
+      expect(useUIStore.getState().balanceOpen).toBe(true)
+      useUIStore.getState().setBalanceOpen(false)
+      expect(h.applyUpdate()).toBe(true)
+    }
+    h.container.replace(h.next)
+    expect(h.reload).toHaveBeenCalledTimes(1)
+  })
+  it.each(['installing', 'activating', 'activated'] as const)('applies an automatically %s update with no waiting worker at the click', async (state) => {
+    const h = harness()
+    const initial = new Worker()
+    const registration = h.container.registration
+    registration.installing = initial
+    await h.start()
+    registration.installing = null
+    registration.active = initial
+    initial.transition('activated')
+    const next = new Worker()
+    registration.installing = next
+    registration.dispatchEvent(new Event('updatefound'))
+    expect(usePwaState.getState().updateAvailable).toBe(true)
+    if (state === 'installing') {
+      expect(h.applyUpdate()).toBe(true)
+      expect(usePwaState.getState().applying).toBe(true)
+    }
+    registration.installing = null
+    if (state !== 'installing') registration.waiting = next
+    next.transition('installed')
+    expect(usePwaState.getState().updateAvailable).toBe(true)
+    registration.waiting = null
+    registration.active = next
+    initial.transition('redundant')
+    expect(usePwaState.getState().message).toBeNull()
+    next.transition(state === 'installing' ? 'activating' : state)
+    expect(h.reload).not.toHaveBeenCalled()
+    if (state !== 'installing') expect(h.applyUpdate()).toBe(true)
+    expect(next.postMessage).not.toHaveBeenCalled()
+    if (state !== 'activated') {
+      expect(h.reload).not.toHaveBeenCalled()
+      next.transition('activated')
+    }
+    expect(h.reload).toHaveBeenCalledTimes(1)
+  })
   it.each(['eventOpen', 'settingsOpen', 'horizonOpen', 'balanceOpen', 'selectedDate'] as const)('blocks an open %s before skipWaiting', async (field) => {
     const h = waiting()
     await h.start()

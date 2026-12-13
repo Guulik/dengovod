@@ -13,16 +13,32 @@ type ControllerOptions = {
 }
 export function createPwaController({ client, production, secure, container, reload = () => window.location.reload() }: ControllerOptions) {
   let registration: ServiceWorkerRegistration | undefined
-  let requestedReload = false
+  let requestedWorker: ServiceWorker | undefined
+  let reloading = false
   let needsReload = false
   let disposed = false
   let previousController = container?.controller
+  let lastActive: ServiceWorker | undefined
   let started: Promise<void> | undefined
   const removers: Array<() => void> = []
   const observed = new WeakSet<ServiceWorker>()
+  const activated = new WeakSet<ServiceWorker>()
   const listen = (target: EventTarget, name: string, handler: EventListener) => {
     target.addEventListener(name, handler)
     removers.push(() => target.removeEventListener(name, handler))
+  }
+  const finishUpdate = () => {
+    requestedWorker = undefined
+    needsReload = true
+    usePwaState.setState({ applying: false, updateAvailable: true, updateDismissed: false })
+    if (isUpdateBlocked(client)) {
+      clearNavigationCheckpoint()
+      return
+    }
+    saveNavigationCheckpoint(useAuthStore.getState().user?.id ?? null)
+    needsReload = false
+    reloading = true
+    reload()
   }
   const changedController = () => {
     const next = container?.controller
@@ -30,36 +46,45 @@ export function createPwaController({ client, production, secure, container, rel
     const replacing = !!previousController
     previousController = next
     usePwaState.setState({ shellReady: true })
+    if (reloading) return
+    if (next === requestedWorker) {
+      finishUpdate()
+      return
+    }
     if (!replacing) return
     needsReload = true
     usePwaState.setState({ updateAvailable: true, updateDismissed: false })
-    if (!requestedReload) return // An update accepted in another tab must not reload this one.
-    requestedReload = false
-    usePwaState.setState({ applying: false })
-    if (isUpdateBlocked(client)) {
-      clearNavigationCheckpoint()
-      return
-    }
-    saveNavigationCheckpoint(useAuthStore.getState().user?.id ?? null)
-    needsReload = false
-    reload()
   }
   const inspectRegistration = () => {
     if (disposed || !registration) return
-    if (registration.active?.state === 'activated') usePwaState.setState({ shellReady: true })
-    if (registration.waiting) usePwaState.setState({ updateAvailable: true, updateDismissed: false })
+    const syncOffer = () => {
+      const active = registration?.active
+      if (active?.state === 'activated') {
+        if (lastActive && lastActive !== active && !reloading) needsReload = true
+        lastActive = active
+        activated.add(active)
+        usePwaState.setState({ shellReady: true })
+      }
+      const uncontrolledUpdate = !container?.controller && lastActive &&
+        (registration?.installing || active?.state === 'activating')
+      const updateAvailable = !!registration?.waiting || !!uncontrolledUpdate || !!requestedWorker || needsReload
+      usePwaState.setState((state) => ({
+        updateAvailable,
+        updateDismissed: updateAvailable && state.updateAvailable && state.updateDismissed,
+      }))
+    }
+    syncOffer()
     const worker = registration.installing ?? registration.waiting
     if (!worker || observed.has(worker)) return
     observed.add(worker)
     const stateChanged = () => {
       if (disposed) return
-      if (worker.state === 'installed' || worker.state === 'activated') {
-        usePwaState.setState({ shellReady: true })
-        if (registration?.waiting) usePwaState.setState({ updateAvailable: true, updateDismissed: false })
-      }
+      if (worker.state === 'installed' || worker.state === 'activated') usePwaState.setState({ shellReady: true })
+      syncOffer()
       if (worker.state === 'redundant') {
-        requestedReload = false
-        usePwaState.setState({ applying: false, message: 'Новая версия не загрузилась. Можно продолжить работу и попробовать позже.' })
+        if (activated.has(worker)) return
+        if (worker === requestedWorker) requestedWorker = undefined
+        usePwaState.setState({ applying: !!requestedWorker, message: 'Новая версия не загрузилась. Можно продолжить работу и попробовать позже.' })
       }
     }
     listen(worker, 'statechange', stateChanged)
@@ -103,22 +128,49 @@ export function createPwaController({ client, production, secure, container, rel
     return started
   }
   const applyUpdate = () => {
-    if (disposed || requestedReload || isUpdateBlocked(client)) return false
-    if (registration?.waiting) {
-      requestedReload = true
+    if (disposed || reloading || requestedWorker || isUpdateBlocked(client)) return false
+    const uncontrolled = !container?.controller
+    const active = registration?.active
+    const worker = registration?.waiting ?? (uncontrolled && lastActive
+      ? registration?.installing ?? (active?.state === 'activating' ? active : undefined)
+      : undefined)
+    if (worker) {
+      requestedWorker = worker
+      // Without clientsClaim the first page can remain uncontrolled after activation.
+      const fail = () => {
+        worker.removeEventListener('statechange', onActivation)
+        requestedWorker = undefined
+        usePwaState.setState({ applying: false, message: 'Не удалось применить обновление. Попробуйте позже.' })
+      }
+      const skipWaiting = () => worker.postMessage({ type: 'SKIP_WAITING' })
+      const onActivation = () => {
+        if (disposed || requestedWorker !== worker) return
+        if (worker.state === 'installed' && registration?.waiting === worker) {
+          try { skipWaiting() } catch { fail() }
+          return
+        }
+        if (worker.state !== 'activated' && worker.state !== 'redundant') return
+        worker.removeEventListener('statechange', onActivation)
+        if (worker.state === 'activated' && uncontrolled) finishUpdate()
+        if (worker.state === 'redundant') fail()
+      }
+      listen(worker, 'statechange', onActivation)
       usePwaState.setState({ applying: true, message: null })
       try {
-        registration.waiting.postMessage({ type: 'SKIP_WAITING' })
+        if (registration?.waiting === worker) skipWaiting()
         return true
       } catch {
-        requestedReload = false
-        usePwaState.setState({ applying: false, message: 'Не удалось применить обновление. Попробуйте позже.' })
+        fail()
         return false
       }
     }
+    // An uncontrolled page does not keep the old SW active. Its successor can
+    // leave waiting before the click, including the brief activating state.
+    if (uncontrolled && active?.state === 'activated' && lastActive && active !== lastActive) needsReload = true
     if (needsReload) {
       saveNavigationCheckpoint(useAuthStore.getState().user?.id ?? null)
       needsReload = false
+      reloading = true
       reload()
       return true
     }
@@ -126,7 +178,7 @@ export function createPwaController({ client, production, secure, container, rel
   }
   return { start, applyUpdate, dispose: () => {
     disposed = true
-    requestedReload = false
+    requestedWorker = undefined
     removers.splice(0).forEach((remove) => remove())
   } }
 }
