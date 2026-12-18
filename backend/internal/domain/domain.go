@@ -200,6 +200,7 @@ type DayCostVersion struct {
 	Amount        Money
 }
 type FinancialSnapshot struct {
+	Categories         []Category
 	Settings           UserSettings
 	Anchors            []BalanceAnchor
 	Events             []FinancialEvent
