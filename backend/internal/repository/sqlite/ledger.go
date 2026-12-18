@@ -270,6 +270,14 @@ func (s *Store) FinancialSnapshot(ctx context.Context, userID uuid.UUID) (domain
 		sql  string
 		scan func(*sql.Rows) error
 	}{
+		{`SELECT id,user_id,name,kind,is_default,created_at,system_code FROM categories WHERE user_id=? ORDER BY kind,name`, func(rows *sql.Rows) error {
+			var category domain.Category
+			if err := rows.Scan(&category.ID, &category.UserID, &category.Name, &category.Kind, &category.IsDefault, &category.CreatedAt, &category.SystemCode); err != nil {
+				return err
+			}
+			result.Categories = append(result.Categories, category)
+			return nil
+		}},
 		{`SELECT id,user_id,amount,anchored_at,created_at,sequence FROM anchors WHERE user_id=?`, func(rows *sql.Rows) error {
 			var a domain.BalanceAnchor
 			err := rows.Scan(&a.ID, &a.UserID, &a.Amount.Amount, &a.AnchoredAt, &a.CreatedAt, &a.Sequence)
