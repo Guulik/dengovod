@@ -33,6 +33,7 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
   const [review, setReview] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
+  const reviewSent = useRef(false)
   const form = useRef<HTMLFormElement>(null)
   const version = JSON.stringify([free, goals.map(g => [g.id, g.name, g.balance, !!g.archived])])
 
@@ -80,7 +81,9 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
   }
 
   async function confirm() {
-    if (pending || !canReview || review !== version) return
+    if (reviewSent.current || !canReview || review !== version) return
+    // Повторный клик возможен до того, как React отключит кнопку.
+    reviewSent.current = true
     setPending(true)
     try {
       await onConfirm(lines.map(({ goal, amount }) => ({ goal_id: goal!.id, amount })))
@@ -118,7 +121,9 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
   return (
     <form ref={form} className="grid min-w-0 grid-cols-1 gap-4 wrap-anywhere" onSubmit={event => {
       event.preventDefault()
-      if (canReview && !pending) setReview(version)
+      if (!canReview || pending) return
+      reviewSent.current = false
+      setReview(version)
     }}>
       <p className="font-semibold">Свободно сейчас {money(free)}</p>
       {notice && <ErrorNotice>{notice}</ErrorNotice>}

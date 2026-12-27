@@ -51,7 +51,11 @@ describe('Распределение свободных денег', () => {
     change(input(1), '20 000,01')
     review()
     expect(onConfirm).not.toHaveBeenCalled()
-    fireEvent.click(button(/^Распределить 50\s000,01\s₽$/))
+    const submit = button(/^Распределить 50\s000,01\s₽$/)
+    act(() => {
+      submit.click()
+      submit.click()
+    })
     expect(button('Исправить')).toBeDisabled()
     expect(button('Отправляем…')).toBeDisabled()
     fireEvent.click(button('Отправляем…'))
