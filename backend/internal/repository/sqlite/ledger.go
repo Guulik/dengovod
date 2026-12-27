@@ -172,10 +172,50 @@ func (s *Store) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID,
 			return result, err
 		}
 	}
-	if err = s.validateSavingsLedger(ctx, tx, userID); err != nil {
+	// A replay of an existing confirmation already returned above. Only an
+	// actual posting or its removal changes the estimate for a plain profile.
+	if change.Status == domain.OccurrenceConfirmed || saved.Status == domain.OccurrenceConfirmed {
+		err = s.validateOccurrenceBalance(ctx, tx, userID, change.Now, saved.EffectiveAt)
+	} else {
+		err = s.validateSavingsLedger(ctx, tx, userID)
+	}
+	if err != nil {
 		return result, err
 	}
 	return result, tx.Commit()
+}
+
+func (s *Store) validateOccurrenceBalance(ctx context.Context, tx *sql.Tx, userID uuid.UUID, now time.Time, removedAt *time.Time) error {
+	snapshot, err := financialSnapshotTx(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if snapshot.HasSavingsGoals || len(snapshot.Transfers) != 0 {
+		return s.validateSavingsHistory(ctx, snapshot)
+	}
+	if err := validateLedger(ctx, tx, userID); err != nil {
+		return err
+	}
+	check := func(at time.Time) error {
+		_, _, err := forecast.EstimatedBalance(ctx, forecast.FromSnapshot(snapshot, at))
+		if errors.Is(err, domain.ErrAnchorRequired) {
+			return nil
+		}
+		return err
+	}
+	if err := check(now); err != nil {
+		return err
+	}
+	// A newer posting may have won the writer lock. Undo can remove
+	// that very posting, so retain its timestamp for the second check.
+	latest := latestPosting(snapshot, now)
+	if removedAt != nil && removedAt.After(latest) {
+		latest = *removedAt
+	}
+	if latest.After(now) {
+		return check(latest)
+	}
+	return nil
 }
 
 // Check all known historical segments inside the writer transaction. Undo can
@@ -414,7 +454,11 @@ func (s *Store) validateSavingsLedger(ctx context.Context, tx *sql.Tx, userID uu
 	if err != nil {
 		return err
 	}
-	_, err = forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, latestPosting(snapshot, s.now().UTC())))
+	return s.validateSavingsHistory(ctx, snapshot)
+}
+
+func (s *Store) validateSavingsHistory(ctx context.Context, snapshot domain.FinancialSnapshot) error {
+	_, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, latestPosting(snapshot, s.now().UTC())))
 	return err
 }
 
