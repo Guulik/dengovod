@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 	"github.com/google/uuid"
 )
 
@@ -68,8 +69,7 @@ func TestSavingsMigrationRejectsDamagedHistory(t *testing.T) {
 		{"plan without anchor", "UPDATE financial_events SET amount=9007199254740992"},
 		{"day cost", "UPDATE base_day_cost_history SET amount=9007199254740992"},
 		{"legacy fact", "UPDATE legacy_facts SET amount=9007199254740992"},
-		{"masked historical overflow", "UPDATE anchors SET amount=9007199254740991 WHERE sequence=1"},
-		{"completed days before new anchor", "UPDATE base_day_cost_history SET amount=9007199254740991"},
+		{"posted income overflows before later anchor", "UPDATE anchors SET amount=9007199254740991 WHERE sequence=1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := savingsVersionFour(t, filepath.Join(t.TempDir(), "corrupt.db"))
@@ -126,5 +126,111 @@ func TestSavingsMigrationRejectsCrossOwnerFact(t *testing.T) {
 	}
 	if len(snapshot(t, s.db, "SELECT version FROM schema_migrations")) != 4 {
 		t.Fatal("version 005 committed")
+	}
+}
+
+// A legal MaxMoney rate can overflow a multi-day estimate without damaging
+// any stored amount or posted balance. A later anchor resets that reserve.
+func TestSavingsMigrationPreservesReserveOverflow(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		reconcile bool
+	}{
+		{"past overflow before later anchor", true},
+		{"current overflow", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := savingsVersionFour(t, filepath.Join(t.TempDir(), "reserve.db"))
+			legacy := savingsProfile(t, s, "legacy")
+			healthy := savingsProfile(t, s, "healthy")
+			today := domain.DateFromTime(time.Now())
+			start := today.AddDays(-10)
+			ledgerAnchor(t, s, healthy, 42, start.Time())
+			ledgerAnchor(t, s, legacy, 10_000, start.Time())
+			rule := domain.DayCostOverride{
+				ID: uuid.New(), UserID: legacy.ID, DateFrom: start.AddDays(1), DateTo: today.AddDays(-1),
+				DailyAmount: domain.Rub(domain.MaxMoney), CreatedAt: start.Time(),
+			}
+			if err := s.CreateOverride(ctx, rule); err != nil {
+				t.Fatal(err)
+			}
+			if tc.reconcile {
+				ledgerAnchor(t, s, legacy, 20_000, today.Time())
+			}
+			check := func() {
+				t.Helper()
+				a, err := s.FinancialSnapshot(ctx, legacy.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _, err = forecast.EstimatedBalance(ctx, forecast.FromSnapshot(a, today.AddDays(-1).Time()))
+				requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
+				balance, _, err := forecast.EstimatedBalance(ctx, forecast.FromSnapshot(a, today.Time()))
+				if tc.reconcile {
+					if err != nil || balance.Amount != 20_000 {
+						t.Fatalf("later anchor: %v, %v", balance, err)
+					}
+				} else {
+					requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
+				}
+				b, err := s.FinancialSnapshot(ctx, healthy.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				balance, _, err = forecast.EstimatedBalance(ctx, forecast.FromSnapshot(b, today.Time()))
+				if err != nil || balance.Amount != 42 {
+					t.Fatalf("healthy profile: %v, %v", balance, err)
+				}
+			}
+			check()
+			if !tc.reconcile {
+				// The upgrade must not silently "repair" a prior error.
+				execSQL(t, s.db, `CREATE TRIGGER reset_reserve AFTER INSERT ON schema_migrations WHEN NEW.version=5
+ BEGIN UPDATE day_cost_overrides SET daily_amount=0; END`)
+				if err := applyMigrations(ctx, s.db, migrations); err == nil || !strings.Contains(err.Error(), "changed") {
+					t.Fatalf("expected changed reserve to abort migration, got %v", err)
+				}
+				check()
+				execSQL(t, s.db, "DROP TRIGGER reset_reserve")
+			}
+			if err := applyMigrations(ctx, s.db, migrations); err != nil {
+				t.Fatal(err)
+			}
+			savingsFreeID(t, s, healthy.ID)
+			savingsFreeID(t, s, legacy.ID)
+			check()
+		})
+	}
+}
+
+func TestSavingsMigrationDigestDistinguishesEstimateOutcomes(t *testing.T) {
+	ctx := t.Context()
+	s := savingsVersionFour(t, filepath.Join(t.TempDir(), "estimates.db"))
+	u := savingsProfile(t, s, "estimates")
+	day := domain.DateFromTime(ledgerNow)
+	ledgerAnchor(t, s, u, 0, day.Time())
+	if err := s.CreateOverride(ctx, domain.DayCostOverride{
+		ID: uuid.New(), UserID: u.ID, DateFrom: day, DateTo: day.AddDays(1),
+		DailyAmount: domain.Rub(domain.MaxMoney), CreatedAt: day.Time(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the snapshot identical and change only the estimate instant.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	results := map[string]bool{}
+	for _, at := range []time.Time{day.Time().Add(-time.Nanosecond), day.Time(), day.AddDays(2).Time()} {
+		digest, err := savingsMigrationDigest(ctx, tx, at, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		results[string(digest)] = true
+	}
+	if len(results) != 3 {
+		t.Fatal("unknown, zero and reserve overflow must remain distinct")
 	}
 }

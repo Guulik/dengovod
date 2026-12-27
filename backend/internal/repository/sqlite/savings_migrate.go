@@ -11,12 +11,11 @@ import (
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
-	"github.com/alshatilov/dengovod/backend/internal/domain/savings"
 	"github.com/google/uuid"
 )
 
 // The version row switches financialSnapshotTx to the new schema. Check it
-// and the new projections while all of 005 can still be rolled back.
+// and the ordinary profile estimates while 005 can still be rolled back.
 func verifySavingsMigration(ctx context.Context, tx *sql.Tx, items []migration, asOf time.Time, before []byte) error {
 	applied, err := appliedMigrations(ctx, tx, items)
 	if err != nil {
@@ -100,26 +99,31 @@ func savingsMigrationDigest(ctx context.Context, tx *sql.Tx, asOf time.Time, mig
 		if err != nil {
 			return nil, err
 		}
-		var free, total *int64
-		var inGoals int64
-		if migrated {
-			state, err := savings.BuildState(ctx, snapshot, nil, 0, asOf)
-			if err != nil {
-				return nil, err
-			}
-			free, inGoals, total = state.Free, state.InGoals, state.Total
-		} else {
-			if err := validateLedger(ctx, tx, owner.ID); err != nil {
-				return nil, err
-			}
-			balance, _, err := forecast.EstimatedBalance(ctx, forecast.FromSnapshot(snapshot, asOf))
-			if err == nil {
-				free, total = &balance.Amount, &balance.Amount
-			} else if !errors.Is(err, domain.ErrAnchorRequired) {
-				return nil, err
-			}
+		// No goals exist at upgrade. Compare the ordinary estimate on both
+		// sides, without replaying past reserves under new goal-write rules.
+		// Every posted segment must still be representable.
+		if err := validateLedger(ctx, tx, owner.ID); err != nil {
+			return nil, err
 		}
-		if err := encoder.Encode([]any{owner, snapshot, free, inGoals, total}); err != nil {
+		input := forecast.FromSnapshot(snapshot, asOf)
+		balance, _, err := forecast.EstimatedBalance(ctx, input)
+		var amount *int64
+		var reserveOverflow bool
+		var problem *domain.DomainError
+		switch {
+		case err == nil:
+			amount = &balance.Amount
+		case errors.Is(err, domain.ErrAnchorRequired):
+			// Unknown, including profiles with plans but no reconciliation.
+		case errors.As(err, &problem) && problem.Code == "CALCULATION_OVERFLOW":
+			if _, _, err := forecast.ActualBalance(ctx, input); err != nil {
+				return nil, err
+			}
+			reserveOverflow = true
+		default:
+			return nil, err
+		}
+		if err := encoder.Encode([]any{owner, snapshot, amount, reserveOverflow}); err != nil {
 			return nil, err
 		}
 	}
