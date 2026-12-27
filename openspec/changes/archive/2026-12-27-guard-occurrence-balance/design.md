@@ -1,6 +1,6 @@
 ## Context
 
-Ветка `fix/occurrence-balance` от `7598e34`. См. [запись статуса](../../../backend/internal/repository/sqlite/ledger.go) и [расчёт текущего остатка](../../../backend/internal/domain/forecast/history.go). В профиле без целей проверка журнала видит только подписанные суммы и сверки. Подтверждение и его отмена могут изменить как факт, так и оценку дня.
+Ветка `fix/occurrence-balance` от `7598e34`. См. [запись статуса](../../../../backend/internal/repository/sqlite/ledger.go) и [расчёт текущего остатка](../../../../backend/internal/domain/forecast/history.go). В профиле без целей проверка журнала видит только подписанные суммы и сверки. Подтверждение и его отмена могут изменить как факт, так и оценку дня.
 
 ## Goals / Non-Goals
 
