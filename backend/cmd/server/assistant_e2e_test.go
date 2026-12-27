@@ -154,8 +154,11 @@ func TestAssistantE2E(t *testing.T) {
 	e.checkSnapshot(snapshot, restored)
 
 	t.Log("overflow rejects the entire snapshot")
-	income := fmt.Sprintf(`{"command_id":"%s","plan":{"date":"%s","kind":"INCOME","necessity":"REQUIRED","amount":{"amount":9007199254740991,"currency":"RUB"},"category_id":null,"comment":""}}`, uuid.NewString(), tomorrow)
+	// A valid plan can exceed the range after a later reconciliation. New
+	// operation commands already reject plans that overflow at creation.
+	income := fmt.Sprintf(`{"command_id":"%s","plan":{"date":"%s","kind":"INCOME","necessity":"REQUIRED","amount":{"amount":200,"currency":"RUB"},"category_id":null,"comment":""}}`, uuid.NewString(), tomorrow)
 	e.call(e.ui, "POST", "/api/v1/operations/create", b.owner, income, 200)
+	e.call(e.ui, "POST", "/api/v1/balance/anchor", b.owner, `{"amount":{"amount":9007199254740990,"currency":"RUB"}}`, 201)
 	if !bytes.Contains(e.call(e.api, "GET", snapshot, restored.key, "", 409), []byte("CALCULATION_OVERFLOW")) {
 		t.Fatal("missing overflow code")
 	}

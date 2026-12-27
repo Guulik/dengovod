@@ -1,0 +1,136 @@
+package forecast
+
+import (
+	"context"
+	"maps"
+
+	"github.com/alshatilov/dengovod/backend/internal/domain"
+)
+
+// OperationDays makes a bounded calendar window available even if calculating
+// balances or adding up the day's events would overflow. There is no projection
+// between today and the requested dates.
+func OperationDays(ctx context.Context, input Input) (Output, error) {
+	if err := ValidateCalendarRange(input.RangeFrom, input.RangeTo); err != nil {
+		return Output{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Output{}, err
+	}
+	index, states := indexOperations(input)
+	plan, err := projectOperations(ctx, input, index, states, dateWindow{input.RangeFrom, input.RangeTo})
+	if err != nil {
+		return Output{}, err
+	}
+	out := Output{Revision: input.Revision}
+	for d := input.RangeFrom; !d.After(input.RangeTo); d = d.AddDays(1) {
+		if err := ctx.Err(); err != nil {
+			return Output{}, err
+		}
+		out.Days = append(out.Days, domain.DayProjection{
+			Date: d, DayCost: dayCost(d, input), Events: plan[d.String()],
+		})
+	}
+	return out, nil
+}
+
+// ValidateCalendarRange checks the inclusive window shared by both calendar views.
+func ValidateCalendarRange(from, to domain.CalendarDate) error {
+	if to.Before(from) {
+		return domain.Validation("to", "must not precede from")
+	}
+	if domain.DaysBetween(from, to) >= 366 {
+		return domain.Validation("to", "calendar range must not exceed 366 days")
+	}
+	return nil
+}
+
+func indexOperations(input Input) (domain.OperationIndex, map[domain.OperationKey]domain.OccurrenceStatus) {
+	states := make(map[domain.OperationKey]domain.OccurrenceStatus, len(input.Occurrences))
+	for _, o := range input.Occurrences {
+		states[o.OperationKey()] = o.Status
+	}
+	return domain.NewOperationIndex(input.Events, input.OperationExceptions, maps.Keys(states)), states
+}
+
+type dateWindow struct {
+	from, to domain.CalendarDate
+}
+
+// Both views expand the same rules and match saved states by original key.
+// A forecast can cover two disjoint windows, but scans the saved ledger once.
+func projectOperations(ctx context.Context, input Input, index domain.OperationIndex, states map[domain.OperationKey]domain.OccurrenceStatus, windows ...dateWindow) (map[string][]domain.EventOccurrence, error) {
+	var plan map[string][]domain.EventOccurrence
+	for _, w := range windows {
+		if w.to.Before(w.from) {
+			continue
+		}
+		days, err := expand(ctx, input.Events, index, w.from, w.to)
+		if err != nil {
+			return nil, err
+		}
+		if plan == nil {
+			plan = days
+		} else {
+			maps.Copy(plan, days)
+		}
+	}
+	visible := func(date domain.CalendarDate) bool {
+		for _, w := range windows {
+			if !date.Before(w.from) && !date.After(w.to) {
+				return true
+			}
+		}
+		return false
+	}
+	for day, items := range plan {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		filtered := items[:0]
+		for _, o := range items {
+			key := o.OperationKey()
+			if status, ok := states[key]; ok {
+				if status != domain.OccurrenceCancelled {
+					continue
+				}
+				o.Status = status
+			}
+			filtered = append(filtered, o)
+		}
+		plan[day] = filtered
+	}
+	for _, list := range [][]domain.EventOccurrence{input.Occurrences, input.LegacyFacts} {
+		for _, saved := range list {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			var date domain.CalendarDate
+			switch saved.Status {
+			case domain.OccurrenceCancelled:
+				if saved.SeriesDeleted {
+					continue
+				}
+				// A cancellation with a plan appears on its scheduled day
+				// above. Only a detached one can remain on the old date.
+				date = saved.Date
+			case domain.OccurrenceConfirmed:
+				if saved.EffectiveAt == nil || saved.EffectiveAt.After(input.AsOf) {
+					continue
+				}
+				date = domain.DateFromTime(*saved.EffectiveAt)
+			default:
+				continue
+			}
+			if !visible(date) {
+				continue
+			}
+			o := index.ProjectSaved(saved)
+			if o.Status == domain.OccurrenceCancelled && !o.PlanMissing {
+				continue
+			}
+			plan[date.String()] = append(plan[date.String()], o)
+		}
+	}
+	return plan, nil
+}

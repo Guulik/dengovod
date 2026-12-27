@@ -338,23 +338,39 @@ func summaryResponse(value domain.ForecastSummary) map[string]any {
 		"required_remaining": money(value.RequiredRemaining.Amount), "day_cost_remaining": money(value.DayCostRemaining.Amount),
 		"optional_remaining": money(value.OptionalRemaining.Amount), "days_until_horizon": value.DaysUntilHorizon}
 }
+func operationDayResponse(day domain.DayProjection, version string) map[string]any {
+	events := make([]any, 0, len(day.Events))
+	for _, event := range day.Events {
+		entry := occurrenceResponse(event)
+		entry["operation_id"] = event.OperationKey().String()
+		entry["scheduled_date"] = event.PlanDate().String()
+		entry["plan_available"] = !event.PlanMissing
+		entry["version"] = version
+		events = append(events, entry)
+	}
+	return map[string]any{"date": day.Date.String(), "day_cost": money(day.DayCost.Amount), "events": events}
+}
+
+func operationDaysResponse(value forecast.Output) map[string]any {
+	version := strconv.FormatInt(value.Revision, 10)
+	days := make([]any, 0, len(value.Days))
+	for _, day := range value.Days {
+		days = append(days, operationDayResponse(day, version))
+	}
+	return map[string]any{"days": days, "summary": nil, "version": version}
+}
+
 func calendarResponse(value forecast.Output) map[string]any {
 	version := strconv.FormatInt(value.Revision, 10)
-	days := []any{}
+	days := make([]any, 0, len(value.Days))
 	for _, day := range value.Days {
-		events := []any{}
-		for _, event := range day.Events {
-			entry := occurrenceResponse(event)
-			entry["operation_id"] = event.OperationKey().String()
-			entry["scheduled_date"] = event.PlanDate().String()
-			entry["plan_available"] = !event.PlanMissing
-			entry["version"] = version
-			events = append(events, entry)
-		}
-		days = append(days, map[string]any{"date": day.Date.String(), "expected_balance": nullableMoney(day.ExpectedBalance),
-			"day_cost": money(day.DayCost.Amount), "money_for_life": nullableMoney(day.MoneyForLife),
-			"income_total": money(day.IncomeTotal.Amount), "required_total": money(day.RequiredTotal.Amount),
-			"optional_total": money(day.OptionalTotal.Amount), "events": events})
+		entry := operationDayResponse(day, version)
+		entry["expected_balance"] = nullableMoney(day.ExpectedBalance)
+		entry["money_for_life"] = nullableMoney(day.MoneyForLife)
+		entry["income_total"] = money(day.IncomeTotal.Amount)
+		entry["required_total"] = money(day.RequiredTotal.Amount)
+		entry["optional_total"] = money(day.OptionalTotal.Amount)
+		days = append(days, entry)
 	}
 	var summary any
 	if value.Summary != nil {
@@ -362,6 +378,7 @@ func calendarResponse(value forecast.Output) map[string]any {
 	}
 	return map[string]any{"days": days, "summary": summary, "version": version}
 }
+
 func nullableMoney(value *domain.Money) any {
 	if value == nil {
 		return nil
@@ -369,14 +386,28 @@ func nullableMoney(value *domain.Money) any {
 	return money(value.Amount)
 }
 func (h *handler) calendar(w http.ResponseWriter, r *http.Request) {
-	from, err := domain.ParseDate(r.URL.Query().Get("from"))
+	query := r.URL.Query()
+	from, err := domain.ParseDate(query.Get("from"))
 	if err != nil {
 		respondError(w, err)
 		return
 	}
-	to, err := domain.ParseDate(r.URL.Query().Get("to"))
+	to, err := domain.ParseDate(query.Get("to"))
 	if err != nil {
 		respondError(w, err)
+		return
+	}
+	if views, present := query["view"]; present {
+		if len(views) != 1 || views[0] != "operations" {
+			respondError(w, domain.Validation("view", "must be operations or omitted"))
+			return
+		}
+		value, err := h.app.OperationDays(r.Context(), userID(r), from, to)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, operationDaysResponse(value))
 		return
 	}
 	value, err := h.app.Calendar(r.Context(), userID(r), from, to)

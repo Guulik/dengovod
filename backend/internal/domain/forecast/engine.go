@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"maps"
 	"sort"
 	"time"
 
@@ -303,8 +302,8 @@ func Calculate(input Input) Output {
 func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	var output Output
 	today := domain.DateFromTime(input.AsOf)
-	if input.RangeTo.Before(input.RangeFrom) || domain.DaysBetween(input.RangeFrom, input.RangeTo) >= 366 {
-		return output, domain.Validation("range", "calendar range must contain at most 366 days")
+	if err := ValidateCalendarRange(input.RangeFrom, input.RangeTo); err != nil {
+		return output, err
 	}
 	if input.RangeTo.After(forecastLimit(today)) {
 		return output, domain.Validation("to", "calendar must not extend more than 3660 days from today")
@@ -312,11 +311,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	if err := ctx.Err(); err != nil {
 		return output, err
 	}
-	states := make(map[domain.OperationKey]domain.OccurrenceStatus, len(input.Occurrences))
-	for _, o := range input.Occurrences {
-		states[o.OperationKey()] = o.Status
-	}
-	index := domain.NewOperationIndex(input.Events, input.OperationExceptions, maps.Keys(states))
+	index, states := indexOperations(input)
 	horizon, inclusive, err := resolveHorizon(ctx, input, index, states)
 	if err != nil {
 		return output, err
@@ -341,68 +336,14 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	}
 	// Materialize only the requested historical window and the bounded future.
 	// Ledger points and a sparse transform bridge any invisible historical gap.
-	plan, err := expand(ctx, input.Events, index, today, to)
-	if err != nil {
-		return output, err
-	}
 	historyTo := input.RangeTo
 	if !historyTo.Before(today) {
 		historyTo = today.AddDays(-1)
 	}
-	if input.RangeFrom.Before(today) {
-		history, err := expand(ctx, input.Events, index, input.RangeFrom, historyTo)
-		if err != nil {
-			return output, err
-		}
-		for date, items := range history {
-			plan[date] = items
-		}
-	}
-	visible := func(date domain.CalendarDate) bool {
-		return (!date.Before(today) && !date.After(to)) || (!date.Before(input.RangeFrom) && !date.After(historyTo))
-	}
-	for day, items := range plan {
-		filtered := items[:0]
-		for _, o := range items {
-			key := o.OperationKey()
-			if status, ok := states[key]; ok {
-				if status != domain.OccurrenceCancelled {
-					continue
-				}
-				o.Status = status
-			}
-			filtered = append(filtered, o)
-		}
-		plan[day] = filtered
-	}
-	for _, list := range [][]domain.EventOccurrence{input.Occurrences, input.LegacyFacts} {
-		for _, saved := range list {
-			var date domain.CalendarDate
-			switch saved.Status {
-			case domain.OccurrenceCancelled:
-				if saved.SeriesDeleted {
-					continue
-				}
-				// A cancellation with a plan appears on its scheduled day
-				// above. Only a detached one can remain on the old date.
-				date = saved.Date
-			case domain.OccurrenceConfirmed:
-				if saved.EffectiveAt == nil || saved.EffectiveAt.After(input.AsOf) {
-					continue
-				}
-				date = domain.DateFromTime(*saved.EffectiveAt)
-			default:
-				continue
-			}
-			if !visible(date) {
-				continue
-			}
-			o := index.ProjectSaved(saved)
-			if o.Status == domain.OccurrenceCancelled && !o.PlanMissing {
-				continue
-			}
-			plan[date.String()] = append(plan[date.String()], o)
-		}
+	plan, err := projectOperations(ctx, input, index, states,
+		dateWindow{today, to}, dateWindow{input.RangeFrom, historyTo})
+	if err != nil {
+		return output, err
 	}
 	ledger, err := points(ctx, input)
 	if err != nil {
