@@ -48,10 +48,50 @@ func forecastLimit(today domain.CalendarDate) domain.CalendarDate {
 	return limit
 }
 
-func expand(ctx context.Context, events []domain.FinancialEvent, index domain.OperationIndex, from, to domain.CalendarDate) (map[string][]domain.EventOccurrence, error) {
+func expansionLimitError() error {
+	return domain.Validation("range", "calculation contains too many occurrences")
+}
+
+// Reject only windows that cannot fit even if every exception removes one
+// date. Saved statuses are applied after expansion, including cancellations.
+func checkExpansionLimit(ctx context.Context, input Input, from, to domain.CalendarDate) error {
+	days := domain.DaysBetween(from, to) + 1
+	if days <= 0 || int64(len(input.Events)) <= maxExpandedOccurrences/days {
+		return nil
+	}
+	count := -int64(len(input.OperationExceptions))
+	for _, event := range input.Events {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rule := event.Recurrence
+		if rule.Type != domain.RecurrenceEveryNDays {
+			continue
+		}
+		first, ok := domain.NextOccurrence(rule, from)
+		if !ok || first.After(to) {
+			continue
+		}
+		last := to
+		if rule.Until != nil && rule.Until.Before(last) {
+			last = *rule.Until
+		}
+		// DaysBetween counts calendar steps exactly in the fixed Moscow zone.
+		count += 1 + domain.DaysBetween(first, last)/int64(*rule.IntervalDays)
+		if count > maxExpandedOccurrences {
+			return expansionLimitError()
+		}
+	}
+	return nil
+}
+
+func expand(ctx context.Context, input Input, index domain.OperationIndex, from, to domain.CalendarDate) (map[string][]domain.EventOccurrence, error) {
+	if err := checkExpansionLimit(ctx, input, from, to); err != nil {
+		return nil, err
+	}
 	result := map[string][]domain.EventOccurrence{}
 	count := 0
-	for _, event := range events {
+	for _, event := range input.Events {
 		for cursor := from; !cursor.After(to); {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -63,7 +103,7 @@ func expand(ctx context.Context, events []domain.FinancialEvent, index domain.Op
 			if o, active := index.ScheduledPlan(event, d); active {
 				count++
 				if count > maxExpandedOccurrences {
-					return nil, domain.Validation("range", "calculation contains too many occurrences")
+					return nil, expansionLimitError()
 				}
 				result[d.String()] = append(result[d.String()], o)
 			}
@@ -76,7 +116,7 @@ func expand(ctx context.Context, events []domain.FinancialEvent, index domain.Op
 	return result, nil
 }
 func ExpandEvents(events []domain.FinancialEvent, from, to domain.CalendarDate) map[string][]domain.EventOccurrence {
-	result, _ := expand(context.Background(), events, domain.OperationIndex{}, from, to)
+	result, _ := expand(context.Background(), Input{Events: events}, domain.OperationIndex{}, from, to)
 	return result
 }
 

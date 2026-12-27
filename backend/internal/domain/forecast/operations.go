@@ -65,7 +65,7 @@ func projectOperations(ctx context.Context, input Input, index domain.OperationI
 		if w.to.Before(w.from) {
 			continue
 		}
-		days, err := expand(ctx, input.Events, index, w.from, w.to)
+		days, err := expand(ctx, input, index, w.from, w.to)
 		if err != nil {
 			return nil, err
 		}
