@@ -26,9 +26,9 @@ type Input struct {
 	RangeFrom, RangeTo  domain.CalendarDate
 	AsOf                time.Time
 
-	// Only populated for operation checks after comparing the same day's
-	// marked spending before and after the change. Ordinary reads stay strict.
-	exhaustedBudgetDay domain.CalendarDate
+	// Set only when removing a marked fact after validating the changed
+	// day's totals. Ordinary reads and new confirmations remain strict.
+	ReducingMarkedDay domain.CalendarDate
 }
 type Output struct {
 	Revision int64

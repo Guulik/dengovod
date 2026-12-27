@@ -30,11 +30,11 @@ func TestDayTotalsSeparateOverflows(t *testing.T) {
 			extra := tc.extra
 			extra.Amount = domain.Rub(1)
 			after := domain.DayProjection{Events: append(before.Events, extra)}
-			_, err := ValidateDayTotalsChange(before, after, &Input{}, &Input{})
+			_, err := ValidateDayTotalsChange(before, after)
 			if !errors.Is(err, domain.ErrConflict) {
 				t.Fatalf("masked overflow: %v", err)
 			}
-			if _, err = ValidateDayTotalsChange(after, before, &Input{}, &Input{}); err != nil {
+			if _, err = ValidateDayTotalsChange(after, before); err != nil {
 				t.Fatalf("repair blocked: %v", err)
 			}
 		})
@@ -46,7 +46,7 @@ func TestDayTotalsReserveOnlyChangesWhenUnusedCostChanges(t *testing.T) {
 	for _, cost := range []int64{0, 50, 100, 101, 200} {
 		old := domain.DayProjection{DayCost: domain.Rub(cost), Events: []domain.EventOccurrence{marked, marked}}
 		next := domain.DayProjection{DayCost: old.DayCost, Events: []domain.EventOccurrence{marked}}
-		changed, err := ValidateDayTotalsChange(old, next, &Input{}, &Input{})
+		changed, err := ValidateDayTotalsChange(old, next)
 		if err != nil || changed != (cost > 100) {
 			t.Fatalf("day cost %d: changed=%v, err=%v", cost, changed, err)
 		}

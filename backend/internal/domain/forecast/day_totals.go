@@ -55,23 +55,15 @@ func (marked daySum) reserve(cost domain.Money) int64 {
 	return max(0, cost.Amount-marked.amount)
 }
 
-// ValidateDayTotalsChange compares an execution day's columns before checking
-// history. A legacy sum can still exceed the limit after a partial repair.
-// Only its unused budget (zero) is needed to replay that day's ledger.
-func ValidateDayTotalsChange(before, after domain.DayProjection, prior, next *Input) (reserveChanged bool, err error) {
-	var old, updated dayTotals
+// ValidateDayTotalsChange compares each column independently of the forecast.
+// Only a change in unused budget can affect a later intraday reconciliation.
+func ValidateDayTotalsChange(before, after domain.DayProjection) (reserveChanged bool, err error) {
+	var old, next dayTotals
 	for _, o := range before.Events {
 		old.add(o)
 	}
 	for _, o := range after.Events {
-		updated.add(o)
+		next.add(o)
 	}
-	if err := updated.check(old); err != nil {
-		return false, err
-	}
-	if old.marked.err != nil && updated.marked.err != nil {
-		prior.exhaustedBudgetDay = before.Date
-		next.exhaustedBudgetDay = after.Date
-	}
-	return old.marked.reserve(before.DayCost) != updated.marked.reserve(after.DayCost), nil
+	return old.marked.reserve(before.DayCost) != next.marked.reserve(after.DayCost), next.check(old)
 }

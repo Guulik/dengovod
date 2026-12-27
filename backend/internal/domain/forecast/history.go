@@ -195,7 +195,7 @@ func reservePeriods(ctx context.Context, input Input, from, to domain.CalendarDa
 		}
 		b := change(date)
 		b.marked.add(o.Amount.Amount)
-		if b.marked.err != nil && date != input.exhaustedBudgetDay {
+		if b.marked.err != nil && date != input.ReducingMarkedDay {
 			return nil, b.marked.err
 		}
 		change(date.AddDays(1))

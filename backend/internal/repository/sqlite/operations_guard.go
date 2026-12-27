@@ -46,13 +46,19 @@ func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after doma
 		if err != nil {
 			return err
 		}
-		changed, err := forecast.ValidateDayTotalsChange(prior.Days[0], updated.Days[0], &old, &next)
+		changed, err := forecast.ValidateDayTotalsChange(prior.Days[0], updated.Days[0])
 		if err != nil {
 			return err
 		}
 		reserveChanged = reserveChanged || changed
 	}
 	if at != nil {
+		// Removing a mark cannot increase marked spending. A legacy sum may
+		// still overflow, but the unused reserve is exactly zero in that case.
+		if current.Status == domain.OccurrenceConfirmed && current.CountsTowardDayBudget && seen[domain.DateFromTime(*at)] {
+			old.ReducingMarkedDay = domain.DateFromTime(*at)
+			next.ReducingMarkedDay = old.ReducingMarkedDay
+		}
 		if err := validateOperationBalance(ctx, tx, after, next, *at, current.Sequence, reserveChanged); err != nil {
 			return err
 		}
