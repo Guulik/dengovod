@@ -144,7 +144,7 @@ func reservePeriods(ctx context.Context, input Input, from, to domain.CalendarDa
 	type boundary struct {
 		version *domain.DayCostVersion
 		starts  []int
-		marked  int64
+		marked  daySum
 	}
 	end := to.AddDays(1)
 	boundaries := map[domain.CalendarDate]*boundary{from: {}, end: {}}
@@ -194,11 +194,10 @@ func reservePeriods(ctx context.Context, input Input, from, to domain.CalendarDa
 			continue
 		}
 		b := change(date)
-		amount, err := domain.AddMoney(b.marked, o.Amount.Amount)
-		if err != nil {
-			return nil, err
+		b.marked.add(o.Amount.Amount)
+		if b.marked.err != nil && date != input.exhaustedBudgetDay {
+			return nil, b.marked.err
 		}
-		b.marked = amount
 		change(date.AddDays(1))
 	}
 	dates := make([]domain.CalendarDate, 0, len(boundaries))
@@ -222,7 +221,7 @@ func reservePeriods(ctx context.Context, input Input, from, to domain.CalendarDa
 		if err != nil {
 			return nil, err
 		}
-		periods = append(periods, reservePeriod{day, dates[i+1], max(cost-b.marked, 0)})
+		periods = append(periods, reservePeriod{day, dates[i+1], b.marked.reserve(domain.Rub(cost))})
 	}
 	return periods, nil
 }

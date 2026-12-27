@@ -46,14 +46,14 @@ func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after doma
 		if err != nil {
 			return err
 		}
-		changed, err := forecast.ValidateDayTotalsChange(prior.Days[0], updated.Days[0])
+		changed, err := forecast.ValidateDayTotalsChange(prior.Days[0], updated.Days[0], &old, &next)
 		if err != nil {
 			return err
 		}
 		reserveChanged = reserveChanged || changed
 	}
 	if at != nil {
-		if err := validateOperationBalance(ctx, tx, after, now, *at, current.Sequence, reserveChanged); err != nil {
+		if err := validateOperationBalance(ctx, tx, after, next, *at, current.Sequence, reserveChanged); err != nil {
 			return err
 		}
 		// NEXT_INCOME may exclude today, and planned income can mask a
@@ -97,8 +97,8 @@ func checkProjectionChange(before, after forecast.Input, check func(forecast.Inp
 
 // A new posting follows every anchor at that instant. A removed posting keeps
 // its original position even if a later reconciliation has the same timestamp.
-func validateOperationBalance(ctx context.Context, tx *sql.Tx, after domain.FinancialSnapshot, now, at time.Time, removedSequence int64, reserveChanged bool) error {
-	through := latestPosting(after, now)
+func validateOperationBalance(ctx context.Context, tx *sql.Tx, after domain.FinancialSnapshot, input forecast.Input, at time.Time, removedSequence int64, reserveChanged bool) error {
+	through := latestPosting(after, input.AsOf)
 	if at.After(through) {
 		through = at
 	}
@@ -130,8 +130,9 @@ func validateOperationBalance(ctx context.Context, tx *sql.Tx, after domain.Fina
 				return err
 			}
 		}
-		after.Anchors = anchors
+		input.Anchors = anchors
 	}
-	_, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(after, through))
+	input.AsOf = through
+	_, err := forecast.SavingsBalances(ctx, input)
 	return err
 }

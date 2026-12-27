@@ -25,6 +25,10 @@ type Input struct {
 	DayCosts            []domain.DayCostVersion
 	RangeFrom, RangeTo  domain.CalendarDate
 	AsOf                time.Time
+
+	// Only populated for operation checks after comparing the same day's
+	// marked spending before and after the change. Ordinary reads stay strict.
+	exhaustedBudgetDay domain.CalendarDate
 }
 type Output struct {
 	Revision int64
@@ -466,7 +470,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 		day.projection.IncomeTotal = domain.Rub(totals.income.amount)
 		day.projection.RequiredTotal = domain.Rub(totals.required.amount)
 		day.projection.OptionalTotal = domain.Rub(totals.optional.amount)
-		day.reserve = totals.reserve(day.projection.DayCost)
+		day.reserve = totals.marked.reserve(day.projection.DayCost)
 		if d.Before(today) {
 			if known {
 				estimated, err := estimateThrough(ctx, input, actual, historicalAnchor, d)

@@ -7,8 +7,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 	"github.com/alshatilov/dengovod/backend/internal/domain/savings"
 	"github.com/google/uuid"
 )
@@ -304,4 +306,71 @@ func TestOperationMigrationRejectsBrokenReferences(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOperationMigrationRepairMarkedOverflow(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "marked.db")
+	s := savingsVersionFour(t, path)
+	items, err := loadMigrations(migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = applyNextMigration(ctx, s.db, items[:5]); err != nil {
+		t.Fatal(err)
+	}
+	u := savingsProfile(t, s, "marked")
+	yesterday := ledgerNow.AddDate(0, 0, -1)
+	s.now = func() time.Time { return yesterday }
+	ledgerAnchor(t, s, u, domain.MaxMoney, yesterday)
+	const half = (domain.MaxMoney + 1) / 2
+	var keys []domain.OperationKey
+	marked := true
+	for range 3 {
+		e := balanceEvent(t, s, u, yesterday, domain.EventKindExpense, half)
+		if _, err = s.ChangeOccurrence(ctx, u.ID, e.ID, e.Recurrence.StartDate, domain.OccurrenceChange{
+			Status: domain.OccurrenceConfirmed, CountsTowardDayBudget: &marked, Now: yesterday,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, domain.OperationKey{EventID: e.ID, OriginalDate: e.Recurrence.StartDate})
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ledgerBalance(t, s, u); got != domain.MaxMoney-3*half {
+		t.Fatalf("migrated balance: %d", got)
+	}
+	// An already overflowing column must not conceal a real posting underflow.
+	extra := newOperation(domain.EventKindExpense, half)
+	extra.Plan.Date = keys[0].OriginalDate
+	extra.Fact = &domain.OperationFact{EffectiveAt: yesterday, CountsTowardDayBudget: true}
+	rejectOperationOverflow(t, s, u, extra)
+	remove := operationCmd(t, s, u, keys[0], "delete")
+	receipt := applyCmd(t, s, u, remove)
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if applyCmd(t, s, u, remove) != receipt || ledgerBalance(t, s, u) != -1 {
+		t.Fatal("first correction lost on restart")
+	}
+	// Two half payments still exceed the displayed day's limit by one.
+	input := forecast.FromSnapshot(operationSnapshot(t, s, u), ledgerNow)
+	input.RangeFrom, input.RangeTo = keys[0].OriginalDate, keys[0].OriginalDate
+	_, err = forecast.CalculateContext(ctx, input)
+	requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
+	applyCmd(t, s, u, operationCmd(t, s, u, keys[1], "delete"))
+	checkEstimate(t, s, u, ledgerNow, domain.MaxMoney-half)
+	// A new marked overflow is forbidden even across separate expense columns.
+	extra.Plan.Necessity = domain.NecessityOptional
+	rejectOperationOverflow(t, s, u, extra)
 }
