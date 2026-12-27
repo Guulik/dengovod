@@ -50,5 +50,6 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ## Где искать решения
 
 - Требования переносятся в [OpenSpec](../openspec/specs/) постепенно. До переноса конкретной возможности используй [SPEC](delivery/SPEC.md), [финансовый контракт](delivery/CONTRACT.md) и связанные документы отдельных поставок. Активные изменения ведутся в [changes](../openspec/changes/).
+- [Выбор Go и SQLite для самостоятельного размещения](architecture/ADR-self-hosted.md).
 - [Архитектура](architecture/README.md) описывает проектные решения. [ADR-021](architecture/ADR-021-assistant-api.md) и [контракт ассистента](architecture/assistant-api-v1.md) описывают проект интеграции. Реализованные маршруты сверяй с router.go.
 - [Точка продолжения](delivery/RESUME.md) указывает последний проверенный этап. [Отчёты](delivery/README.md) сохраняют историю.
