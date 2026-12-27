@@ -12,22 +12,25 @@ import (
 )
 
 type Input struct {
-	Anchor             domain.BalanceAnchor
-	Anchors            []domain.BalanceAnchor
-	Settings           domain.UserSettings
-	Events             []domain.FinancialEvent
-	Occurrences        []domain.EventOccurrence
-	LegacyFacts        []domain.EventOccurrence
-	Transfers          []domain.SavingsTransfer
-	Overrides          []domain.DayCostOverride
-	DayCosts           []domain.DayCostVersion
-	RangeFrom, RangeTo domain.CalendarDate
-	AsOf               time.Time
+	Revision            int64
+	OperationExceptions []domain.OperationException
+	Anchor              domain.BalanceAnchor
+	Anchors             []domain.BalanceAnchor
+	Settings            domain.UserSettings
+	Events              []domain.FinancialEvent
+	Occurrences         []domain.EventOccurrence
+	LegacyFacts         []domain.EventOccurrence
+	Transfers           []domain.SavingsTransfer
+	Overrides           []domain.DayCostOverride
+	DayCosts            []domain.DayCostVersion
+	RangeFrom, RangeTo  domain.CalendarDate
+	AsOf                time.Time
 }
 type Output struct {
-	Days    []domain.DayProjection
-	Summary *domain.ForecastSummary
-	Anchor  *domain.BalanceAnchor
+	Revision int64
+	Days     []domain.DayProjection
+	Summary  *domain.ForecastSummary
+	Anchor   *domain.BalanceAnchor
 }
 
 const MaxForecastDays = 3660
@@ -41,8 +44,7 @@ func forecastLimit(today domain.CalendarDate) domain.CalendarDate {
 	return limit
 }
 
-func key(o domain.EventOccurrence) string { return o.EventID.String() + ":" + o.Date.String() }
-func expand(ctx context.Context, events []domain.FinancialEvent, from, to domain.CalendarDate) (map[string][]domain.EventOccurrence, error) {
+func expand(ctx context.Context, events []domain.FinancialEvent, index domain.OperationIndex, from, to domain.CalendarDate) (map[string][]domain.EventOccurrence, error) {
 	result := map[string][]domain.EventOccurrence{}
 	count := 0
 	for _, event := range events {
@@ -54,11 +56,13 @@ func expand(ctx context.Context, events []domain.FinancialEvent, from, to domain
 			if !ok || d.After(to) {
 				break
 			}
-			count++
-			if count > maxExpandedOccurrences {
-				return nil, domain.Validation("range", "calculation contains too many occurrences")
+			if o, active := index.ScheduledPlan(event, d); active {
+				count++
+				if count > maxExpandedOccurrences {
+					return nil, domain.Validation("range", "calculation contains too many occurrences")
+				}
+				result[d.String()] = append(result[d.String()], o)
 			}
-			result[d.String()] = append(result[d.String()], domain.PlannedOccurrence(event, d))
 			if d.Year == 9999 && d.Month == 12 && d.Day == 31 {
 				break
 			}
@@ -68,7 +72,7 @@ func expand(ctx context.Context, events []domain.FinancialEvent, from, to domain
 	return result, nil
 }
 func ExpandEvents(events []domain.FinancialEvent, from, to domain.CalendarDate) map[string][]domain.EventOccurrence {
-	result, _ := expand(context.Background(), events, from, to)
+	result, _ := expand(context.Background(), events, domain.OperationIndex{}, from, to)
 	return result
 }
 
@@ -118,7 +122,7 @@ func dayCost(date domain.CalendarDate, input Input) domain.Money {
 	}
 	return DayCost(date, settings, input.Overrides)
 }
-func resolveHorizon(ctx context.Context, input Input, states map[string]domain.EventOccurrence) (domain.CalendarDate, bool, error) {
+func resolveHorizon(ctx context.Context, input Input, index domain.OperationIndex, states map[domain.OperationKey]domain.OccurrenceStatus) (domain.CalendarDate, bool, error) {
 	today := domain.DateFromTime(input.AsOf)
 	limit := forecastLimit(today)
 	end := domain.CalendarDate{Year: today.Year, Month: today.Month, Day: time.Date(today.Year, time.Month(today.Month)+1, 0, 0, 0, 0, 0, domain.Moscow).Day()}
@@ -143,7 +147,7 @@ func resolveHorizon(ctx context.Context, input Input, states map[string]domain.E
 				if !ok || d.After(limit) {
 					break
 				}
-				if _, excluded := states[key(domain.PlannedOccurrence(event, d))]; !excluded {
+				if o, active := index.ScheduledPlan(event, d); active && states[o.OperationKey()] == "" {
 					if nearest == nil || d.Before(*nearest) {
 						v := d
 						nearest = &v
@@ -163,7 +167,7 @@ func resolveHorizon(ctx context.Context, input Input, states map[string]domain.E
 	return end, true, nil
 }
 func ResolveHorizon(settings domain.UserSettings, events []domain.FinancialEvent, asOf domain.CalendarDate) (domain.CalendarDate, bool) {
-	d, inclusive, _ := resolveHorizon(context.Background(), Input{Settings: settings, Events: events, AsOf: asOf.Time()}, nil)
+	d, inclusive, _ := resolveHorizon(context.Background(), Input{Settings: settings, Events: events, AsOf: asOf.Time()}, domain.OperationIndex{}, nil)
 	return d, inclusive
 }
 
@@ -304,11 +308,15 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	if input.RangeTo.After(forecastLimit(today)) {
 		return output, domain.Validation("to", "calendar must not extend more than 3660 days from today")
 	}
-	states := map[string]domain.EventOccurrence{}
-	for _, o := range input.Occurrences {
-		states[key(o)] = o
+	if err := ctx.Err(); err != nil {
+		return output, err
 	}
-	horizon, inclusive, err := resolveHorizon(ctx, input, states)
+	index := domain.NewOperationIndex(input.Events, input.OperationExceptions)
+	states := make(map[domain.OperationKey]domain.OccurrenceStatus, len(input.Occurrences))
+	for _, o := range input.Occurrences {
+		states[o.OperationKey()] = o.Status
+	}
+	horizon, inclusive, err := resolveHorizon(ctx, input, index, states)
 	if err != nil {
 		return output, err
 	}
@@ -332,7 +340,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	}
 	// Materialize only the requested historical window and the bounded future.
 	// Ledger points and a sparse transform bridge any invisible historical gap.
-	plan, err := expand(ctx, input.Events, today, to)
+	plan, err := expand(ctx, input.Events, index, today, to)
 	if err != nil {
 		return output, err
 	}
@@ -341,7 +349,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 		historyTo = today.AddDays(-1)
 	}
 	if input.RangeFrom.Before(today) {
-		history, err := expand(ctx, input.Events, input.RangeFrom, historyTo)
+		history, err := expand(ctx, input.Events, index, input.RangeFrom, historyTo)
 		if err != nil {
 			return output, err
 		}
@@ -353,41 +361,44 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 		return (!date.Before(today) && !date.After(to)) || (!date.Before(input.RangeFrom) && !date.After(historyTo))
 	}
 	for day, items := range plan {
-		filtered := []domain.EventOccurrence{}
+		filtered := items[:0]
 		for _, o := range items {
-			if saved, ok := states[key(o)]; ok {
-				if saved.Status == domain.OccurrenceCancelled {
-					o.Status = domain.OccurrenceCancelled
-				} else {
+			key := o.OperationKey()
+			if status, ok := states[key]; ok {
+				if status != domain.OccurrenceCancelled {
 					continue
 				}
+				o.Status = status
+				delete(states, key)
 			}
 			filtered = append(filtered, o)
 		}
 		plan[day] = filtered
 	}
-	for _, o := range append(append([]domain.EventOccurrence{}, input.Occurrences...), input.LegacyFacts...) {
-		if o.Status == domain.OccurrenceCancelled && !o.SeriesDeleted {
-			found := false
-			for _, planned := range plan[o.Date.String()] {
-				if key(planned) == key(o) {
-					found = true
-					break
+	for _, list := range [][]domain.EventOccurrence{input.Occurrences, input.LegacyFacts} {
+		for _, saved := range list {
+			o := index.WithPlanDate(saved)
+			var date domain.CalendarDate
+			switch o.Status {
+			case domain.OccurrenceCancelled:
+				// An old edit may have removed the date from its rule.
+				// Preserve that cancellation only if no plan already showed it.
+				if o.SeriesDeleted || states[o.OperationKey()] != domain.OccurrenceCancelled {
+					continue
 				}
+				date = o.PlanDate()
+			case domain.OccurrenceConfirmed:
+				if o.EffectiveAt == nil || o.EffectiveAt.After(input.AsOf) {
+					continue
+				}
+				date = domain.DateFromTime(*o.EffectiveAt)
+			default:
+				continue
 			}
-			if !found && visible(o.Date) {
-				plan[o.Date.String()] = append(plan[o.Date.String()], o)
+			if visible(date) {
+				plan[date.String()] = append(plan[date.String()], o)
 			}
-			continue
 		}
-		if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil || o.EffectiveAt.After(input.AsOf) {
-			continue
-		}
-		d := domain.DateFromTime(*o.EffectiveAt)
-		if !visible(d) {
-			continue
-		}
-		plan[d.String()] = append(plan[d.String()], o)
 	}
 	ledger, err := points(ctx, input)
 	if err != nil {
@@ -620,6 +631,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 			}
 		}
 	}
+	output.Revision = input.Revision
 	output.Days = []domain.DayProjection{}
 	for _, day := range days {
 		if !day.projection.Date.Before(input.RangeFrom) && !day.projection.Date.After(input.RangeTo) {

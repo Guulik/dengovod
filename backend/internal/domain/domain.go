@@ -163,7 +163,8 @@ type DayCostOverride struct {
 }
 type EventOccurrence struct {
 	EventID               uuid.UUID
-	Date                  CalendarDate
+	Date                  CalendarDate // Original date in the operation key.
+	ScheduledDate         CalendarDate // Zero unless a plan was replaced. See PlanDate.
 	Kind                  EventKind
 	Necessity             EventNecessity
 	Amount                Money
@@ -211,17 +212,19 @@ type SavingsTransfer struct {
 }
 
 type FinancialSnapshot struct {
-	HasSavingsGoals    bool
-	Categories         []Category
-	Settings           UserSettings
-	Anchors            []BalanceAnchor
-	Events             []FinancialEvent
-	Occurrences        []EventOccurrence
-	LegacyFacts        []EventOccurrence
-	Transfers          []SavingsTransfer
-	Overrides          []DayCostOverride
-	DayCosts           []DayCostVersion
-	NeedsBalanceReview bool
+	Revision            int64
+	OperationExceptions []OperationException
+	HasSavingsGoals     bool
+	Categories          []Category
+	Settings            UserSettings
+	Anchors             []BalanceAnchor
+	Events              []FinancialEvent
+	Occurrences         []EventOccurrence
+	LegacyFacts         []EventOccurrence
+	Transfers           []SavingsTransfer
+	Overrides           []DayCostOverride
+	DayCosts            []DayCostVersion
+	NeedsBalanceReview  bool
 }
 type DayProjection struct {
 	Date            CalendarDate
