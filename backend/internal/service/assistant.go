@@ -117,6 +117,10 @@ func (a *App) AssistantSnapshot(ctx context.Context, owner uuid.UUID, from, to d
 	if err != nil {
 		return empty, err
 	}
+	// The legacy read contract has no way to represent reserved funds.
+	if snapshot.HasSavingsGoals || len(snapshot.Transfers) > 0 {
+		return empty, errors.New("assistant snapshot unavailable for profiles with savings")
+	}
 	now := a.Now().UTC()
 	today := domain.DateFromTime(now)
 	input := forecast.Input{Anchors: snapshot.Anchors, Settings: snapshot.Settings, Events: snapshot.Events, Occurrences: snapshot.Occurrences, LegacyFacts: snapshot.LegacyFacts, Overrides: snapshot.Overrides, DayCosts: snapshot.DayCosts, RangeFrom: from, RangeTo: to, AsOf: now}

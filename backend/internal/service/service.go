@@ -103,8 +103,7 @@ func (a *App) GetBalance(ctx context.Context, userID uuid.UUID) (domain.BalanceS
 		return domain.BalanceState{}, err
 	}
 	now := a.Now().UTC()
-	amount, anchor, err := forecast.EstimatedBalance(ctx, forecast.Input{Anchors: snapshot.Anchors, Occurrences: snapshot.Occurrences, LegacyFacts: snapshot.LegacyFacts,
-		Settings: snapshot.Settings, Overrides: snapshot.Overrides, DayCosts: snapshot.DayCosts, AsOf: now})
+	amount, anchor, err := forecast.EstimatedBalance(ctx, forecast.FromSnapshot(snapshot, now))
 	if err != nil {
 		return domain.BalanceState{}, err
 	}
@@ -227,9 +226,9 @@ func (a *App) calculate(ctx context.Context, userID uuid.UUID, from, to domain.C
 	if err != nil {
 		return forecast.Output{}, domain.BalanceAnchor{}, err
 	}
-	output, err := forecast.CalculateContext(ctx, forecast.Input{Anchors: snapshot.Anchors, Settings: snapshot.Settings,
-		Events: snapshot.Events, Occurrences: snapshot.Occurrences, LegacyFacts: snapshot.LegacyFacts, Overrides: snapshot.Overrides, DayCosts: snapshot.DayCosts,
-		RangeFrom: from, RangeTo: to, AsOf: a.Now().UTC()})
+	input := forecast.FromSnapshot(snapshot, a.Now())
+	input.RangeFrom, input.RangeTo = from, to
+	output, err := forecast.CalculateContext(ctx, input)
 	var anchor domain.BalanceAnchor
 	if output.Anchor != nil {
 		anchor = *output.Anchor

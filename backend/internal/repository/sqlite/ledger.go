@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 	"github.com/google/uuid"
 )
 
@@ -171,7 +172,7 @@ func (s *Store) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID,
 			return result, err
 		}
 	}
-	if err = validateLedger(ctx, tx, userID); err != nil {
+	if err = validateSavingsLedger(ctx, tx, userID, change.Now); err != nil {
 		return result, err
 	}
 	return result, tx.Commit()
@@ -251,6 +252,16 @@ func (s *Store) FinancialSnapshot(ctx context.Context, userID uuid.UUID) (domain
 		return result, err
 	}
 	defer tx.Rollback()
+	result, err = financialSnapshotTx(ctx, tx, userID)
+	if err != nil {
+		return domain.FinancialSnapshot{}, err
+	}
+	return result, tx.Commit()
+}
+
+func financialSnapshotTx(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (domain.FinancialSnapshot, error) {
+	var result domain.FinancialSnapshot
+	var err error
 	var custom sql.NullString
 	v := &result.Settings
 	err = tx.QueryRowContext(ctx, `SELECT user_id,base_day_cost,horizon_policy,horizon_custom_date,currency,updated_at,needs_balance_review FROM settings WHERE user_id=?`, userID).
@@ -342,5 +353,75 @@ func (s *Store) FinancialSnapshot(ctx context.Context, userID uuid.UUID) (domain
 			return result, err
 		}
 	}
-	return result, tx.Commit()
+	var moved bool
+	result.HasSavingsGoals, moved, err = savingsPresence(ctx, tx, userID)
+	if err == nil && moved {
+		result.Transfers, err = readSavingsTransfers(ctx, tx, userID)
+	}
+	return result, err
+}
+
+// Migration tests and the 005 preflight also read snapshots of older schemas.
+// Check both sides of the journal. A missing transfer must not look like an
+// empty portfolio to the old API or to a writer validating historical edits.
+func savingsPresence(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (goals, moved bool, err error) {
+	var migrated bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=5)`).Scan(&migrated); err != nil {
+		return false, false, err
+	}
+	if !migrated {
+		// Only an actual pre-005 schema may omit the savings checks.
+		var present bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table'
+          AND name IN ('savings_pockets','savings_commands','savings_transfers','financial_versions'))`).Scan(&present)
+		if err == nil && present {
+			err = errors.New("missing savings migration record")
+		}
+		return false, false, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT
+      EXISTS(SELECT 1 FROM savings_pockets WHERE user_id=? AND kind='GOAL'),
+      EXISTS(SELECT 1 FROM savings_transfers WHERE user_id=?) OR
+      EXISTS(SELECT 1 FROM savings_commands WHERE user_id=? AND kind IN ('ALLOCATE','RETURN','MOVE'))`,
+		userID, userID, userID).Scan(&goals, &moved)
+	return goals, moved, err
+}
+
+func validateSavingsLedger(ctx context.Context, tx *sql.Tx, userID uuid.UUID, now time.Time) error {
+	_, moved, err := savingsPresence(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if !moved {
+		return validateLedger(ctx, tx, userID)
+	}
+	snapshot, err := financialSnapshotTx(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	_, err = forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, latestPosting(snapshot, now)))
+	return err
+}
+
+func latestPosting(snapshot domain.FinancialSnapshot, now time.Time) time.Time {
+	// A legacy request can acquire the writer lock after a newer posting.
+	// Validate every stored posting even if its request clock was earlier.
+	for _, a := range snapshot.Anchors {
+		if a.AnchoredAt.After(now) {
+			now = a.AnchoredAt
+		}
+	}
+	for _, list := range [][]domain.EventOccurrence{snapshot.Occurrences, snapshot.LegacyFacts} {
+		for _, fact := range list {
+			if fact.Status == domain.OccurrenceConfirmed && fact.EffectiveAt != nil && fact.EffectiveAt.After(now) {
+				now = *fact.EffectiveAt
+			}
+		}
+	}
+	for _, t := range snapshot.Transfers {
+		if t.EffectiveAt.After(now) {
+			now = t.EffectiveAt
+		}
+	}
+	return now
 }

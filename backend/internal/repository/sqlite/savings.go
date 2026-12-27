@@ -1,0 +1,243 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"maps"
+	"reflect"
+	"time"
+
+	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
+	"github.com/alshatilov/dengovod/backend/internal/domain/savings"
+	"github.com/google/uuid"
+)
+
+func savingsRevision(ctx context.Context, tx *sql.Tx, owner, pending uuid.UUID) (int64, error) {
+	var rev int64
+	var unfinished bool
+	err := tx.QueryRowContext(ctx, `SELECT revision, EXISTS (
+ SELECT 1 FROM savings_commands WHERE user_id=? AND command_id<>?
+ AND (receipt_json IS NULL OR committed_version IS NULL))
+ FROM financial_versions WHERE user_id=?`, owner, pending, owner).Scan(&rev, &unfinished)
+	if err != nil {
+		return 0, normalize(err)
+	}
+	if unfinished {
+		return 0, errors.New("incomplete savings command")
+	}
+	return rev, nil
+}
+
+func savingsStateTx(ctx context.Context, tx *sql.Tx, owner uuid.UUID, rev int64, now time.Time) (savings.State, error) {
+	snapshot, err := financialSnapshotTx(ctx, tx, owner)
+	if err != nil {
+		return savings.State{}, err
+	}
+	// If the clock moved backwards, the as-of projection alone cannot
+	// detect overflow at later postings already present in the journal.
+	if len(snapshot.Transfers) != 0 || len(snapshot.Anchors) != 0 {
+		if last := latestPosting(snapshot, now); last.After(now) {
+			if _, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, last)); err != nil {
+				return savings.State{}, err
+			}
+		}
+	}
+	var goals []savings.GoalInfo
+	err = readRows(ctx, tx, `SELECT id,name,archived_at FROM savings_pockets
+ WHERE user_id=? AND kind='GOAL' ORDER BY created_at,id`, owner, func(rows *sql.Rows) error {
+		var goal savings.GoalInfo
+		if err := rows.Scan(&goal.ID, &goal.Name, &goal.ArchivedAt); err != nil {
+			return err
+		}
+		goals = append(goals, goal)
+		return nil
+	})
+	if err != nil {
+		return savings.State{}, err
+	}
+	return savings.BuildState(ctx, snapshot, goals, rev, now)
+}
+
+func (s *Store) SavingsState(ctx context.Context, owner uuid.UUID, clock func() time.Time) (savings.State, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return savings.State{}, err
+	}
+	defer tx.Rollback()
+	// Pin the SQLite read snapshot before sampling the clock.
+	rev, err := savingsRevision(ctx, tx, owner, uuid.Nil)
+	if err != nil {
+		return savings.State{}, err
+	}
+	state, err := savingsStateTx(ctx, tx, owner, rev, clock().UTC())
+	if err != nil {
+		return savings.State{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return savings.State{}, err
+	}
+	return state, nil
+}
+
+type savingsRequest struct {
+	Format int
+	savings.Command
+}
+
+// Preserve request order and distinguish a missing anchor time from an explicit one.
+func canonicalSavingsRequest(cmd savings.Command) (string, error) {
+	if cmd.AnchoredAt != nil {
+		at := cmd.AnchoredAt.UTC()
+		cmd.AnchoredAt = &at
+	}
+	data, err := json.Marshal(savingsRequest{Format: 1, Command: cmd})
+	return string(data), err
+}
+
+func savedSavingsReceipt(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd savings.Command, request string) (*savings.Receipt, error) {
+	var saved string
+	var data []byte
+	err := tx.QueryRowContext(ctx, `SELECT canonical_request,receipt_json FROM savings_commands
+ WHERE user_id=? AND command_id=?`, owner, cmd.ID).Scan(&saved, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if request != saved {
+		return nil, savings.Conflict("COMMAND_ID_REUSED", "command ID was already used with different input")
+	}
+	var receipt savings.Receipt
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return nil, err
+	}
+	if receipt.CommandID != cmd.ID || receipt.Kind != cmd.Kind || receipt.State.Version == "" {
+		return nil, errors.New("invalid stored savings receipt")
+	}
+	return &receipt, nil
+}
+
+func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.Command, clock func() time.Time) (savings.Receipt, error) {
+	if err := cmd.Validate(); err != nil {
+		return savings.Receipt{}, err
+	}
+	request, err := canonicalSavingsRequest(cmd)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	defer tx.Rollback()
+	saved, err := savedSavingsReceipt(ctx, tx, owner, cmd, request)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	if saved != nil {
+		// The only write was beginWrite's no-op lock acquisition.
+		return *saved, nil
+	}
+
+	now := clock().UTC()
+	rev, err := savingsRevision(ctx, tx, owner, uuid.Nil)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	before, err := savingsStateTx(ctx, tx, owner, rev, now)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	if before.Version != cmd.ExpectedVersion {
+		return savings.Receipt{}, savings.Conflict("STALE_VERSION", "financial state has changed")
+	}
+	if err := affected(tx.ExecContext(ctx, `INSERT INTO savings_commands
+ (user_id,command_id,kind,canonical_request,created_at) VALUES(?,?,?,?,?)`,
+		owner, cmd.ID, cmd.Kind, request, now)); err != nil {
+		return savings.Receipt{}, err
+	}
+	receipt := savings.Receipt{CommandID: cmd.ID, Kind: cmd.Kind, Before: before.Result}
+	var expected *savings.Result
+	switch cmd.Kind {
+	case savings.KindCreate:
+		receipt.CreatedGoalID = uuid.New()
+		result := before.Result
+		result.Goals = maps.Clone(result.Goals)
+		result.Goals[receipt.CreatedGoalID] = savings.Goal{}
+		expected = &result
+		err = affected(tx.ExecContext(ctx, `INSERT INTO savings_pockets
+ (user_id,id,kind,name,created_at) VALUES(?,?,'GOAL',?,?)`, owner, receipt.CreatedGoalID, cmd.Name, now))
+	case savings.KindReconcile:
+		err = reconcileFreeTx(ctx, tx, owner, cmd, now)
+	case savings.KindAllocate, savings.KindReturn, savings.KindMove:
+		result, applyErr := cmd.Apply(before)
+		if applyErr != nil {
+			return savings.Receipt{}, applyErr
+		}
+		expected = &result
+		receipt.Sequences, err = recordTransfers(ctx, tx, owner, cmd, now)
+	default:
+		return savings.Receipt{}, domain.Validation("kind", "unknown savings command")
+	}
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	// Anchors and the review flag already advance the revision through triggers.
+	if cmd.Kind != savings.KindReconcile {
+		if err := affected(tx.ExecContext(ctx, `UPDATE financial_versions SET revision=revision+1 WHERE user_id=?`, owner)); err != nil {
+			return savings.Receipt{}, err
+		}
+	}
+	// BuildState checks the full history while projecting the new balances.
+	afterRev, err := savingsRevision(ctx, tx, owner, cmd.ID)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	if afterRev <= rev {
+		return savings.Receipt{}, errors.New("savings command did not advance revision")
+	}
+	receipt.State, err = savingsStateTx(ctx, tx, owner, afterRev, now)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	if expected != nil && !reflect.DeepEqual(*expected, receipt.State.Result) {
+		return savings.Receipt{}, errors.New("stored savings disagree with calculated balances")
+	}
+	if cmd.Kind == savings.KindReconcile {
+		// A past anchor can be superseded or followed by later movements.
+		setsCurrent := cmd.AnchoredAt == nil || cmd.AnchoredAt.Equal(now)
+		if receipt.State.NeedsBalanceReview || !maps.Equal(receipt.State.Goals, before.Goals) ||
+			receipt.State.Free == nil || setsCurrent && *receipt.State.Free != cmd.Amount {
+			return savings.Receipt{}, errors.New("stored reconciliation disagrees with command")
+		}
+	}
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	if err := affected(tx.ExecContext(ctx, `UPDATE savings_commands SET receipt_json=?, committed_version=?
+ WHERE user_id=? AND command_id=?`, string(data), afterRev, owner, cmd.ID)); err != nil {
+		return savings.Receipt{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return savings.Receipt{}, err
+	}
+	return receipt, nil
+}
+
+func reconcileFreeTx(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd savings.Command, now time.Time) error {
+	at := now
+	if cmd.AnchoredAt != nil {
+		at = cmd.AnchoredAt.UTC()
+	}
+	if at.After(now) || at.Year() < 1 || at.Year() > 9999 {
+		return domain.Validation("anchored_at", "must be a non-future timestamp from year 0001")
+	}
+	return insertAnchorTx(ctx, tx, domain.BalanceAnchor{
+		ID: uuid.New(), UserID: owner, Amount: domain.Rub(cmd.Amount), AnchoredAt: at, CreatedAt: now,
+	})
+}

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -98,6 +99,15 @@ func applyNextMigration(ctx context.Context, db *sql.DB, items []migration) (boo
 		}
 	}
 	next := items[applied]
+	var before []byte
+	var asOf time.Time
+	if next.name == "005_savings_goals.sql" {
+		asOf = time.Now().UTC()
+		before, err = savingsMigrationDigest(ctx, tx, asOf, false)
+		if err != nil {
+			return false, fmt.Errorf("migration %s: original ledger: %w", next.name, err)
+		}
+	}
 	if _, err = tx.ExecContext(ctx, next.script); err != nil {
 		return false, fmt.Errorf("migration %s: %w", next.name, err)
 	}
@@ -108,6 +118,11 @@ func applyNextMigration(ctx context.Context, db *sql.DB, items []migration) (boo
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations(version,name,checksum) VALUES(?,?,?)`, next.version, next.name, next.checksum); err != nil {
 		return false, fmt.Errorf("record migration %s: %w", next.name, err)
+	}
+	if next.name == "005_savings_goals.sql" {
+		if err = verifySavingsMigration(ctx, tx, items, asOf, before); err != nil {
+			return false, fmt.Errorf("migration %s: %w", next.name, err)
+		}
 	}
 	return false, tx.Commit()
 }

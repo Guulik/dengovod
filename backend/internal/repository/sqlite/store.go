@@ -30,15 +30,17 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	db, err := sql.Open("sqlite", path)
+	// database/sql may replace a connection after cancellation. Configure
+	// the driver so every new connection enforces the same constraints.
+	separator := "?"
+	if strings.Contains(path, "?") {
+		separator = "&"
+	}
+	db, err := sql.Open("sqlite", path+separator+"_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000"); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err = applyMigrations(context.Background(), db, migrations); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("apply migrations: %w", err)
@@ -150,6 +152,11 @@ func (s *Store) UpdateSettings(ctx context.Context, value domain.UserSettings) e
 			return err
 		}
 	}
+	if oldAmount != value.BaseDayCost.Amount {
+		if err = validateSavingsLedger(ctx, tx, value.UserID, value.UpdatedAt); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -159,6 +166,23 @@ func (s *Store) CreateAnchor(ctx context.Context, value domain.BalanceAnchor) er
 		return err
 	}
 	defer tx.Rollback()
+	_, moved, err := savingsPresence(ctx, tx, value.UserID)
+	if err != nil {
+		return err
+	}
+	if moved {
+		return &domain.DomainError{Code: "SCOPE_REQUIRED", Message: "reconcile free funds explicitly", Err: domain.ErrConflict}
+	}
+	if err = insertAnchorTx(ctx, tx, value); err != nil {
+		return err
+	}
+	if err = validateLedger(ctx, tx, value.UserID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertAnchorTx(ctx context.Context, tx *sql.Tx, value domain.BalanceAnchor) error {
 	sequence, err := nextSequence(ctx, tx)
 	if err != nil {
 		return err
@@ -170,10 +194,7 @@ func (s *Store) CreateAnchor(ctx context.Context, value domain.BalanceAnchor) er
 	if _, err = tx.ExecContext(ctx, `UPDATE settings SET needs_balance_review=0 WHERE user_id=?`, value.UserID); err != nil {
 		return err
 	}
-	if err = validateLedger(ctx, tx, value.UserID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) LatestAnchor(ctx context.Context, userID uuid.UUID) (domain.BalanceAnchor, error) {
@@ -314,21 +335,35 @@ func (s *Store) ListEvents(ctx context.Context, userID uuid.UUID) ([]domain.Fina
 	return values, rows.Err()
 }
 
+// Changing the cost of a completed day can invalidate a later transfer.
+func (s *Store) writeOverride(ctx context.Context, userID uuid.UUID, query string, args ...any) error {
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err = affected(result, err); err != nil {
+		return err
+	}
+	if err = validateSavingsLedger(ctx, tx, userID, time.Now().UTC()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) CreateOverride(ctx context.Context, value domain.DayCostOverride) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO day_cost_overrides(id,user_id,date_from,date_to,daily_amount,comment,created_at) VALUES(?,?,?,?,?,?,?)`,
+	return s.writeOverride(ctx, value.UserID, `INSERT INTO day_cost_overrides(id,user_id,date_from,date_to,daily_amount,comment,created_at) VALUES(?,?,?,?,?,?,?)`,
 		value.ID, value.UserID, value.DateFrom.String(), value.DateTo.String(), value.DailyAmount.Amount, value.Comment, value.CreatedAt.UTC())
-	return err
 }
 
 func (s *Store) UpdateOverride(ctx context.Context, value domain.DayCostOverride) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE day_cost_overrides SET date_from=?,date_to=?,daily_amount=?,comment=? WHERE id=? AND user_id=?`,
+	return s.writeOverride(ctx, value.UserID, `UPDATE day_cost_overrides SET date_from=?,date_to=?,daily_amount=?,comment=? WHERE id=? AND user_id=?`,
 		value.DateFrom.String(), value.DateTo.String(), value.DailyAmount.Amount, value.Comment, value.ID, value.UserID)
-	return affected(result, err)
 }
 
 func (s *Store) DeleteOverride(ctx context.Context, userID, id uuid.UUID) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM day_cost_overrides WHERE id=? AND user_id=?`, id, userID)
-	return affected(result, err)
+	return s.writeOverride(ctx, userID, `DELETE FROM day_cost_overrides WHERE id=? AND user_id=?`, id, userID)
 }
 
 func scanOverride(row scanner) (domain.DayCostOverride, error) {
