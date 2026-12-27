@@ -117,9 +117,14 @@ func (a *App) AssistantSnapshot(ctx context.Context, owner uuid.UUID, from, to d
 	if err != nil {
 		return empty, err
 	}
+	// The legacy read contract has no way to represent reserved funds.
+	if snapshot.HasSavingsGoals || len(snapshot.Transfers) > 0 {
+		return empty, errors.New("assistant snapshot unavailable for profiles with savings")
+	}
 	now := a.Now().UTC()
 	today := domain.DateFromTime(now)
-	input := forecast.Input{Anchors: snapshot.Anchors, Settings: snapshot.Settings, Events: snapshot.Events, Occurrences: snapshot.Occurrences, LegacyFacts: snapshot.LegacyFacts, Overrides: snapshot.Overrides, DayCosts: snapshot.DayCosts, RangeFrom: from, RangeTo: to, AsOf: now}
+	input := forecast.FromSnapshot(snapshot, now)
+	input.RangeFrom, input.RangeTo = from, to
 	output, err := forecast.CalculateContext(ctx, input)
 	if err != nil {
 		return empty, err
@@ -151,7 +156,7 @@ func (a *App) AssistantSnapshot(ctx context.Context, owner uuid.UUID, from, to d
 		}
 		result.Cashflow = append(result.Cashflow, AssistantDay{day.Date.String(), assistantNullableMoney(day.ExpectedBalance), assistantMoney(day.DayCost), assistantMoney(day.IncomeTotal), assistantMoney(day.RequiredTotal), assistantMoney(day.OptionalTotal), assistantNullableMoney(day.MoneyForLife)})
 		for _, o := range day.Events {
-			entry := AssistantOperation{OccurrenceID: o.EventID.String() + ":" + o.Date.String(), EventID: o.EventID, ScheduledDate: o.Date.String(), Status: o.Status, Kind: o.Kind, Amount: assistantMoney(o.Amount), CategoryID: o.CategoryID, Necessity: o.Necessity, Comment: o.Comment, CountsTowardDayBudget: o.CountsTowardDayBudget, SeriesDeleted: o.SeriesDeleted, Overdue: o.Status == domain.OccurrencePlanned && o.Date.Before(today)}
+			entry := AssistantOperation{OccurrenceID: o.OperationKey().String(), EventID: o.EventID, ScheduledDate: o.PlanDate().String(), Status: o.Status, Kind: o.Kind, Amount: assistantMoney(o.Amount), CategoryID: o.CategoryID, Necessity: o.Necessity, Comment: o.Comment, CountsTowardDayBudget: o.CountsTowardDayBudget, SeriesDeleted: o.SeriesDeleted, Overdue: o.Status == domain.OccurrencePlanned && o.PlanDate().Before(today)}
 			if o.EffectiveAt != nil {
 				at := o.EffectiveAt.UTC()
 				entry.EffectiveAt = &at
@@ -161,9 +166,6 @@ func (a *App) AssistantSnapshot(ctx context.Context, owner uuid.UUID, from, to d
 					entry.CategoryName = &category.Name
 					entry.CategorySystemCode = category.SystemCode
 				}
-			}
-			if o.LegacyFact {
-				entry.OccurrenceID = "legacy:" + o.EventID.String()
 			}
 			if err := remaining.reserveOperation(ctx, entry); err != nil {
 				return empty, err

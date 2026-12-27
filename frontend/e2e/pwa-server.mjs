@@ -80,10 +80,12 @@ async function control(req, res, pathname) {
   res.end(JSON.stringify({ version: active, counts, held: held.size }))
 }
 async function proxy(req, res, pathname) {
+  let dropResponse = false
   if (rule && rule.remaining > 0 && req.method === rule.method && pathname.includes(rule.pathIncludes)) {
     rule.remaining--
     if (rule.mode === 'disconnect') { counts.disconnected++; req.socket.destroy(); return }
-    if (rule.mode === 'hold') {
+    dropResponse = rule.mode === 'hold-drop-response'
+    if (rule.mode === 'hold' || dropResponse) {
       counts.held++
       await new Promise((done) => { const release = () => { held.delete(release); res.off('close', release); done() }; held.add(release); res.once('close', release) })
       if (res.destroyed) return
@@ -91,6 +93,11 @@ async function proxy(req, res, pathname) {
   }
   counts.proxied++
   const upstream = httpRequest({ hostname: '127.0.0.1', port: apiPort, method: req.method, path: req.url, headers: { ...req.headers, host: `127.0.0.1:${apiPort}` } }, (response) => {
+    if (dropResponse && response.statusCode === 200) {
+      response.once('end', () => { counts.disconnected++; res.destroy() })
+      response.resume()
+      return
+    }
     res.writeHead(response.statusCode ?? 502, { ...response.headers, 'cache-control': 'no-store' })
     response.pipe(res)
   })

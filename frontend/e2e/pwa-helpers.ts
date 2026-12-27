@@ -8,7 +8,7 @@ type HostCommand = {
   reset?: boolean
   release?: boolean
   swUnavailable?: boolean
-  rule?: { method: string; pathIncludes: string; mode: 'hold' | 'disconnect'; remaining: number } | null
+  rule?: { method: string; pathIncludes: string; mode: 'hold' | 'disconnect' | 'hold-drop-response'; remaining: number } | null
 }
 export type Deployment = (command: HostCommand) => Promise<HostState>
 

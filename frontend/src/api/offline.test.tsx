@@ -15,7 +15,7 @@ describe('private client and explicit offline writes', () => {
     const fetch = vi.fn().mockResolvedValue(method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({ categories: [] }))
     vi.stubGlobal('fetch', fetch)
     const options = { method, cache: 'force-cache' as const }
-    if (method === 'DELETE') await apiNoContent('/events/id', options)
+    if (method === 'DELETE') await apiNoContent('/day-cost-overrides/id', options)
     else await apiRequest('/categories', categoriesSchema, options)
     expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method, cache: 'no-store', headers: expect.objectContaining({ Authorization: 'Bearer A' }) }))
   })

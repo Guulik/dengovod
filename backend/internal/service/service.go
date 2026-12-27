@@ -103,8 +103,7 @@ func (a *App) GetBalance(ctx context.Context, userID uuid.UUID) (domain.BalanceS
 		return domain.BalanceState{}, err
 	}
 	now := a.Now().UTC()
-	amount, anchor, err := forecast.EstimatedBalance(ctx, forecast.Input{Anchors: snapshot.Anchors, Occurrences: snapshot.Occurrences, LegacyFacts: snapshot.LegacyFacts,
-		Settings: snapshot.Settings, Overrides: snapshot.Overrides, DayCosts: snapshot.DayCosts, AsOf: now})
+	amount, anchor, err := forecast.EstimatedBalance(ctx, forecast.FromSnapshot(snapshot, now))
 	if err != nil {
 		return domain.BalanceState{}, err
 	}
@@ -197,22 +196,31 @@ func (a *App) ListCategories(ctx context.Context, userID uuid.UUID) ([]domain.Ca
 }
 
 func (a *App) Calendar(ctx context.Context, userID uuid.UUID, from, to domain.CalendarDate) (forecast.Output, error) {
-	if to.Before(from) {
-		return forecast.Output{}, domain.Validation("to", "must not precede from")
-	}
-	if domain.DaysBetween(from, to) >= 366 {
-		return forecast.Output{}, domain.Validation("to", "calendar range must not exceed 366 days")
+	if err := forecast.ValidateCalendarRange(from, to); err != nil {
+		return forecast.Output{}, err
 	}
 	if domain.DaysBetween(domain.DateFromTime(a.Now()), to) > forecast.MaxForecastDays {
 		return forecast.Output{}, domain.Validation("to", "calendar must not extend more than 3660 days from today")
 	}
-	output, _, err := a.calculate(ctx, userID, from, to)
-	return output, err
+	return a.calculate(ctx, userID, from, to)
+}
+
+// OperationDays reads the selected window directly. No forecast is needed to
+// identify and fix a plan beyond the horizon or a day with overflowing totals.
+func (a *App) OperationDays(ctx context.Context, userID uuid.UUID, from, to domain.CalendarDate) (forecast.Output, error) {
+	if err := forecast.ValidateCalendarRange(from, to); err != nil {
+		return forecast.Output{}, err
+	}
+	input, err := a.calendarInput(ctx, userID, from, to)
+	if err != nil {
+		return forecast.Output{}, err
+	}
+	return forecast.OperationDays(ctx, input)
 }
 
 func (a *App) Forecast(ctx context.Context, userID uuid.UUID) (domain.ForecastSummary, error) {
 	today := domain.DateFromTime(a.Now())
-	output, _, err := a.calculate(ctx, userID, today, today)
+	output, err := a.calculate(ctx, userID, today, today)
 	if err != nil {
 		return domain.ForecastSummary{}, err
 	}
@@ -222,19 +230,22 @@ func (a *App) Forecast(ctx context.Context, userID uuid.UUID) (domain.ForecastSu
 	return *output.Summary, nil
 }
 
-func (a *App) calculate(ctx context.Context, userID uuid.UUID, from, to domain.CalendarDate) (forecast.Output, domain.BalanceAnchor, error) {
+func (a *App) calendarInput(ctx context.Context, userID uuid.UUID, from, to domain.CalendarDate) (forecast.Input, error) {
 	snapshot, err := a.store.FinancialSnapshot(ctx, userID)
 	if err != nil {
-		return forecast.Output{}, domain.BalanceAnchor{}, err
+		return forecast.Input{}, err
 	}
-	output, err := forecast.CalculateContext(ctx, forecast.Input{Anchors: snapshot.Anchors, Settings: snapshot.Settings,
-		Events: snapshot.Events, Occurrences: snapshot.Occurrences, LegacyFacts: snapshot.LegacyFacts, Overrides: snapshot.Overrides, DayCosts: snapshot.DayCosts,
-		RangeFrom: from, RangeTo: to, AsOf: a.Now().UTC()})
-	var anchor domain.BalanceAnchor
-	if output.Anchor != nil {
-		anchor = *output.Anchor
+	input := forecast.FromSnapshot(snapshot, a.Now())
+	input.RangeFrom, input.RangeTo = from, to
+	return input, nil
+}
+
+func (a *App) calculate(ctx context.Context, userID uuid.UUID, from, to domain.CalendarDate) (forecast.Output, error) {
+	input, err := a.calendarInput(ctx, userID, from, to)
+	if err != nil {
+		return forecast.Output{}, err
 	}
-	return output, anchor, err
+	return forecast.CalculateContext(ctx, input)
 }
 
 func (a *App) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID, date domain.CalendarDate, change domain.OccurrenceChange) (domain.OccurrenceResult, error) {

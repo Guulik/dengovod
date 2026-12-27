@@ -1,3 +1,4 @@
+import { operationsOn, seedOperation } from './operations'
 import { assertNoHorizontalOverflow, calendar, dayCell, dayDetail, monthOffset, moscowToday, seedProfile, uniqueLogin } from './helpers'
 import { applyBuildB, buildMarker, documentSentinel, expect, expectBlocked, inspectMobileWidths, offerBuildB, startProfile, test, updateButton } from './pwa-helpers'
 import { createHash } from 'node:crypto'
@@ -8,7 +9,7 @@ test('A→B ждёт решения: новая операция и Позже �
   const intact = await documentSentinel(page)
   await dayCell(page, moscowToday()).click()
   await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const modal = page.getByRole('dialog', { name: 'Новое событие' })
+  const modal = page.getByRole('dialog', { name: 'Новая операция' })
   await modal.getByLabel('Сумма, ₽', { exact: true }).fill('4567.89')
   await modal.getByLabel('Комментарий', { exact: true }).fill('Не терять открытый черновик')
   await offerBuildB(page, deployment)
@@ -28,13 +29,9 @@ test('A→B ждёт решения: новая операция и Позже �
   expect(await page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration())?.waiting))).toBe(true)
 })
 
-test('ожидающее обновление заблокировано сверкой, горизонтом, настройками, днём/стоимостью и редактором серии', async ({ page, request, deployment }) => {
+test('ожидающее обновление заблокировано сверкой, горизонтом, настройками, днём/стоимостью и редактором операции', async ({ page, request, deployment }) => {
   const profile = await seedProfile(request, 30000)
-  const created = await request.post('/api/v1/events', { headers: profile.headers, data: {
-    kind: 'EXPENSE', necessity: 'REQUIRED', amount: { amount: 10900, currency: 'RUB' }, category_id: '', comment: 'Серия для PWA',
-    recurrence: { type: 'NONE', start_date: moscowToday(), day_of_month: null, interval_days: null, until_date: null },
-  } })
-  expect(created.ok()).toBeTruthy()
+  await seedOperation(request, profile.headers, { kind: 'EXPENSE', amount: 10900, comment: 'Операция для PWA' })
   await startProfile(page, profile.login)
   const intact = await documentSentinel(page)
   await offerBuildB(page, deployment)
@@ -64,13 +61,14 @@ test('ожидающее обновление заблокировано све�
   await expectBlocked(page, intact)
   await expect(cost.getByLabel('Стоимость этого дня, ₽')).toHaveValue('319.17')
   await cost.getByRole('button', { name: 'Отмена', exact: true }).click()
-  await dayDetail(page).getByRole('button', { name: 'Изменить серию', exact: true }).click()
-  const edit = page.getByRole('dialog', { name: 'Редактировать событие' })
-  await edit.getByLabel('Комментарий', { exact: true }).fill('Черновик серии')
+  const operation = dayDetail(page).getByRole('article').filter({ hasText: 'Операция для PWA' })
+  await operation.getByRole('button', { name: /^Изменить операцию Операция для PWA, 109\s*₽$/ }).click()
+  const edit = page.getByRole('dialog', { name: 'Изменить операцию', exact: true })
+  await edit.getByLabel('Комментарий', { exact: true }).fill('Черновик операции')
   await expectBlocked(page, intact)
-  await expect(edit.getByLabel('Комментарий', { exact: true })).toHaveValue('Черновик серии')
+  await expect(edit.getByLabel('Комментарий', { exact: true })).toHaveValue('Черновик операции')
   await edit.getByRole('button', { name: 'Закрыть', exact: true }).click()
-  await dayDetail(page).getByRole('button', { name: 'Подтвердить исполнение', exact: true }).click()
+  await operation.getByRole('button', { name: 'Подтвердить исполнение', exact: true }).click()
   await expectBlocked(page, intact)
   await dayDetail(page).getByRole('button', { name: 'Закрыть', exact: true }).click()
   await applyBuildB(page)
@@ -91,34 +89,34 @@ test('onboarding также блокирует применение новой �
   await applyBuildB(page)
 })
 
-test('реальный POST in-flight и pending confirm запрещают обновление без дублирования финансовой записи', async ({ page, request, deployment }) => {
+test('обновление заблокировано во время создания факта и после потери ответа до повтора', async ({ page, request, deployment }) => {
   const profile = await seedProfile(request, 30000)
   await startProfile(page, profile.login)
   await dayCell(page, moscowToday()).click()
   await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const modal = page.getByRole('dialog', { name: 'Новое событие' })
+  const modal = page.getByRole('dialog', { name: 'Новая операция' })
   const comment = `pending-confirm-${profile.login}`
   await modal.getByLabel('Сумма, ₽', { exact: true }).fill('123.45')
   await modal.getByLabel('Комментарий', { exact: true }).fill(comment)
-  await modal.getByLabel('Состояние первого вхождения').selectOption('CONFIRMED')
-  await deployment({ rule: { method: 'POST', pathIncludes: '/api/v1/events', mode: 'hold', remaining: 1 } })
+  await modal.getByLabel('Состояние').selectOption('CONFIRMED')
+  await deployment({ rule: { method: 'POST', pathIncludes: '/api/v1/operations/create', mode: 'hold-drop-response', remaining: 1 } })
   await modal.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect.poll(async () => (await deployment({})).held).toBe(1)
   const intact = await documentSentinel(page)
   await offerBuildB(page, deployment)
   await expectBlocked(page, intact)
-  // Only the transport is interrupted. The event POST is released to the real API.
-  // Its subsequent confirmation cannot reach the server, leaving a genuine pending-confirm UI.
-  await deployment({ rule: { method: 'PUT', pathIncludes: '/occurrences/', mode: 'disconnect', remaining: 10 }, release: true })
-  await expect(modal.getByRole('button', { name: 'Повторить подтверждение', exact: true })).toBeVisible()
+  // Drop the committed response and block transparent transport retries
+  // until the user explicitly chooses to resend the original command.
+  await deployment({ rule: { method: 'POST', pathIncludes: '/api/v1/operations/create', mode: 'disconnect', remaining: 10 }, release: true })
+  const retry = modal.getByRole('button', { name: 'Повторить сохранение' })
+  await expect(retry).toBeVisible()
   await expectBlocked(page, intact)
-  const before = await request.get('/api/v1/events', { headers: profile.headers })
-  expect((await before.json()).events.filter((event: { comment: string }) => event.comment === comment)).toHaveLength(1)
-  await deployment({ rule: null })
-  await modal.getByRole('button', { name: 'Повторить подтверждение', exact: true }).click()
+  const before = await operationsOn(request, profile.headers)
+  expect(before).toEqual([expect.objectContaining({ comment, status: 'CONFIRMED' })])
+  expect((await deployment({ rule: null })).counts.disconnected).toBeGreaterThan(0)
+  await retry.click()
   await expect(modal).toBeHidden()
-  const after = await request.get('/api/v1/events', { headers: profile.headers })
-  expect((await after.json()).events.filter((event: { comment: string }) => event.comment === comment)).toHaveLength(1)
+  expect(await operationsOn(request, profile.headers)).toEqual(before)
   await dayDetail(page).getByRole('button', { name: 'Закрыть', exact: true }).click()
   await applyBuildB(page)
 })
@@ -137,7 +135,7 @@ test('применение B в первой вкладке не перезаг�
   const intact = await documentSentinel(second)
   await dayCell(second, moscowToday()).click()
   await dayDetail(second).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const modal = second.getByRole('dialog', { name: 'Новое событие' })
+  const modal = second.getByRole('dialog', { name: 'Новая операция' })
   const comment = `old-tab-draft-${profile.login}`
   await modal.getByLabel('Сумма, ₽', { exact: true }).fill('987.65')
   await modal.getByLabel('Комментарий', { exact: true }).fill(comment)
@@ -170,8 +168,7 @@ test('применение B в первой вкладке не перезаг�
   await expect(modal.getByLabel('Комментарий', { exact: true })).toHaveValue(comment)
   await modal.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(modal).toBeHidden()
-  const events = await request.get('/api/v1/events', { headers: profile.headers })
-  expect((await events.json()).events.filter((event: { comment: string }) => event.comment === comment)).toHaveLength(1)
+  expect((await operationsOn(request, profile.headers)).filter(item => item.comment === comment)).toHaveLength(1)
   await second.reload()
   await expect(buildMarker(second)).toHaveAttribute('content', 'B')
   await expect(second.getByRole('heading', { name: 'План на месяц' })).toBeVisible()

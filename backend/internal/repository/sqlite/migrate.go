@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -98,6 +100,15 @@ func applyNextMigration(ctx context.Context, db *sql.DB, items []migration) (boo
 		}
 	}
 	next := items[applied]
+	var before []byte
+	var asOf time.Time
+	if next.name == "005_savings_goals.sql" {
+		asOf = time.Now().UTC()
+		before, err = savingsMigrationDigest(ctx, tx, asOf, false)
+		if err != nil {
+			return false, fmt.Errorf("migration %s: original ledger: %w", next.name, err)
+		}
+	}
 	if _, err = tx.ExecContext(ctx, next.script); err != nil {
 		return false, fmt.Errorf("migration %s: %w", next.name, err)
 	}
@@ -109,7 +120,38 @@ func applyNextMigration(ctx context.Context, db *sql.DB, items []migration) (boo
 	if _, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations(version,name,checksum) VALUES(?,?,?)`, next.version, next.name, next.checksum); err != nil {
 		return false, fmt.Errorf("record migration %s: %w", next.name, err)
 	}
+	if next.name == "005_savings_goals.sql" {
+		if err = verifySavingsMigration(ctx, tx, items, asOf, before); err != nil {
+			return false, fmt.Errorf("migration %s: %w", next.name, err)
+		}
+	}
+	if next.name == "006_standalone_operations.sql" {
+		if err = verifyLedgerReferences(ctx, tx); err != nil {
+			return false, fmt.Errorf("migration %s: %w", next.name, err)
+		}
+	}
 	return false, tx.Commit()
+}
+
+func verifyLedgerReferences(ctx context.Context, tx *sql.Tx) error {
+	var broken bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
+		return err
+	}
+	if broken {
+		return errors.New("foreign key violation")
+	}
+	// The old schema's separate foreign keys do not enforce owner equality.
+	// A mismatched occurrence would be silently filtered out of both snapshots.
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM occurrence_states o JOIN financial_events e ON o.event_id=e.id
+ WHERE o.user_id<>e.user_id)`).Scan(&broken); err != nil {
+		return err
+	}
+	if broken {
+		return errors.New("occurrence owner mismatch")
+	}
+	return nil
 }
 
 func appliedMigrations(ctx context.Context, db schemaReader, items []migration) (int, error) {

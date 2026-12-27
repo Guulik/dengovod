@@ -1,5 +1,6 @@
+import { operationsOn } from './operations'
 import { expect, test, type Page } from '@playwright/test'
-import { assertNoHorizontalOverflow, calendar, dayCell, dayDetail, loginUI, monthOffset, moscowToday, seedProfile, uniqueLogin } from './helpers'
+import { assertNoHorizontalOverflow, calendar, dayCell, dayDetail, loginAPI, loginUI, monthOffset, moscowToday, seedProfile, uniqueLogin } from './helpers'
 
 const balanceCard = (page: Page) => page.getByRole('button', { name: /Текущий баланс/ })
 const rowFor = (page: Page, marker: string) => dayDetail(page).getByRole('article').filter({ hasText: marker })
@@ -11,7 +12,7 @@ test('прошлый факт создаётся без первого якор�
   const date = monthOffset(moscowToday(), -1)
   const marker = `Неизвестный баланс ${uniqueLogin()}`
   const dialog = await createIncome(page, marker, date)
-  await dialog.getByLabel('Состояние первого вхождения').selectOption('CONFIRMED')
+  await dialog.getByLabel('Состояние').selectOption('CONFIRMED')
   await expect(dialog.getByLabel('Фактические дата и время (Москва)')).toHaveValue(`${date}T12:00`)
   await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(dialog).toBeHidden()
@@ -28,7 +29,7 @@ test('прошлый факт создаётся без первого якор�
 async function createIncome(page: Page, marker: string, date = moscowToday()) {
   await dayCell(page, date).click()
   await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Новое событие' })
+  const dialog = page.getByRole('dialog', { name: 'Новая операция' })
   await dialog.getByText('Доход', { exact: true }).click()
   await dialog.getByLabel('Сумма, ₽', { exact: true }).fill('8700')
   await dialog.getByLabel('Комментарий', { exact: true }).fill(marker)
@@ -54,7 +55,7 @@ test('план 8700 не меняет факт 10000; подтверждение
   const gate = new Promise<void>((done) => { release = done })
   const received = new Promise<{ url: string; body: unknown }>((done) => { captured = done })
   let confirmations = 0
-  await page.route('**/api/v1/events/*/occurrences/*', async (route) => {
+  await page.route('**/api/v1/operations/confirm', async (route) => {
     confirmations++
     const response = await route.fetch()
     captured({ url: route.request().url(), body: route.request().postDataJSON() })
@@ -71,7 +72,7 @@ test('план 8700 не меняет факт 10000; подтверждение
     await expect(balanceCard(page)).toContainText(/18\s*700/)
     await expect(page.getByRole('article').filter({ hasText: 'Деньги на жизнь' })).toContainText(/18\s*700/)
     // Exercise real API idempotency with the exact browser payload, then verify persistence in UI.
-    const repeat = await request.put(confirmation.url, { headers: profile.headers, data: confirmation.body })
+    const repeat = await request.post(confirmation.url, { headers: profile.headers, data: confirmation.body })
     expect(repeat.ok()).toBeTruthy()
     await page.reload()
     await expect(balanceCard(page)).toContainText(/18\s*700/)
@@ -89,17 +90,10 @@ test('план 8700 не меняет факт 10000; подтверждение
   } finally { release() }
 })
 
-test('подтверждается одно месячное вхождение; следующий месяц остаётся планом', async ({ page, request }) => {
-  const profile = await seedProfile(request, 10000)
+test('подтверждается одна дата прежней серии, следующий месяц остаётся планом', async ({ page }, info) => {
   const day = moscowToday().slice(-2)
-  const marker = `Месячная серия ${uniqueLogin()}`
-  // Beginning in the current month ensures valid days 29–31 too.
-  const response = await request.post('/api/v1/events', {
-    headers: profile.headers,
-    data: { kind: 'INCOME', necessity: 'REQUIRED', amount: { amount: 870000, currency: 'RUB' }, category_id: '', comment: marker, recurrence: { type: 'MONTHLY_ON_DAY', start_date: moscowToday(), day_of_month: Number(day), interval_days: null, until_date: null } },
-  })
-  expect(response.ok()).toBeTruthy()
-  await loginUI(page, profile.login)
+  const marker = 'Ежемесячный доход'
+  await loginUI(page, `legacy-monthly-${info.project.name}`)
   await dayCell(page, moscowToday()).click()
   const row = rowFor(page, marker)
   await row.getByRole('button', { name: 'Подтвердить исполнение' }).click()
@@ -131,7 +125,7 @@ test('резерв 400 не меняет факт, а подтверждение
   await loginUI(page, profile.login)
   await dayCell(page, moscowToday()).click()
   await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Новое событие' })
+  const dialog = page.getByRole('dialog', { name: 'Новая операция' })
   const marker = `Расход и резерв ${uniqueLogin()}`
   await dialog.getByLabel('Сумма, ₽', { exact: true }).fill('1500')
   await dialog.getByLabel('Комментарий', { exact: true }).fill(marker)
@@ -167,73 +161,77 @@ test('резерв 400 не меняет факт, а подтверждение
   await expect(evening).toContainText(/8\s*500/)
 })
 
-test('снять факт после изменения recurrence: план не выдумывается, сообщение явно объясняет результат', async ({ page, request }) => {
-  const profile = await seedProfile(request, 10000)
-  await loginUI(page, profile.login)
-  const marker = `Изменённое правило ${uniqueLogin()}`
-  const dialog = await createIncome(page, marker)
-  await dialog.getByRole('combobox', { name: 'Повторение', exact: true }).selectOption('MONTHLY_ON_DAY')
-  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await expect(dialog).toBeHidden()
-  const row = rowFor(page, marker)
-  await row.getByRole('button', { name: 'Подтвердить исполнение' }).click()
-  await row.getByLabel('Фактические дата и время (Москва)').fill('')
-  await row.getByRole('button', { name: 'Подтвердить факт' }).click()
-  await expect(row).toContainText('Факт · Доход')
-  await row.getByRole('button', { name: 'Изменить серию' }).click()
-  const editor = page.getByRole('dialog', { name: 'Редактировать событие' })
-  const differentDay = Number(moscowToday().slice(-2)) === 1 ? '2' : '1'
-  await editor.getByLabel('День месяца', { exact: true }).fill(differentDay)
-  await editor.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await expect(editor).toBeHidden()
-  await expect(row).toContainText('Факт · Доход')
-  const removed = page.waitForResponse((response) => response.url().includes('/occurrences/') && response.request().method() === 'PUT')
-  await row.getByRole('button', { name: 'Снять подтверждение', exact: true }).click()
-  const result = await removed
-  expect(result.ok()).toBeTruthy()
-  expect((await result.json()).plan_restored).toBe(false)
-  await expect(page.getByText('Подтверждение снято. План не восстановлен: правило повторения изменилось', { exact: false })).toBeVisible()
-  await expect(row).toHaveCount(0)
-  await expect(balanceCard(page)).toContainText(/10\s*000/)
-  await page.reload()
-  await dayCell(page, moscowToday()).click()
-  await expect(row).toHaveCount(0)
-  await expect(balanceCard(page)).toContainText(/10\s*000/)
-})
+for (const [scenario, reason] of [['deleted', 'удаления'], ['changed', 'изменения']]) {
+  test(`снятие старого факта не возвращает план после ${reason} серии`, async ({ page, request }, info) => {
+    const login = `legacy-${scenario}-${info.project.name}`
+    const { headers } = await loginAPI(request, login)
+    expect(await operationsOn(request, headers)).toEqual([
+      expect.objectContaining({ status: 'CONFIRMED', plan_available: false, series_deleted: scenario === 'deleted' }),
+    ])
+    await loginUI(page, login)
+    await dayCell(page, moscowToday()).click()
+    const row = rowFor(page, 'Старый расход')
+    await expect(row).toContainText('Факт · Обязательный расход')
+    await expect(row).toContainText('Исходного плана нет')
+    await expect(balanceCard(page)).toContainText(/9\s*400/)
+    const removed = page.waitForResponse(response => response.url().endsWith('/operations/unconfirm') && response.request().method() === 'POST')
+    await row.getByRole('button', { name: 'Снять подтверждение', exact: true }).click()
+    const result = await removed
+    expect(result.status()).toBe(200)
+    const receipt = await result.json()
+    expect(receipt.plan_restored).toBe(false)
+    await expect(page.getByText(/исходного плана больше нет/i)).toBeVisible()
+    await expect(row).toHaveCount(0)
+    await expect(balanceCard(page)).toContainText(/10\s*000/)
+    const repeat = await request.post(result.url(), {
+      headers,
+      data: result.request().postDataJSON(),
+    })
+    expect(repeat.status()).toBe(200)
+    expect(await repeat.json()).toEqual(receipt)
+    await page.reload()
+    await dayCell(page, moscowToday()).click()
+    await expect(row).toHaveCount(0)
+    await expect(balanceCard(page)).toContainText(/10\s*000/)
+    expect(await operationsOn(request, headers)).toEqual([])
+    const next = await operationsOn(request, headers, monthOffset(moscowToday(), 1))
+    if (scenario === 'changed') {
+      expect(next).toEqual([expect.objectContaining({ comment: 'Старый расход', status: 'PLANNED', plan_available: true })])
+    } else {
+      expect(next).toEqual([])
+    }
+  })
+}
 
-test('create-as-fact при потерянном ответе повторяет только тот же PUT и не создаёт второй план', async ({ page, request }) => {
+test('потеря ответа после атомарного создания факта повторяет одну и ту же команду', async ({ page, request }) => {
   const profile = await seedProfile(request, 10000)
   await loginUI(page, profile.login)
   const marker = `Повтор подтверждения ${uniqueLogin()}`
   const dialog = await createIncome(page, marker)
-  await dialog.getByLabel('Состояние первого вхождения').selectOption('CONFIRMED')
-  await dialog.getByLabel('Фактические дата и время (Москва)').fill('')
-  const writes: Array<{ method: string; url: string; body: unknown }> = []
-  page.on('request', (req) => {
-    if (/\/api\/v1\/events/.test(req.url()) && ['POST', 'PUT'].includes(req.method())) {
-      writes.push({ method: req.method(), url: req.url(), body: req.postDataJSON() })
-    }
-  })
-  let attempts = 0
-  await page.route('**/api/v1/events/*/occurrences/*', async (route) => {
-    attempts++
+  await dialog.getByLabel('Состояние').selectOption('CONFIRMED')
+  const commands: unknown[] = []
+  const receipts: unknown[] = []
+  await page.route('**/api/v1/operations/*', async (route) => {
+    expect(route.request().method()).toBe('POST')
+    expect(new URL(route.request().url()).pathname).toBe('/api/v1/operations/create')
+    commands.push(route.request().postDataJSON())
     const response = await route.fetch()
-    expect(response.ok()).toBeTruthy()
-    // The first PUT really commits in SQLite, but its response is lost in transit.
-    if (attempts === 1) return route.abort('failed')
+    expect(response.status()).toBe(200)
+    receipts.push(await response.json())
+    if (commands.length === 1) return route.abort('failed')
     return route.fulfill({ response })
   })
   await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await expect(dialog).toContainText('Операция создана как план; подтверждение не завершено')
-  await expect(dialog).toBeVisible()
-  await dialog.getByRole('button', { name: /повторить подтверждение|сохранить/i }).click()
+  await expect(dialog).toContainText('Результат неизвестен')
+  expect(commands[0]).toMatchObject({ command_id: expect.any(String), plan: { comment: marker }, fact: { effective_at: expect.any(String) } })
+  const before = await operationsOn(request, profile.headers)
+  expect(before).toEqual([expect.objectContaining({ status: 'CONFIRMED', comment: marker })])
+  await dialog.getByRole('button', { name: 'Повторить сохранение' }).click()
   await expect(dialog).toBeHidden()
-  expect(attempts).toBe(2)
-  expect(writes.map((value) => value.method)).toEqual(['POST', 'PUT', 'PUT'])
-  expect(writes[2]).toEqual(writes[1])
-  await expect(balanceCard(page)).toContainText(/18\s*700/)
-  const events = await request.get('/api/v1/events', { headers: profile.headers })
-  expect((await events.json()).events.filter((event: { comment: string }) => event.comment === marker)).toHaveLength(1)
+  expect(commands).toHaveLength(2)
+  expect(commands[1]).toEqual(commands[0])
+  expect(receipts[1]).toEqual(receipts[0])
+  expect(await operationsOn(request, profile.headers)).toEqual(before)
   await page.reload()
   await dayCell(page, moscowToday()).click()
   await expect(rowFor(page, marker)).toContainText('Факт · Доход')
