@@ -1,6 +1,12 @@
 # Точка продолжения от 27 декабря 2026 года
 
-## Инженерные практики, medium
+## Правила разработки и проектирование целей · medium
+
+Ветка `design/goals-and-development-rules`, основной worktree `.`, база `9cf9001`. Продолжаем [#27](https://github.com/Guulik/dengovod/issues/27) с частью [#24](https://github.com/Guulik/dengovod/issues/24) и [#9](https://github.com/Guulik/dengovod/issues/9). Класс критический из-за финансовых правил, конкуренции и миграции. Текущий этап ограничен проектированием.
+
+В [AGENTS.md](../../AGENTS.md#инженерные-практики) закреплены общие правила. Проверены все 10 TOML, сохранение разрешений и параметров моделей, локальные ссылки и загрузка правил через `openspec instructions design --change add-savings-goals --json`. Следующий шаг — независимая проверка проекта целей и сверка решений владельца. Публикации нет.
+
+## Предыдущий этап · инженерные практики, medium
 
 Ветка `docs/engineering-practices-role`, основной worktree `.`, исходный SHA `ece468e`. Добавлена [роль специалиста по инженерным практикам](../../.codex/agents/engineering_researcher.toml). Владелец подтвердил [сохранение монолита на Go и SQLite](../architecture/ADR-self-hosted.md) для самостоятельного размещения. Других продуктовых решений на этом этапе не принято. При повторной проверке [PR 28](https://github.com/Guulik/dengovod/pull/28) открыт. Техлид проверил 10 TOML-конфигураций, 42 локальные ссылки и `git diff --check`. Команды `openspec list` и `openspec validate --all --strict` не нашли активных изменений или спецификаций. Изменения локальные, без публикации. Следующий шаг перед реализацией целей — сверить утверждённые сценарии [#27](https://github.com/Guulik/dengovod/issues/27) с [#24](https://github.com/Guulik/dengovod/issues/24) и [#9](https://github.com/Guulik/dengovod/issues/9), зафиксировать границы этапа и открытые вопросы в OpenSpec.
 
