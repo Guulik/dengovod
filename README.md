@@ -4,7 +4,7 @@
 
 ## Требования
 
-- Go 1.26+
+- Go 1.26.1+
 - Node.js 24 LTS
 
 ## Запуск
@@ -78,7 +78,7 @@ make build
 
 ## Работа команды и приёмка
 
-Роли и порядок поставки: [`docs/delivery/README.md`](docs/delivery/README.md). Утверждённые сценарии: [`SPEC.md`](docs/delivery/SPEC.md), финансовые правила и API: [`CONTRACT.md`](docs/delivery/CONTRACT.md). Текущий статус: [`STATUS.md`](docs/delivery/STATUS.md).
+Начни с [путеводителя](docs/PROJECT_GUIDE.md) и [правил команды](AGENTS.md). Для новой сессии открой [точку продолжения](docs/delivery/RESUME.md). В [истории поставок](docs/delivery/README.md) собраны прежние решения и отчёты.
 
 Браузерные тесты используют собственные серверы и временную SQLite-базу:
 
