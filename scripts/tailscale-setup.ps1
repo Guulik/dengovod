@@ -28,12 +28,13 @@ if (-not $ip) {
     exit 1
 }
 
+$port = if ($env:DENGOVOD_PORT) { $env:DENGOVOD_PORT } else { '5173' }
 Write-Host 'Tailscale is ready.'
 Write-Host ''
 Write-Host "Tailscale IP: $ip"
-Write-Host "App URL (after make dev-remote): http://${ip}:5173"
+Write-Host "App URL (after make dev-remote): http://${ip}:${port}"
 Write-Host ''
 Write-Host 'Next steps:'
 Write-Host '  1. Install Tailscale on your phone and sign in to the same account'
 Write-Host '  2. On this PC: make dev-remote'
-Write-Host "  3. On phone browser: http://${ip}:5173"
+Write-Host "  3. On phone browser: http://${ip}:${port}"
