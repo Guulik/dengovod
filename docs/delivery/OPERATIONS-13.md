@@ -1,6 +1,6 @@
 # Самостоятельные операции · исследование до перехода
 
-[Задача #13](https://github.com/Guulik/dengovod/issues/13) · [Предложение](../../openspec/changes/standalone-operations/proposal.md) · [Сценарии](../../openspec/changes/standalone-operations/specs/standalone-operations/spec.md) · [Проект перехода](../../openspec/changes/standalone-operations/design.md)
+[Задача #13](https://github.com/Guulik/dengovod/issues/13) · [Предложение](../../openspec/changes/archive/2026-12-27-standalone-operations/proposal.md) · [Сценарии](../../openspec/specs/standalone-operations/spec.md) · [Проект перехода](../../openspec/changes/archive/2026-12-27-standalone-operations/design.md)
 
 ## Поведение до перехода
 
