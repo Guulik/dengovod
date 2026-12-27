@@ -14,6 +14,7 @@ import (
 
 func TestStartupRefusesUnsafeEnvironment(t *testing.T) {
 	dir, _, _ := fixture(t)
+	must(t, run(t.Context(), io.Discard, "init-db"))
 	for _, name := range []string{"DATABASE_PATH", "HTTP_ADDR", "ASSISTANT_ADDR", "ASSISTANT_CREDENTIALS_PATH"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "secret-test-value")
@@ -39,7 +40,10 @@ func TestStartupRefusesUnsafeEnvironment(t *testing.T) {
 		must(t, err)
 		defer listener.Close()
 		t.Setenv("DEMO_HTTPS_ADDR", listener.Addr().String())
-		expectRejected(t, dir)
+		must(t, os.Remove(filepath.Join(dir, "demo.db")))
+		if err := run(t.Context(), io.Discard); err == nil || err.Error() != "cannot bind DEMO_HTTPS_ADDR" {
+			t.Fatal("did not check occupied port before database")
+		}
 	})
 }
 
@@ -47,6 +51,7 @@ func TestStartupRefusesUnsafeFiles(t *testing.T) {
 	for _, name := range []string{"missing marker", "wrong marker", "public dir", "public key file", "bad certificate", "data link", "dist link", "dist in data", "data in dist", "secret in build", "database in build", "linked asset", "renamed key", "renamed database"} {
 		t.Run(name, func(t *testing.T) {
 			dir, dist, _ := fixture(t)
+			must(t, run(t.Context(), io.Discard, "init-db"))
 			marker := filepath.Join(dir, ".dengovod-demo")
 			alias := filepath.Join(filepath.Dir(dir), "alias")
 			switch name {
@@ -92,10 +97,11 @@ func TestStartupRefusesUnsafeFiles(t *testing.T) {
 }
 
 func TestRejectFileAliasesWithoutTouchingTarget(t *testing.T) {
-	for _, name := range []string{".dengovod-demo", "localhost.pem", "localhost-key.pem", "demo.db", "demo.db-wal", "demo.db-shm", "demo.db-journal"} {
+	for _, name := range []string{".dengovod-demo", "localhost.pem", "localhost-key.pem", ".demo-dataset", "demo.db", "demo.db-wal", "demo.db-shm", "demo.db-journal"} {
 		for kind, link := range map[string]func(string, string) error{"hard": os.Link, "symbolic": os.Symlink} {
 			t.Run(kind+"/"+name, func(t *testing.T) {
 				dir, _, _ := fixture(t)
+				must(t, run(t.Context(), io.Discard, "init-db"))
 				src, dst := filepath.Join(dir, name), filepath.Join(filepath.Dir(dir), "external")
 				if _, err := os.Stat(src); os.IsNotExist(err) {
 					must(t, os.WriteFile(dst, nil, 0600))

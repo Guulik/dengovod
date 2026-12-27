@@ -40,16 +40,30 @@ openssl x509 -in "$DEMO_DIR/localhost.pem" -text -noout > "$tmp/cert"
 grep -Fq 'IP Address:127.0.0.1' "$tmp/cert"
 grep -Fq 'DNS:localhost' "$tmp/cert"
 reject "$demo" init
-reject "$demo" backup "$copy"
-[[ ! -e $db ]]
+binding=$DEMO_DIR/.demo-dataset
+sql "$db" 'SELECT dataset_id FROM dataset_identity;' | cmp -s - "$binding"
+for file in "$binding" "$db"; do
+  mv "$file" "$tmp/removed"
+  reject "$demo" backup "$copy"
+  [[ ! -e $file ]]
+  mv "$tmp/removed" "$file"
+  chmod 644 "$file"
+  reject "$demo" backup "$copy"
+  chmod 600 "$file"
+done
 
-sql "$db" < "$root/backend/internal/repository/sqlite/migrations/004_dataset_identity.sql"
+# Совместимая база другого стенда не должна получить копию с нашей привязкой.
+DEMO_DIR="$tmp/second" "$demo" init
+mv "$db" "$tmp/original"
+cp "$tmp/second/demo.db" "$db"
+reject "$demo" backup "$copy"
+cmp -s "$db" "$tmp/second/demo.db"
+[[ ! -e $copy && ! -e $copy.sha256 ]]
+mv "$tmp/original" "$db"
+
 sql "$db" 'CREATE TABLE expense(cents INTEGER);
   INSERT INTO expense VALUES(10000);
   CREATE TABLE child(id INTEGER REFERENCES dataset_identity(singleton));'
-chmod 644 "$db"
-reject "$demo" backup "$copy"
-chmod 600 "$db"
 chmod 755 "$DEMO_DIR"
 reject "$demo" backup "$copy"
 chmod 700 "$DEMO_DIR"
@@ -80,6 +94,7 @@ DEMO_DIR="$restored" "$demo" restore "$copy"
 [[ $(sql "$db" 'SELECT sum(cents) FROM expense') == 15000 ]]
 [[ $(sql "$restored/demo.db" 'SELECT sum(cents) FROM expense') == 10000 ]]
 cmp -s "$copy" "$restored/demo.db"
+cmp -s "$binding" "$restored/.demo-dataset"
 for file in localhost-key.pem localhost.pem; do
   [[ -s $restored/$file ]]
   if cmp -s "$DEMO_DIR/$file" "$restored/$file"; then exit 1; fi
@@ -104,14 +119,27 @@ DEMO_DIR="$tmp/from-wal" "$demo" restore "$tmp/online"
 
 export DEMO_DIR="$tmp/unused"
 reject "$demo" restore "$db"
-sql "$tmp/other" 'CREATE TABLE other(id INTEGER)'
-digest=$(openssl dgst -sha256 < "$tmp/other")
-printf 'dengovod-demo-v1 %s\n' "${digest##* }" > "$tmp/other.sha256"
-reject "$demo" restore "$tmp/other"
+# Обе копии корректны как файлы SQLite и имеют верную контрольную сумму.
+for fault in history identity; do
+  file="$tmp/$fault"
+  cp "$copy" "$file"
+  if [[ $fault == history ]]; then
+    sql "$file" 'DELETE FROM schema_migrations WHERE version=(SELECT max(version) FROM schema_migrations)'
+    sql "$file" 'SELECT dataset_id FROM dataset_identity' | cmp -s - "$binding"
+  else
+    sql "$file" "UPDATE dataset_identity SET dataset_id='00000000-0000-0000-0000-000000000000'"
+  fi
+  [[ $(sql "$file" 'PRAGMA integrity_check; PRAGMA foreign_key_check;') == ok ]]
+  digest=$(openssl dgst -sha256 < "$file")
+  printf 'dengovod-demo-v1 %s\n' "${digest##* }" > "$file.sha256"
+  reject "$demo" restore "$file"
+  [[ ! -e $DEMO_DIR && $(openssl dgst -sha256 < "$file") == "$digest" ]]
+done
 ln -s "$copy" "$tmp/linked"
 cp "$copy.sha256" "$tmp/linked.sha256"
 reject "$demo" restore "$tmp/linked"
 sql "$copy" 'INSERT INTO expense VALUES(1)'
 reject "$demo" restore "$copy"
 [[ ! -e $DEMO_DIR ]]
+[[ -z $(find "$tmp" -name '.demo.*' -print) ]]
 echo 'demo.sh OK'

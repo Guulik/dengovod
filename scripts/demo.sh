@@ -47,18 +47,34 @@ regular() {
     fail "Нужен обычный файл владельца без ссылок."
 }
 
+private_file() {
+  regular "$1"
+  [[ $(mode "$1") == 600 ]] || fail "Закрытым файлам нужны права 0600."
+}
+
 check_demo() {
   local file
   [[ -d $DEMO_DIR && -O $DEMO_DIR && $(mode "$DEMO_DIR") == 700 ]] ||
     fail "Требуется личный каталог стенда с правами 0700."
-  for file in .dengovod-demo localhost.pem localhost-key.pem; do
-    regular "$DEMO_DIR/$file"
-  done
-  [[ $(mode "$DEMO_DIR/localhost-key.pem") == 600 ]] || fail "Ключу нужны права 0600."
+  regular "$DEMO_DIR/.dengovod-demo"
+  regular "$DEMO_DIR/localhost.pem"
+  private_file "$DEMO_DIR/localhost-key.pem"
+  private_file "$DEMO_DIR/.demo-dataset"
+  private_file "$db"
   printf '%s\n' "$marker" | cmp -s - "$DEMO_DIR/.dengovod-demo" || fail "Неверный маркер стенда."
-  for file in "$db" "$db-journal" "$db-wal" "$db-shm"; do
-    if [[ -e $file || -L $file ]]; then regular "$file"; fi
+  for file in "$db-journal" "$db-wal" "$db-shm"; do
+    if [[ -e $file || -L $file ]]; then private_file "$file"; fi
   done
+}
+
+# Сборка и снимок находятся на том же томе, что и результат.
+prepare_stage() {
+  stage=$(mktemp -d "$(dirname "$1")/.demo.XXXXXXXX")
+  trap 'find "$stage" -maxdepth 1 -type f -delete; rmdir "$stage"' EXIT
+}
+
+build_demo() {
+  (cd "$root/backend" && go build -mod=readonly -buildvcs=false -o "$stage/demo" ./cmd/demo)
 }
 
 init_demo() {
@@ -77,30 +93,31 @@ subjectAltName = IP:127.0.0.1,DNS:localhost
 basicConstraints = critical,CA:FALSE
 extendedKeyUsage = serverAuth
 EOF
-  if [[ -n ${1:-} ]]; then link "$1" "$db"; fi
+  if [[ $1 == init ]]; then
+    "$stage/demo" init-db
+  else
+    link "$stage/demo.db" "$db"
+    link "$stage/.demo-dataset" "$DEMO_DIR/.demo-dataset"
+  fi
   printf '%s\n' "$marker" > "$DEMO_DIR/.dengovod-demo"
 }
 
 serve_demo() {
   local binary="$DEMO_DIR/.demo-server"
   check_demo
-  export DEMO_DIR DEMO_DIST="${DEMO_DIST-$root/frontend/dist}" DEMO_HTTPS_ADDR="${DEMO_HTTPS_ADDR-127.0.0.1:8443}"
+  export DEMO_DIST="${DEMO_DIST-$root/frontend/dist}" DEMO_HTTPS_ADDR="${DEMO_HTTPS_ADDR-127.0.0.1:8443}"
   [[ $DEMO_DIST == /* ]] || fail "DEMO_DIST должен быть абсолютным."
-  export GOWORK=off GOTOOLCHAIN=local GOPROXY=off GONOPROXY=none
   if [[ -e $binary || -L $binary ]]; then
     regular "$binary"
     go version -m "$binary" | grep -Fx $'\tpath\tgithub.com/alshatilov/dengovod/backend/cmd/demo' >/dev/null ||
       fail "Путь для сборки занят другим файлом."
   fi
-  cd "$root/backend"
-  go build -mod=readonly -buildvcs=false -o "$binary" ./cmd/demo
+  prepare_stage "$binary"
+  build_demo
+  mv "$stage/demo" "$binary"
+  rmdir "$stage"
+  trap - EXIT
   exec "$binary"
-}
-
-# Временные файлы находятся на том же томе, что и результат, для link(2).
-stage_copy() {
-  stage=$(mktemp -d "$(dirname "$1")/.demo.XXXXXXXX")
-  trap 'find "$stage" -maxdepth 1 -type f -delete; rmdir "$stage"' EXIT
 }
 
 checksum() {
@@ -113,26 +130,34 @@ sqlite_read() {
   sqlite3 -batch -bail -init /dev/null -readonly "$@"
 }
 
-check_snapshot() {
+# Только завершённый автономный снимок можно читать без блокировок.
+snapshot_sql() {
+  (cd "$stage" && sqlite_read 'file:demo.db?immutable=1' "$1")
+}
+
+check_integrity() {
   local result
-  # Завершённый снимок самодостаточен, даже если исходная БД работала в WAL.
-  result=$(cd "$stage" && sqlite_read 'file:demo.db?immutable=1' 'PRAGMA integrity_check; PRAGMA foreign_key_check;
-    SELECT count(*) FROM dataset_identity WHERE singleton=1 AND length(dataset_id)=36;')
-  [[ $result == $'ok\n1' ]] || fail "Проверка копии SQLite не пройдена."
+  result=$(snapshot_sql 'PRAGMA integrity_check; PRAGMA foreign_key_check;')
+  [[ $result == ok ]] || fail "Проверка копии SQLite не пройдена."
+}
+
+check_binding() {
+  build_demo
+  DEMO_DIR="$stage" "$stage/demo" check-db
 }
 
 backup_demo() {
   local dest=$1
   check_demo
-  regular "$db"
-  [[ $(mode "$db") == 600 ]] || fail "Базе стенда нужны права 0600."
   require_new "$dest"
   require_new "$dest.sha256"
   [[ ! -e $(dirname "$dest")/.dengovod-demo ]] || fail "Храните копию отдельно от стенда."
-  stage_copy "$dest"
+  prepare_stage "$dest"
+  cat "$DEMO_DIR/.demo-dataset" > "$stage/.demo-dataset"
   # В команде SQLite нет пользовательских путей, даже при кавычках в имени.
   (cd "$stage" && sqlite_read "$db" '.timeout 5000' '.backup demo.db')
-  check_snapshot
+  check_integrity
+  check_binding
   checksum > "$stage/manifest"
   link "$stage/manifest" "$dest.sha256"
   if ! link "$stage/demo.db" "$dest"; then
@@ -146,11 +171,13 @@ restore_demo() {
   require_new "$DEMO_DIR"
   regular "$source"
   regular "$source.sha256"
-  stage_copy "$DEMO_DIR"
+  prepare_stage "$DEMO_DIR"
   cat "$source" > "$stage/demo.db"
   checksum | cmp -s - "$source.sha256" || fail "Неверная контрольная сумма или формат копии."
-  check_snapshot
-  init_demo "$stage/demo.db"
+  check_integrity
+  snapshot_sql 'SELECT dataset_id FROM dataset_identity WHERE singleton=1;' > "$stage/.demo-dataset"
+  check_binding
+  init_demo restore
 }
 
 [[ -z ${DATABASE_PATH:-} && -z ${HTTP_ADDR:-} && -z ${ASSISTANT_ADDR:-} && -z ${ASSISTANT_CREDENTIALS_PATH:-} ]] ||
@@ -158,8 +185,13 @@ restore_demo() {
 [[ -n ${DEMO_DIR:-} && $DEMO_DIR != *[?#]* ]] || fail "Задайте DEMO_DIR без символов ? и #."
 DEMO_DIR=$(outside_repo "$DEMO_DIR")
 db=$DEMO_DIR/demo.db
+export DEMO_DIR GOWORK=off GOTOOLCHAIN=local GOPROXY=off GONOPROXY=none
 case "${1:-}:$#" in
-  init:1) init_demo ;;
+  init:1)
+    require_new "$DEMO_DIR"
+    prepare_stage "$DEMO_DIR"
+    build_demo
+    init_demo init ;;
   serve:1) serve_demo ;;
   backup:2|restore:2)
     copy=$2

@@ -22,39 +22,50 @@ func physicalDir(path string) bool {
 	return err == nil && path == canonical
 }
 
+func checkDir(dir string) error {
+	if !physicalDir(dir) {
+		return unsafeFiles
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || !owned(info) || info.Mode().Perm() != 0700 {
+		return unsafeFiles
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return unsafeFiles
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !owned(info) {
+			return unsafeFiles
+		}
+		// The same file may be opened with different casing on macOS.
+		name := strings.ToLower(entry.Name())
+		if info.IsDir() && strings.HasPrefix(name, ".") && name != ".demo-dataset" {
+			continue // The launcher may build in a private subdirectory.
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
+			return unsafeFiles
+		}
+		if name == ".demo-dataset" && info.Size() != 37 {
+			return unsafeFiles
+		}
+		private := name == "localhost-key.pem" || name == ".demo-dataset" || strings.HasPrefix(name, "demo.db")
+		if private && info.Mode().Perm() != 0600 {
+			return unsafeFiles
+		}
+	}
+	return nil
+}
+
 func checkFiles(dir, dist string) (tls.Certificate, error) {
 	var empty tls.Certificate
-	if !physicalDir(dir) || !physicalDir(dist) {
+	if !physicalDir(dist) {
 		return empty, unsafeFiles
 	}
 	a, b := strings.ToLower(dir)+"/", strings.ToLower(dist)+"/"
 	if strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
 		return empty, unsafeFiles
-	}
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || !owned(info) || info.Mode().Perm() != 0700 {
-		return empty, unsafeFiles
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return empty, unsafeFiles
-	}
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil || !owned(info) {
-			return empty, unsafeFiles
-		}
-		if info.IsDir() && strings.HasPrefix(entry.Name(), ".") {
-			continue // The launcher may build in a private subdirectory.
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
-			return empty, unsafeFiles
-		}
-		if entry.Name() == "localhost-key.pem" || strings.HasPrefix(entry.Name(), "demo.db") {
-			if info.Mode().Perm()&0077 != 0 {
-				return empty, unsafeFiles
-			}
-		}
 	}
 	marker, err := os.ReadFile(filepath.Join(dir, ".dengovod-demo"))
 	if err != nil || string(marker) != "dengovod-demo-v1\n" {
@@ -74,22 +85,6 @@ func checkFiles(dir, dist string) (tls.Certificate, error) {
 		return empty, unsafeFiles
 	}
 	return cert, nil
-}
-
-// Create with private permissions even when invoked outside the launcher.
-func prepareDatabase(path string) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-	if err == nil {
-		return file.Close()
-	}
-	if !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || !owned(info) || info.Mode().Perm() != 0600 {
-		return unsafeFiles
-	}
-	return nil
 }
 
 var publicFile = regexp.MustCompile(`^(index\.html|sw\.js|pwa-runtime\.js|manifest\.webmanifest|favicon\.svg|icons\.svg|workbox-[a-zA-Z0-9_-]+\.js|pwa-icons/[a-zA-Z0-9_-]+\.png|assets/[a-zA-Z0-9_.-]+\.(js|css|png|svg|jpe?g|webp|woff2?))$`)

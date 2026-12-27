@@ -58,11 +58,13 @@ func localProxy(addr string, ui http.Handler) (*httputil.ReverseProxy, http.Hand
 var uiPath = regexp.MustCompile(`^/api/v1/[a-zA-Z0-9-]+(/[a-zA-Z0-9-]+)*$`)
 
 func frontend(host string, store *sqlite.Store, proxy http.Handler, files map[string][]byte) http.Handler {
+	canonical := strings.TrimSuffix(host, ":443")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		origins := r.Header.Values("Origin")
-		if r.Host != host || len(origins) > 1 || (len(origins) == 1 && origins[0] != "https://"+host) {
+		if (r.Host != canonical && r.Host != host) || len(origins) > 1 ||
+			(len(origins) == 1 && origins[0] != "https://"+canonical && origins[0] != "https://"+host) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

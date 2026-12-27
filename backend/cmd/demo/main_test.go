@@ -11,7 +11,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -111,6 +110,7 @@ func launch(t *testing.T) (string, func()) {
 
 func TestLoopbackDemo(t *testing.T) {
 	dir, _, client := fixture(t)
+	must(t, run(t.Context(), io.Discard, "init-db"))
 	base, stop := launch(t)
 	var token string
 	request := func(path, body string, status int) ([]byte, http.Header) {
@@ -227,10 +227,16 @@ func expectRejected(t *testing.T, dir string) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	var buf bytes.Buffer
-	if err := run(ctx, &buf); err == nil || buf.Len() != 0 || strings.Contains(err.Error(), "secret-test-value") {
+	path := filepath.Join(dir, "demo.db")
+	before, err := os.ReadFile(path)
+	must(t, err)
+	err = run(ctx, &buf)
+	if err == nil || buf.Len() != 0 || strings.Contains(err.Error(), "secret-test-value") {
 		t.Fatal("unexpected startup or output")
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "demo.db")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("opened SQLite before refusing startup")
+	after, err := os.ReadFile(path)
+	must(t, err)
+	if !bytes.Equal(before, after) {
+		t.Fatal("changed SQLite before refusing startup")
 	}
 }
