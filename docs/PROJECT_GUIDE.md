@@ -56,4 +56,6 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 - [Выбор Go и SQLite для самостоятельного размещения](architecture/ADR-self-hosted.md).
 - [Архитектура](architecture/README.md) описывает проектные решения.
 - API ассистента #22/#23 прошёл локальную приёмку по [спецификации](../openspec/specs/assistant-read-api/spec.md). [ADR-021](architecture/ADR-021-assistant-api.md) задаёт границы доступа, [контракт HTTP](architecture/assistant-api-v1.md) описывает ответ и ограничения. По умолчанию доступ выключен. Для отдельной проверки используй [инструкцию оператора](architecture/assistant-access-v1.md). Не проксируй порт ассистента через Vite или Tailscale.
+- [Цели #24/#9/#27](../openspec/changes/add-savings-goals/tasks.md) в разработке. [Этап A](delivery/SAVINGS-STAGE-A.md) покрывает расчёты и отдельную форму. Следом идёт [финансовая основа](../openspec/changes/add-savings-goals/design.md) на временной SQLite без пользовательских маршрутов. Не применяй экспериментальную миграцию 005 к личным данным.
+- [Управление через ChatGPT](../openspec/changes/manage-finances-via-chatgpt/proposal.md) выделено в отдельное предложение. Доступ на запись через MCP пока не включён.
 - [Точка продолжения](delivery/RESUME.md) указывает последний проверенный этап. [Отчёты](delivery/README.md) сохраняют историю.
