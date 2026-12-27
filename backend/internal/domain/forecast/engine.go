@@ -429,6 +429,11 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	for d := today; !d.After(to); d = d.AddDays(1) {
 		dates = append(dates, d)
 	}
+	// A day's net change only contributes to money for life on earlier
+	// requested days. The change can exceed MaxMoney even if both balances fit.
+	needsSuffix := func(d domain.CalendarDate) bool {
+		return d.After(input.RangeFrom) && !d.After(last)
+	}
 	for _, d := range dates {
 		if err = ctx.Err(); err != nil {
 			return Output{}, err
@@ -449,7 +454,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 			}
 			if p.anchor != nil {
 				day.ledger = transform{true, p.amount}
-			} else if known {
+			} else if known && needsSuffix(d) {
 				day.ledger.value, err = domain.AddMoney(day.ledger.value, p.amount)
 				if err != nil {
 					return Output{}, err
@@ -577,7 +582,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 			}
 			day.projection.MoneyForLife = moneyPtr(value)
 		}
-		if !d.After(last) {
+		if needsSuffix(d) && !suffix.reset {
 			daily := day.ledger
 			for _, delta := range []int64{day.planIncome, -day.planRequired, -day.reserve} {
 				daily.value, err = domain.AddMoney(daily.value, delta)

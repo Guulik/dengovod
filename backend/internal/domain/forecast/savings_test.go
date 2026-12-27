@@ -10,6 +10,63 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestSavingsMaximumAllocationOnFirstVisibleDay(t *testing.T) {
+	input := baseInput("2026-07-02T12:00:00Z", "2026-07-01T08:00:00Z", domain.MaxMoney, 0, domain.HorizonCustomDate, "2026-07-02")
+	input.Transfers = []domain.SavingsTransfer{{ToGoalID: uuid.UUID{1}, Amount: domain.MaxMoney, EffectiveAt: input.AsOf, Sequence: 1}}
+	input.Events = []domain.FinancialEvent{event(domain.EventKindExpense, domain.NecessityRequired, 1, "2026-07-02")}
+	t.Run("required plan", func(t *testing.T) {
+		out, err := CalculateContext(t.Context(), input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Summary.CurrentBalance.Amount != 0 || out.Summary.MoneyForLife.Amount != -1 ||
+			out.Days[0].ExpectedBalance.Amount != -1 || out.Days[0].MoneyForLife.Amount != -1 {
+			t.Fatalf("unexpected projection: %+v, %+v", out.Summary, out.Days[0])
+		}
+	})
+	t.Run("posted expense", func(t *testing.T) {
+		posted := input
+		posted.Occurrences = []domain.EventOccurrence{{
+			EventID: uuid.New(), Date: input.RangeFrom, EffectiveAt: &input.AsOf, Sequence: 2,
+			Status: domain.OccurrenceConfirmed, Kind: domain.EventKindExpense, Necessity: domain.NecessityRequired, Amount: domain.Rub(1),
+		}}
+		out, err := CalculateContext(t.Context(), posted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Summary.CurrentBalance.Amount != -1 || out.Summary.MoneyForLife.Amount != -2 ||
+			out.Days[0].ExpectedBalance.Amount != -2 || out.Days[0].RequiredTotal.Amount != 2 {
+			t.Fatalf("unexpected projection: %+v, %+v", out.Summary, out.Days[0])
+		}
+	})
+	t.Run("forecast below minimum", func(t *testing.T) {
+		tooMuch := input
+		tooMuch.DayCosts = []domain.DayCostVersion{{EffectiveFrom: input.RangeFrom, Amount: domain.Rub(domain.MaxMoney)}}
+		var de *domain.DomainError
+		if _, err := CalculateContext(t.Context(), tooMuch); !errors.As(err, &de) || de.Code != "CALCULATION_OVERFLOW" {
+			t.Fatalf("expected real forecast overflow, got %v", err)
+		}
+	})
+}
+
+func TestSavingsLaterAnchorDiscardsUnusedChange(t *testing.T) {
+	input := baseInput("2026-07-03T12:00:00Z", "2026-07-01T08:00:00Z", domain.MaxMoney, 0, domain.HorizonCustomDate, "2026-07-03")
+	input.RangeFrom = date("2026-07-01")
+	input.Anchors = []domain.BalanceAnchor{input.Anchor, {AnchoredAt: input.AsOf, Amount: domain.Rub(0), Sequence: 2}}
+	input.Transfers = []domain.SavingsTransfer{{ToGoalID: uuid.UUID{1}, Amount: domain.MaxMoney, EffectiveAt: at("2026-07-02T08:00:00Z"), Sequence: 1}}
+	input.Overrides = []domain.DayCostOverride{{DateFrom: date("2026-07-02"), DateTo: date("2026-07-02"), DailyAmount: domain.Rub(1)}}
+	out, err := CalculateContext(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int64{domain.MaxMoney, -1, 0} {
+		day := out.Days[i]
+		if day.ExpectedBalance.Amount != want || day.MoneyForLife.Amount != 0 {
+			t.Errorf("day %d: balance = %v, money for life = %v", i, day.ExpectedBalance, day.MoneyForLife)
+		}
+	}
+}
+
 func TestSavingsProjectionAndHiddenHistory(t *testing.T) {
 	ctx := t.Context()
 	input := baseInput("2026-07-05T09:00:00Z", "2026-07-01T08:00:00Z", 100000, 100, domain.HorizonCustomDate, "2026-07-05")
