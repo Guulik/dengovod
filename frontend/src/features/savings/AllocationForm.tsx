@@ -58,6 +58,9 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
   }
 
   const selected = new Set(rows.map(row => row.goal))
+  const unavailableGoal = active.some(goal => !selected.has(goal.id))
+    ? 'Цель недоступна. Выберите другую.'
+    : 'Цель недоступна. Нажмите «Удалить строку».'
   const lines = rows.map(row => {
     const goal = active.find(g => g.id === row.goal)
     const amount = parseRubles(row.value)
@@ -157,7 +160,7 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
       {rows.map((row, index) => {
         const { goal, error } = lines[index]
         const label = goal?.name ?? String(index + 1)
-        const goalError = row.goal && !goal ? 'Цель недоступна. Выберите другую.'
+        const goalError = row.goal && !goal ? unavailableGoal
           : !row.goal && row.goalTouched ? 'Выберите цель' : undefined
         const errorId = `${formId}-goal-${row.key}`
         const amountError = row.amountTouched || row.value ? error : undefined
