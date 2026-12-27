@@ -52,4 +52,6 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 - Требования переносятся в [OpenSpec](../openspec/specs/) постепенно. До переноса конкретной возможности используй [SPEC](delivery/SPEC.md), [финансовый контракт](delivery/CONTRACT.md) и связанные документы отдельных поставок. Активные изменения ведутся в [changes](../openspec/changes/).
 - [Выбор Go и SQLite для самостоятельного размещения](architecture/ADR-self-hosted.md).
 - [Архитектура](architecture/README.md) описывает проектные решения. [ADR-021](architecture/ADR-021-assistant-api.md) и [контракт ассистента](architecture/assistant-api-v1.md) описывают проект интеграции. Реализованные маршруты сверяй с router.go.
+- [Цели, этап A](../openspec/changes/add-savings-goals/design.md#первый-этап-разработки). Расчёты в `backend/internal/domain/savings` и форма распределения в `frontend/src/features/savings/AllocationForm.tsx` пока изолированы от приложения и БД.
+- Владелец одобрил [управление выбранным профилем через MCP](../openspec/changes/manage-finances-via-chatgpt/proposal.md) с чтением и записью. Пока это проект, ChatGPT не подключён. Отдельный порт API чтения реализован в `feature/assistant-api` и пока отсутствует в `feature/goals-core`.
 - [Точка продолжения](delivery/RESUME.md) указывает последний проверенный этап. [Отчёты](delivery/README.md) сохраняют историю.
