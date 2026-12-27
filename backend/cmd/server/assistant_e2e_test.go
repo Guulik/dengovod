@@ -491,6 +491,32 @@ func (e *assistantRun) credentialFailures(path string, p profile) {
 		t.Fatal("cannot restore credential permissions")
 	}
 	e.checkSnapshot(path, p)
+
+	// Simulate an unsafe sidecar while the server holds the store open.
+	// Never truncate an existing WAL or unlink a file created by SQLite.
+	func() {
+		wal := e.keys + "-wal"
+		f, err := os.OpenFile(wal, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal("cannot create isolated WAL fixture")
+		}
+		defer f.Close()
+		created, err := f.Stat()
+		if err != nil {
+			t.Fatal("cannot identify WAL fixture")
+		}
+		defer func() {
+			current, err := os.Lstat(wal)
+			if err != nil || !os.SameFile(created, current) || os.Remove(wal) != nil {
+				t.Fatal("cannot safely remove WAL fixture")
+			}
+		}()
+		if f.Chmod(0644) != nil {
+			t.Fatal("cannot simulate unsafe WAL permissions")
+		}
+		e.call(e.api, "GET", path, p.key, "", 503)
+	}()
+	e.checkSnapshot(path, p)
 	original := e.tokenID("")
 	p.key = e.issue(p.owner)
 	id := e.tokenID(original)
