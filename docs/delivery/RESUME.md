@@ -1,5 +1,11 @@
 # Точка продолжения от 27 декабря 2026 года
 
+## Разработка целей · этап A · medium
+
+Основной worktree `.`, ветка `feature/goals-core` от `66ee51f`, критический этап [#27](https://github.com/Guulik/dengovod/issues/27) с #24/#9. По запросу владельца начинаем разработку согласованных расчётов и формы без подключения к данным. По [плану](../../openspec/changes/add-savings-goals/tasks.md) шаг A.1 прошёл проверку бизнес-QA и backend-ревьюера. На изменениях к `66ee51f` прошли `openspec validate add-savings-goals --strict` и `git diff --check`. Следующие шаги A.2 и A.3 независимы. Публикации нет.
+
+На момент проверки #22 и #23 открыты, [PR 28](https://github.com/Guulik/dengovod/pull/28) содержит модель чтения без миграции 004. Интеграция с хранилищем, финансовым снимком и интерфейсом приложения остаётся после этих зависимостей. Не занимать номер 004.
+
 ## Правила разработки и проектирование целей · medium
 
 Ветка `design/goals-and-development-rules`, основной worktree `.`, база `9cf9001`. Продолжаем [#27](https://github.com/Guulik/dengovod/issues/27) с частью [#24](https://github.com/Guulik/dengovod/issues/24) и [#9](https://github.com/Guulik/dengovod/issues/9). Класс критический из-за финансовых правил, конкуренции и миграции. Текущий этап ограничен проектированием.
