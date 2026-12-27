@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/google/uuid"
@@ -303,4 +305,66 @@ func TestStandaloneBoundaryOldForecastAndNewDayOverflow(t *testing.T) {
 	q.reopen()
 	q.totals(domain.MaxMoney-100, domain.MaxMoney-100)
 	q.evening(july12, 2, -100)
+}
+
+func TestStandaloneBoundaryDenseSchedule(t *testing.T) {
+	q := newOpQA(t, july11)
+	q.setup(100, july11+morning, 0, july11)
+	rules := make(map[string]bool)
+	for range 55 {
+		e := q.oldRule(domain.EventKindExpense, 1, july11, "")
+		rules[e.ID.String()] = true
+	}
+	far := q.now.AddDate(0, 0, 3660)
+	date := far.Format(time.DateOnly)
+	// The date itself is allowed, but 55 * 3661 exceeds the ordinary projection cap.
+	result := q.call("GET", "/calendar?from="+date+"&to="+date, nil, 400)
+	opCode(t, result, "VALIDATION_ERROR")
+	details := businessField[[]opJSON](t, businessField[opJSON](t, result, "error"), "details")
+	if len(details) != 1 || businessField[string](t, details[0], "field") != "range" {
+		t.Fatal("expected occurrence limit on the calculated window")
+	}
+
+	rows := boundaryRows(q, date)
+	if len(rows) != 55 {
+		t.Fatalf("expected 55 plans before deletion, got %d entries", len(rows))
+	}
+	target := rows[0]
+	if !rules[target.EventID] || target.Status != "PLANNED" || target.ID != target.EventID+":"+date {
+		t.Fatalf("unexpected deletion target %+v", target)
+	}
+	cmd := target.command()
+	receipt := q.send("delete", cmd)
+	q.reopen()
+	before := q.counts()
+	q.repeat("delete", cmd, receipt)
+	from, to := far.AddDate(0, 0, -1).Format(time.DateOnly), far.AddDate(0, 0, 1).Format(time.DateOnly)
+	out := q.call("GET", "/calendar?view=operations&from="+from+"&to="+to, nil, 200)
+	q.unchanged(before)
+	days := businessField[[]opJSON](t, out, "days")
+	if len(days) != 3 || string(out["summary"]) != "null" || businessField[string](t, out, "version") != receipt.Version {
+		t.Fatal("expected three days without totals at the committed version")
+	}
+	for i, count := range []int{55, 54, 55} {
+		day := days[i]
+		d := []string{from, date, to}[i]
+		want := maps.Clone(rules)
+		if d == date {
+			delete(want, target.EventID)
+		}
+		entries := businessField[[]opEntry](t, day, "events")
+		if businessField[string](t, day, "date") != d || len(entries) != count || len(day) != 3 {
+			t.Fatalf("%s: expected %d plans without calculated totals, got %d entries", d, count, len(entries))
+		}
+		businessMoney(t, day, "day_cost", 0)
+		for _, row := range entries {
+			if !want[row.EventID] || row.ID != row.EventID+":"+d || row.Scheduled != d || row.Original != d ||
+				row.Status != "PLANNED" || row.Available == nil || !*row.Available || row.Effective != nil ||
+				row.Kind != "EXPENSE" || row.Necessity != "REQUIRED" ||
+				row.Amount.Amount != 1 || row.Amount.Currency != "RUB" || row.Version != receipt.Version {
+				t.Fatalf("%s: unexpected or duplicate payment %+v", d, row)
+			}
+			delete(want, row.EventID)
+		}
+	}
 }
