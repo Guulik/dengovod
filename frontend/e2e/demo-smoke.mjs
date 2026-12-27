@@ -94,6 +94,7 @@ async function withDemo(directory, scenario) {
     await context.route(url => url.origin !== origin, route => route.abort())
     const page = await context.newPage()
     await loginUI(page, login)
+    await expect(page.getByRole('banner').getByText(login, { exact: true })).toBeVisible()
     await scenario(page)
   } finally {
     interrupt.signal.removeEventListener('abort', cancel)
@@ -116,6 +117,10 @@ const rows = page => dayDetail(page).getByRole('article')
 const first = 'Тетрадь'
 const second = 'Карандаш'
 
+async function expectRubles(container, amount) {
+  await expect(container.getByText(`${amount} ₽`, { exact: true })).toBeVisible()
+}
+
 async function reconcile(page) {
   await page.getByRole('button', { name: 'Указать текущий остаток' }).click()
   const setup = page.getByRole('dialog', { name: 'Настроим ваш прогноз' })
@@ -123,14 +128,14 @@ async function reconcile(page) {
   await setup.getByLabel('Базовая стоимость дня, ₽').fill('0')
   await setup.getByLabel('Горизонт планирования').selectOption('END_OF_MONTH')
   await setup.getByRole('button', { name: 'Начать планировать' }).click()
-  await expect(balance(page)).toContainText(/900\s*₽/)
+  await expectRubles(balance(page), 900)
   await balance(page).click()
   const modal = page.getByRole('dialog', { name: 'Текущий баланс' })
   await modal.getByLabel('Новый баланс, ₽').fill('800')
   await modal.getByRole('button', { name: 'Сохранить' }).click()
   await expect(modal).toBeHidden()
-  await expect(balance(page)).toContainText(/800\s*₽/)
-  await expect(dayCell(page, date)).toContainText(/800\s*₽/)
+  await expectRubles(balance(page), 800)
+  await expectRubles(dayCell(page, date), 800)
   await dayCell(page, date).click()
 }
 
@@ -138,19 +143,19 @@ async function spend(page, comment, amount, before, after) {
   await createExpenseUI(page, comment, amount)
   const row = rows(page).filter({ hasText: comment })
   await expect(row).toContainText('План · Обязательный расход')
-  await expect(balance(page)).toContainText(before)
-  await expect(dayCell(page, date)).toContainText(after)
+  await expectRubles(balance(page), before)
+  await expectRubles(dayCell(page, date), after)
   await row.getByRole('button', { name: 'Подтвердить исполнение' }).click()
   await row.getByRole('button', { name: 'Подтвердить факт' }).click()
   await expect(row).toContainText('Факт · Обязательный расход')
-  await expect(balance(page)).toContainText(after)
-  await expect(dayCell(page, date)).toContainText(after)
+  await expectRubles(balance(page), after)
+  await expectRubles(dayCell(page, date), after)
 }
 
 async function checkLedger(page, both = false) {
-  const total = both ? /650\s*₽/ : /700\s*₽/
-  await expect(balance(page)).toContainText(total)
-  await expect(dayCell(page, date)).toContainText(total)
+  const total = both ? 650 : 700
+  await expectRubles(balance(page), total)
+  await expectRubles(dayCell(page, date), total)
   await dayCell(page, date).click()
   await expect(rows(page)).toHaveCount(both ? 2 : 1)
   await expect(rows(page).filter({ hasText: first })).toContainText(/Факт · Обязательный расход\s*−100\s*₽/)
@@ -161,6 +166,15 @@ async function checkLedger(page, both = false) {
 async function checkOfflineShell(page) {
   await expect(page.getByText('Оболочка готова к открытию без сети')).toBeVisible()
   await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated')
+  // The first document may be uncontrolled. Observe the authenticated request from a new document.
+  const [response] = await Promise.all([
+    page.waitForResponse(res => res.fromServiceWorker() && res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/v1/balance'),
+    page.reload(),
+  ])
+  assert.equal(response.status(), 200)
+  assert.ok(/^Bearer \S+$/.test(await response.request().headerValue('authorization')), 'Expected an authenticated balance request')
+  assert.deepEqual((await response.json()).computed_balance, { amount: 70_000, currency: 'RUB' })
+  await expectRubles(balance(page), 700)
   const context = page.context()
   await page.close()
   await context.setOffline(true)
@@ -187,27 +201,32 @@ try {
   run(original, 'init')
   await withDemo(original, async page => {
     await reconcile(page)
-    await spend(page, first, '100', /800\s*₽/, /700\s*₽/)
+    await spend(page, first, '100', 800, 700)
     await checkOfflineShell(page)
   })
   console.log('PASS: verified HTTPS, calendar, confirmed expense, offline shell')
   await withDemo(original, async page => {
     await checkLedger(page)
     run(original, 'backup')
-    await spend(page, second, '50', /700\s*₽/, /650\s*₽/)
+    await spend(page, second, '50', 700, 650)
     await page.reload()
     await checkLedger(page, true)
   })
   const db = join(original, 'demo.db')
   const [before, copy] = await Promise.all([readFile(db), readFile(backup)])
+  async function checkSources() {
+    assert.ok(before.equals(await readFile(db)), 'Original database must be preserved')
+    assert.ok(copy.equals(await readFile(backup)), 'Backup must be preserved')
+  }
   run(original, 'backup', true)
   run(original, 'restore', true)
-  assert.ok(before.equals(await readFile(db)) && copy.equals(await readFile(backup)), 'Existing database and backup must be preserved')
+  await checkSources()
   run(restored, 'restore')
   await withDemo(restored, async page => {
     await page.setViewportSize({ width: 390, height: 844 })
     await checkLedger(page)
   })
+  await checkSources()
   console.log('PASS: restart, live backup, overwrite refusal, restored calendar at 390px')
 } finally {
   await rm(sandbox, { recursive: true, force: true, maxRetries: 3 })
