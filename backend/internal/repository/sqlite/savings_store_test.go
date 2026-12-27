@@ -529,3 +529,42 @@ func TestSavingsStoreReceiptBelongsToOwnerAndRequest(t *testing.T) {
 		t.Error("replay returned a receipt for a different request")
 	}
 }
+
+func TestSavingsStoreRejectsChangedReceiptOnReplay(t *testing.T) {
+	for _, tc := range []struct{ name, update string }{
+		{"free balance", "receipt_json=json_replace(receipt_json,'$.State.Free',71)"},
+		{"before total", "receipt_json=json_replace(receipt_json,'$.Before.Total',99)"},
+		{"revision", "committed_version=committed_version+1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, u := ledgerStore(t)
+			a := storeSavingsGoal(t, s, u.ID, "А")
+			anchor := storeSavingsCommand(t, s, u.ID, savings.Command{Kind: savings.KindReconcile, Amount: 100})
+			cmd := savings.Command{ID: uuid.New(), Kind: savings.KindAllocate, ExpectedVersion: anchor.State.Version,
+				Lines: []savings.Line{{GoalID: a, Amount: 30}}}
+			clock := func() time.Time { return ledgerNow }
+			r, err := s.ApplySavings(ctx, u.ID, cmd, clock)
+			if err != nil || *r.State.Free != 70 || *r.Before.Total != 100 {
+				t.Fatalf("unexpected allocation: %+v, %v", r, err)
+			}
+			const command = "SELECT receipt_json,committed_version FROM savings_commands WHERE kind='ALLOCATE'"
+			original := snapshot(t, s.db, command)
+			execSQL(t, s.db, "UPDATE savings_commands SET "+tc.update+" WHERE kind='ALLOCATE'")
+			damaged := snapshot(t, s.db, command)
+			if reflect.DeepEqual(original, damaged) || len(snapshot(t, s.db, "SELECT 1 FROM savings_commands WHERE NOT json_valid(receipt_json)")) != 0 {
+				t.Fatal("test requires a changed receipt or revision and valid JSON")
+			}
+			noClock := func() time.Time { t.Fatal("retry consulted clock"); return ledgerNow }
+			retry, err := s.ApplySavings(ctx, u.ID, cmd, noClock)
+			if err == nil || !reflect.DeepEqual(retry, savings.Receipt{}) {
+				t.Error("replay returned a damaged receipt")
+			}
+			if !reflect.DeepEqual(damaged, snapshot(t, s.db, command)) ||
+				len(snapshot(t, s.db, "SELECT sequence FROM savings_transfers")) != 1 ||
+				!reflect.DeepEqual(storeSavingsState(t, s, u.ID, ledgerNow), r.State) {
+				t.Fatal("replay changed stored receipt, movements or owner state")
+			}
+		})
+	}
+}

@@ -92,7 +92,23 @@ func canonicalSavingsRequest(cmd savings.Command) (string, error) {
 // Keep the binding internal. A command UUID alone is not unique across owners.
 type storedSavingsReceipt struct {
 	RequestDigest string
+	ResultDigest  string
 	savings.Receipt
+}
+
+// Check accidental corruption when replaying a receipt. Normal ledger reads
+// only need its request binding and sequence numbers.
+func (r storedSavingsReceipt) resultDigest(revision int64) (string, error) {
+	h := sha256.New()
+	err := json.NewEncoder(h).Encode(struct {
+		RequestDigest string
+		Revision      int64
+		savings.Receipt
+	}{r.RequestDigest, revision, r.Receipt})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func savingsRequestDigest(owner uuid.UUID, request []byte) string {
@@ -103,9 +119,9 @@ func savingsRequestDigest(owner uuid.UUID, request []byte) string {
 func savedSavingsReceipt(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd savings.Command, request string) (*savings.Receipt, error) {
 	var saved string
 	var data []byte
-	var committed bool
-	err := tx.QueryRowContext(ctx, `SELECT canonical_request,receipt_json,committed_version IS NOT NULL FROM savings_commands
- WHERE user_id=? AND command_id=?`, owner, cmd.ID).Scan(&saved, &data, &committed)
+	var revision sql.NullInt64
+	err := tx.QueryRowContext(ctx, `SELECT canonical_request,receipt_json,committed_version FROM savings_commands
+ WHERE user_id=? AND command_id=?`, owner, cmd.ID).Scan(&saved, &data, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -119,9 +135,16 @@ func savedSavingsReceipt(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd s
 	if err := json.Unmarshal(data, &receipt); err != nil {
 		return nil, err
 	}
-	if !committed || receipt.RequestDigest != savingsRequestDigest(owner, []byte(request)) ||
+	if !revision.Valid || receipt.RequestDigest != savingsRequestDigest(owner, []byte(request)) ||
 		receipt.CommandID != cmd.ID || receipt.Kind != cmd.Kind || receipt.State.Version == "" {
 		return nil, errors.New("invalid stored savings receipt")
+	}
+	digest, err := receipt.resultDigest(revision.Int64)
+	if err != nil {
+		return nil, err
+	}
+	if receipt.ResultDigest != digest {
+		return nil, errors.New("stored savings receipt checksum mismatch")
 	}
 	return &receipt.Receipt, nil
 }
@@ -220,9 +243,12 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 			return savings.Receipt{}, errors.New("stored reconciliation disagrees with command")
 		}
 	}
-	data, err := json.Marshal(storedSavingsReceipt{
-		RequestDigest: savingsRequestDigest(owner, []byte(request)), Receipt: receipt,
-	})
+	stored := storedSavingsReceipt{RequestDigest: savingsRequestDigest(owner, []byte(request)), Receipt: receipt}
+	stored.ResultDigest, err = stored.resultDigest(afterRev)
+	if err != nil {
+		return savings.Receipt{}, err
+	}
+	data, err := json.Marshal(stored)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
