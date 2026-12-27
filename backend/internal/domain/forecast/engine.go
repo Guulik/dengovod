@@ -1,6 +1,8 @@
 package forecast
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"sort"
 	"time"
@@ -69,6 +71,22 @@ func ExpandEvents(events []domain.FinancialEvent, from, to domain.CalendarDate) 
 	result, _ := expand(context.Background(), events, from, to)
 	return result
 }
+
+func compareOverrides(a, b *domain.DayCostOverride) int {
+	if a.Priority != b.Priority {
+		return cmp.Compare(a.Priority, b.Priority)
+	}
+	if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
+		return order
+	}
+	return bytes.Compare(a.ID[:], b.ID[:])
+}
+
+func laterVersion(v, selected *domain.DayCostVersion) bool {
+	return selected == nil || v.EffectiveFrom.After(selected.EffectiveFrom) ||
+		(v.EffectiveFrom == selected.EffectiveFrom && v.ID > selected.ID)
+}
+
 func DayCost(date domain.CalendarDate, settings domain.UserSettings, overrides []domain.DayCostOverride) domain.Money {
 	amount := settings.BaseDayCost
 	var latest *domain.DayCostOverride
@@ -77,7 +95,7 @@ func DayCost(date domain.CalendarDate, settings domain.UserSettings, overrides [
 		if date.Before(o.DateFrom) || date.After(o.DateTo) {
 			continue
 		}
-		if latest == nil || o.Priority > latest.Priority || (o.Priority == latest.Priority && (o.CreatedAt.After(latest.CreatedAt) || (o.CreatedAt.Equal(latest.CreatedAt) && o.ID.String() > latest.ID.String()))) {
+		if latest == nil || compareOverrides(o, latest) > 0 {
 			latest = o
 		}
 	}
@@ -91,7 +109,7 @@ func dayCost(date domain.CalendarDate, input Input) domain.Money {
 	var selected *domain.DayCostVersion
 	for i := range input.DayCosts {
 		v := &input.DayCosts[i]
-		if !v.EffectiveFrom.After(date) && (selected == nil || v.EffectiveFrom.After(selected.EffectiveFrom) || (v.EffectiveFrom == selected.EffectiveFrom && v.ID > selected.ID)) {
+		if !v.EffectiveFrom.After(date) && laterVersion(v, selected) {
 			selected = v
 		}
 	}

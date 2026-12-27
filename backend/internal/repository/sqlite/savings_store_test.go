@@ -432,3 +432,100 @@ func TestSavingsStoreEarlierAnchorChecksLaterIncome(t *testing.T) {
 		t.Fatal("anchor that would overflow a later income was committed")
 	}
 }
+
+func TestSavingsStoreLostReceiptBlocksLegacyPaths(t *testing.T) {
+	for _, damaged := range []string{"receipt_json=NULL,committed_version=NULL", "committed_version=NULL", "receipt_json=NULL",
+		"receipt_json=json_set(receipt_json,'$.RequestDigest','invalid')"} {
+		t.Run(damaged, func(t *testing.T) {
+			ctx := t.Context()
+			s, u := ledgerStore(t)
+			a := storeSavingsGoal(t, s, u.ID, "А")
+			anchor := storeSavingsCommand(t, s, u.ID, savings.Command{Kind: savings.KindReconcile, Amount: 100})
+			cmd := savings.Command{ID: uuid.New(), ExpectedVersion: anchor.State.Version,
+				Kind: savings.KindAllocate, Lines: []savings.Line{{GoalID: a, Amount: 30}}}
+			clock := func() time.Time { return ledgerNow }
+			if _, err := s.ApplySavings(ctx, u.ID, cmd, clock); err != nil {
+				t.Fatal(err)
+			}
+			execSQL(t, s.db, "UPDATE savings_commands SET "+damaged+" WHERE kind='ALLOCATE'")
+			if r, err := s.ApplySavings(ctx, u.ID, cmd, clock); err == nil || !reflect.DeepEqual(r, savings.Receipt{}) {
+				t.Error("replay accepted incomplete receipt")
+			}
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, pending := range []uuid.UUID{uuid.Nil, uuid.New()} {
+				if _, err := readSavingsTransfers(ctx, tx, u.ID, pending); err == nil {
+					t.Error("incomplete transfer treated as the pending write")
+				}
+			}
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.FinancialSnapshot(ctx, u.ID); err == nil {
+				t.Error("legacy snapshot returned an incomplete command")
+			}
+			const revision = "SELECT revision FROM financial_versions"
+			before := snapshot(t, s.db, revision)
+			day := domain.DateFromTime(ledgerNow)
+			err = s.CreateOverride(ctx, domain.DayCostOverride{ID: uuid.New(), UserID: u.ID,
+				DateFrom: day, DateTo: day, DailyAmount: domain.Rub(1), CreatedAt: ledgerNow})
+			if err == nil || !reflect.DeepEqual(before, snapshot(t, s.db, revision)) ||
+				len(snapshot(t, s.db, "SELECT id FROM day_cost_overrides")) != 0 {
+				t.Error("daily override did not roll back on incomplete command")
+			}
+		})
+	}
+}
+
+func TestSavingsStoreReceiptBelongsToOwnerAndRequest(t *testing.T) {
+	ctx := t.Context()
+	s, u := ledgerStore(t)
+	other, err := s.ProvisionUser(ctx, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := func() time.Time { return ledgerNow }
+	key := uuid.New()
+	create := func(owner uuid.UUID, name string) savings.Command {
+		t.Helper()
+		cmd := savings.Command{ID: key, Kind: savings.KindCreate, Name: name,
+			ExpectedVersion: storeSavingsState(t, s, owner, ledgerNow).Version}
+		if _, err := s.ApplySavings(ctx, owner, cmd, clock); err != nil {
+			t.Fatal(err)
+		}
+		return cmd
+	}
+	own := create(u.ID, "Own")
+	foreign := create(other.ID, "Private")
+	noClock := func() time.Time { t.Fatal("replay consulted clock"); return ledgerNow }
+	if _, err := s.db.ExecContext(ctx, `UPDATE savings_commands SET receipt_json=(
+ SELECT receipt_json FROM savings_commands WHERE user_id=? AND command_id=?) WHERE user_id=? AND command_id=?`,
+		other.ID, key, u.ID, key); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.ApplySavings(ctx, u.ID, own, noClock); err == nil || !reflect.DeepEqual(r, savings.Receipt{}) {
+		t.Error("replay leaked another owner's receipt")
+	}
+	// Moving both fields together must still fail because the owner differs.
+	if _, err := s.db.ExecContext(ctx, `UPDATE savings_commands SET canonical_request=(
+ SELECT canonical_request FROM savings_commands WHERE user_id=? AND command_id=?) WHERE user_id=? AND command_id=?`,
+		other.ID, key, u.ID, key); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.ApplySavings(ctx, u.ID, foreign, noClock); err == nil || !reflect.DeepEqual(r, savings.Receipt{}) {
+		t.Error("replay leaked another owner's command after copying both fields")
+	}
+	foreign.Name = "Changed"
+	request, err := canonicalSavingsRequest(foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE savings_commands SET canonical_request=? WHERE user_id=? AND command_id=?", request, other.ID, key); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.ApplySavings(ctx, other.ID, foreign, noClock); err == nil || !reflect.DeepEqual(r, savings.Receipt{}) {
+		t.Error("replay returned a receipt for a different request")
+	}
+}

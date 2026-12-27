@@ -62,7 +62,7 @@ func recordTransfers(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd savin
 
 // Compare the two sides independently: a join alone can hide a deleted batch
 // or a transfer whose command or pocket no longer belongs to this owner.
-func readSavingsTransfers(ctx context.Context, tx *sql.Tx, owner uuid.UUID) ([]domain.SavingsTransfer, error) {
+func readSavingsTransfers(ctx context.Context, tx *sql.Tx, owner, pending uuid.UUID) ([]domain.SavingsTransfer, error) {
 	type batch struct {
 		lines     []savings.Movement
 		at        time.Time
@@ -71,15 +71,18 @@ func readSavingsTransfers(ctx context.Context, tx *sql.Tx, owner uuid.UUID) ([]d
 	}
 	batches := make(map[uuid.UUID]*batch)
 	err := readRows(ctx, tx, `SELECT command_id,kind,canonical_request,created_at,
- json_extract(receipt_json,'$.Sequences'), CASE WHEN receipt_json IS NULL AND committed_version IS NULL
+ json_extract(receipt_json,'$.Sequences'),json_extract(receipt_json,'$.RequestDigest'),
+ committed_version IS NOT NULL, CASE WHEN receipt_json IS NULL AND committed_version IS NULL
  THEN (SELECT value FROM ledger_clock WHERE id=1) END
  FROM savings_commands WHERE user_id=? AND kind IN ('ALLOCATE','RETURN','MOVE')`, owner, func(rows *sql.Rows) error {
 		var id uuid.UUID
 		var kind savings.Kind
 		var request, sequences []byte
+		var digest sql.NullString
+		var committed bool
 		var pendingLast sql.NullInt64
 		var b batch
-		if err := rows.Scan(&id, &kind, &request, &b.at, &sequences, &pendingLast); err != nil {
+		if err := rows.Scan(&id, &kind, &request, &b.at, &sequences, &digest, &committed, &pendingLast); err != nil {
 			return err
 		}
 		var saved savingsRequest
@@ -92,12 +95,15 @@ func readSavingsTransfers(ctx context.Context, tx *sql.Tx, owner uuid.UUID) ([]d
 		b.lines = transferLines(saved.Command)
 		// While holding the writer lock, the as-yet unreceipted batch
 		// owns the last consecutive numbers allocated by nextSequence.
-		if pendingLast.Valid {
+		if pendingLast.Valid && id == pending && pending != uuid.Nil {
 			b.sequences = make([]int64, len(b.lines))
 			for i := range b.sequences {
 				b.sequences[i] = pendingLast.Int64 - int64(len(b.lines)-1-i)
 			}
 		} else {
+			if !committed || digest.String != savingsRequestDigest(owner, request) {
+				return errors.New("missing or mismatched transfer receipt")
+			}
 			if err := json.Unmarshal(sequences, &b.sequences); err != nil {
 				return err
 			}

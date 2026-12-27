@@ -2,7 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -15,24 +17,14 @@ import (
 	"github.com/google/uuid"
 )
 
-func savingsRevision(ctx context.Context, tx *sql.Tx, owner, pending uuid.UUID) (int64, error) {
+func savingsRevision(ctx context.Context, tx *sql.Tx, owner uuid.UUID) (int64, error) {
 	var rev int64
-	var unfinished bool
-	err := tx.QueryRowContext(ctx, `SELECT revision, EXISTS (
- SELECT 1 FROM savings_commands WHERE user_id=? AND command_id<>?
- AND (receipt_json IS NULL OR committed_version IS NULL))
- FROM financial_versions WHERE user_id=?`, owner, pending, owner).Scan(&rev, &unfinished)
-	if err != nil {
-		return 0, normalize(err)
-	}
-	if unfinished {
-		return 0, errors.New("incomplete savings command")
-	}
-	return rev, nil
+	err := tx.QueryRowContext(ctx, `SELECT revision FROM financial_versions WHERE user_id=?`, owner).Scan(&rev)
+	return rev, normalize(err)
 }
 
-func savingsStateTx(ctx context.Context, tx *sql.Tx, owner uuid.UUID, rev int64, now time.Time) (savings.State, error) {
-	snapshot, err := financialSnapshotTx(ctx, tx, owner)
+func savingsStateTx(ctx context.Context, tx *sql.Tx, owner, pending uuid.UUID, rev int64, now time.Time) (savings.State, error) {
+	snapshot, err := financialSnapshotPendingTx(ctx, tx, owner, pending)
 	if err != nil {
 		return savings.State{}, err
 	}
@@ -68,11 +60,11 @@ func (s *Store) SavingsState(ctx context.Context, owner uuid.UUID, clock func() 
 	}
 	defer tx.Rollback()
 	// Pin the SQLite read snapshot before sampling the clock.
-	rev, err := savingsRevision(ctx, tx, owner, uuid.Nil)
+	rev, err := savingsRevision(ctx, tx, owner)
 	if err != nil {
 		return savings.State{}, err
 	}
-	state, err := savingsStateTx(ctx, tx, owner, rev, clock().UTC())
+	state, err := savingsStateTx(ctx, tx, owner, uuid.Nil, rev, clock().UTC())
 	if err != nil {
 		return savings.State{}, err
 	}
@@ -97,11 +89,23 @@ func canonicalSavingsRequest(cmd savings.Command) (string, error) {
 	return string(data), err
 }
 
+// Keep the binding internal. A command UUID alone is not unique across owners.
+type storedSavingsReceipt struct {
+	RequestDigest string
+	savings.Receipt
+}
+
+func savingsRequestDigest(owner uuid.UUID, request []byte) string {
+	sum := sha256.Sum256(append(owner[:], request...))
+	return hex.EncodeToString(sum[:])
+}
+
 func savedSavingsReceipt(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd savings.Command, request string) (*savings.Receipt, error) {
 	var saved string
 	var data []byte
-	err := tx.QueryRowContext(ctx, `SELECT canonical_request,receipt_json FROM savings_commands
- WHERE user_id=? AND command_id=?`, owner, cmd.ID).Scan(&saved, &data)
+	var committed bool
+	err := tx.QueryRowContext(ctx, `SELECT canonical_request,receipt_json,committed_version IS NOT NULL FROM savings_commands
+ WHERE user_id=? AND command_id=?`, owner, cmd.ID).Scan(&saved, &data, &committed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -111,14 +115,15 @@ func savedSavingsReceipt(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd s
 	if request != saved {
 		return nil, savings.Conflict("COMMAND_ID_REUSED", "command ID was already used with different input")
 	}
-	var receipt savings.Receipt
+	var receipt storedSavingsReceipt
 	if err := json.Unmarshal(data, &receipt); err != nil {
 		return nil, err
 	}
-	if receipt.CommandID != cmd.ID || receipt.Kind != cmd.Kind || receipt.State.Version == "" {
+	if !committed || receipt.RequestDigest != savingsRequestDigest(owner, []byte(request)) ||
+		receipt.CommandID != cmd.ID || receipt.Kind != cmd.Kind || receipt.State.Version == "" {
 		return nil, errors.New("invalid stored savings receipt")
 	}
-	return &receipt, nil
+	return &receipt.Receipt, nil
 }
 
 func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.Command, clock func() time.Time) (savings.Receipt, error) {
@@ -144,11 +149,11 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 	}
 
 	now := clock().UTC()
-	rev, err := savingsRevision(ctx, tx, owner, uuid.Nil)
+	rev, err := savingsRevision(ctx, tx, owner)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
-	before, err := savingsStateTx(ctx, tx, owner, rev, now)
+	before, err := savingsStateTx(ctx, tx, owner, uuid.Nil, rev, now)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
@@ -193,14 +198,14 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 		}
 	}
 	// BuildState checks the full history while projecting the new balances.
-	afterRev, err := savingsRevision(ctx, tx, owner, cmd.ID)
+	afterRev, err := savingsRevision(ctx, tx, owner)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
 	if afterRev <= rev {
 		return savings.Receipt{}, errors.New("savings command did not advance revision")
 	}
-	receipt.State, err = savingsStateTx(ctx, tx, owner, afterRev, now)
+	receipt.State, err = savingsStateTx(ctx, tx, owner, cmd.ID, afterRev, now)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
@@ -215,7 +220,9 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 			return savings.Receipt{}, errors.New("stored reconciliation disagrees with command")
 		}
 	}
-	data, err := json.Marshal(receipt)
+	data, err := json.Marshal(storedSavingsReceipt{
+		RequestDigest: savingsRequestDigest(owner, []byte(request)), Receipt: receipt,
+	})
 	if err != nil {
 		return savings.Receipt{}, err
 	}

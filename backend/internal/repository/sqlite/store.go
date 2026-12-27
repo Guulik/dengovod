@@ -19,7 +19,10 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db  *sql.DB
+	now func() time.Time // clock for legacy writes, sampled under the writer lock
+}
 
 func Open(path string) (*Store, error) {
 	if path == "" {
@@ -45,7 +48,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply migrations: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, now: time.Now}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -151,9 +154,7 @@ func (s *Store) UpdateSettings(ctx context.Context, value domain.UserSettings) e
 		if _, err = tx.ExecContext(ctx, `INSERT INTO base_day_cost_history(user_id,effective_from,amount) VALUES(?,?,?)`, value.UserID, domain.DateFromTime(value.UpdatedAt).String(), value.BaseDayCost.Amount); err != nil {
 			return err
 		}
-	}
-	if oldAmount != value.BaseDayCost.Amount {
-		if err = validateSavingsLedger(ctx, tx, value.UserID, value.UpdatedAt); err != nil {
+		if err = s.validateSavingsLedger(ctx, tx, value.UserID); err != nil {
 			return err
 		}
 	}
@@ -166,7 +167,7 @@ func (s *Store) CreateAnchor(ctx context.Context, value domain.BalanceAnchor) er
 		return err
 	}
 	defer tx.Rollback()
-	_, moved, err := savingsPresence(ctx, tx, value.UserID)
+	_, moved, err := savingsPresence(ctx, tx, value.UserID, uuid.Nil)
 	if err != nil {
 		return err
 	}
@@ -176,7 +177,7 @@ func (s *Store) CreateAnchor(ctx context.Context, value domain.BalanceAnchor) er
 	if err = insertAnchorTx(ctx, tx, value); err != nil {
 		return err
 	}
-	if err = validateLedger(ctx, tx, value.UserID); err != nil {
+	if err = s.validateSavingsLedger(ctx, tx, value.UserID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -346,7 +347,7 @@ func (s *Store) writeOverride(ctx context.Context, userID uuid.UUID, query strin
 	if err = affected(result, err); err != nil {
 		return err
 	}
-	if err = validateSavingsLedger(ctx, tx, userID, time.Now().UTC()); err != nil {
+	if err = s.validateSavingsLedger(ctx, tx, userID); err != nil {
 		return err
 	}
 	return tx.Commit()

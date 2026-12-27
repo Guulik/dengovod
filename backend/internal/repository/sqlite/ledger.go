@@ -172,7 +172,7 @@ func (s *Store) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID,
 			return result, err
 		}
 	}
-	if err = validateSavingsLedger(ctx, tx, userID, change.Now); err != nil {
+	if err = s.validateSavingsLedger(ctx, tx, userID); err != nil {
 		return result, err
 	}
 	return result, tx.Commit()
@@ -260,6 +260,11 @@ func (s *Store) FinancialSnapshot(ctx context.Context, userID uuid.UUID) (domain
 }
 
 func financialSnapshotTx(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (domain.FinancialSnapshot, error) {
+	return financialSnapshotPendingTx(ctx, tx, userID, uuid.Nil)
+}
+
+// Only a command that is being recorded in this transaction may have no receipt.
+func financialSnapshotPendingTx(ctx context.Context, tx *sql.Tx, userID, pending uuid.UUID) (domain.FinancialSnapshot, error) {
 	var result domain.FinancialSnapshot
 	var err error
 	var custom sql.NullString
@@ -354,9 +359,9 @@ func financialSnapshotTx(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (dom
 		}
 	}
 	var moved bool
-	result.HasSavingsGoals, moved, err = savingsPresence(ctx, tx, userID)
+	result.HasSavingsGoals, moved, err = savingsPresence(ctx, tx, userID, pending)
 	if err == nil && moved {
-		result.Transfers, err = readSavingsTransfers(ctx, tx, userID)
+		result.Transfers, err = readSavingsTransfers(ctx, tx, userID, pending)
 	}
 	return result, err
 }
@@ -364,7 +369,7 @@ func financialSnapshotTx(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (dom
 // Migration tests and the 005 preflight also read snapshots of older schemas.
 // Check both sides of the journal. A missing transfer must not look like an
 // empty portfolio to the old API or to a writer validating historical edits.
-func savingsPresence(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (goals, moved bool, err error) {
+func savingsPresence(ctx context.Context, tx *sql.Tx, userID, pending uuid.UUID) (goals, moved bool, err error) {
 	var migrated bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=5)`).Scan(&migrated); err != nil {
 		return false, false, err
@@ -379,27 +384,37 @@ func savingsPresence(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (goals, 
 		}
 		return false, false, err
 	}
+	var unfinished bool
+	var allowed *uuid.UUID
+	if pending != uuid.Nil {
+		allowed = &pending
+	}
 	err = tx.QueryRowContext(ctx, `SELECT
       EXISTS(SELECT 1 FROM savings_pockets WHERE user_id=? AND kind='GOAL'),
       EXISTS(SELECT 1 FROM savings_transfers WHERE user_id=?) OR
-      EXISTS(SELECT 1 FROM savings_commands WHERE user_id=? AND kind IN ('ALLOCATE','RETURN','MOVE'))`,
-		userID, userID, userID).Scan(&goals, &moved)
+      EXISTS(SELECT 1 FROM savings_commands WHERE user_id=? AND kind IN ('ALLOCATE','RETURN','MOVE')),
+      EXISTS(SELECT 1 FROM savings_commands WHERE user_id=? AND command_id IS NOT ?
+        AND (receipt_json IS NULL OR committed_version IS NULL))`,
+		userID, userID, userID, userID, allowed).Scan(&goals, &moved, &unfinished)
+	if err == nil && unfinished {
+		err = errors.New("incomplete savings command")
+	}
 	return goals, moved, err
 }
 
-func validateSavingsLedger(ctx context.Context, tx *sql.Tx, userID uuid.UUID, now time.Time) error {
-	_, moved, err := savingsPresence(ctx, tx, userID)
+func (s *Store) validateSavingsLedger(ctx context.Context, tx *sql.Tx, userID uuid.UUID) error {
+	goals, moved, err := savingsPresence(ctx, tx, userID, uuid.Nil)
 	if err != nil {
 		return err
 	}
-	if !moved {
+	if !goals && !moved {
 		return validateLedger(ctx, tx, userID)
 	}
 	snapshot, err := financialSnapshotTx(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
-	_, err = forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, latestPosting(snapshot, now)))
+	_, err = forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, latestPosting(snapshot, s.now().UTC())))
 	return err
 }
 
