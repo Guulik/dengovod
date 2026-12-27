@@ -28,7 +28,7 @@ type State struct {
 }
 
 // BuildState projects the owner's ledger through now. Reconciliations set
-// only the free balance, so goals retain their entire transfer history.
+// only the free balance, so goals retain their entire posting history.
 func BuildState(ctx context.Context, snapshot domain.FinancialSnapshot, goals []GoalInfo, rev int64, now time.Time) (State, error) {
 	input := forecast.FromSnapshot(snapshot, now)
 	balances, err := forecast.SavingsBalances(ctx, input)
@@ -51,7 +51,7 @@ func BuildState(ctx context.Context, snapshot domain.FinancialSnapshot, goals []
 		delete(balances, goal.ID)
 	}
 	if len(balances) != 0 {
-		return State{}, errors.New("transfer references an unknown savings goal")
+		return State{}, errors.New("posting references an unknown savings goal")
 	}
 	free, _, err := forecast.EstimatedBalance(ctx, input)
 	if err == nil {

@@ -221,6 +221,7 @@ type ledgerPoint struct {
 	amount   int64 // Free balance at an anchor, otherwise the signed change in free funds.
 	anchor   *domain.BalanceAnchor
 	transfer *domain.SavingsTransfer
+	purchase *domain.EventOccurrence // Goal-funded expense, no change to free funds.
 }
 
 func points(ctx context.Context, input Input) ([]ledgerPoint, error) {
@@ -238,11 +239,22 @@ func points(ctx context.Context, input Input) ([]ledgerPoint, error) {
 		}
 	}
 	for _, facts := range [][]domain.EventOccurrence{input.Occurrences, input.LegacyFacts} {
-		for _, o := range facts {
+		for i := range facts {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil || o.EffectiveAt.After(input.AsOf) {
+			o := &facts[i]
+			if o.EffectiveAt != nil && o.EffectiveAt.After(input.AsOf) {
+				continue
+			}
+			if o.FundingGoalID != uuid.Nil {
+				if err := validateGoalPurchase(o); err != nil {
+					return nil, err
+				}
+				result = append(result, ledgerPoint{at: *o.EffectiveAt, seq: o.Sequence, purchase: o})
+				continue
+			}
+			if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil {
 				continue
 			}
 			amount := o.Amount.Amount

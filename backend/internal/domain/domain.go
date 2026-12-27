@@ -175,6 +175,7 @@ type EventOccurrence struct {
 	EffectiveAt           *time.Time
 	Sequence              int64
 	CountsTowardDayBudget bool
+	FundingGoalID         uuid.UUID `json:"-"` // Actual expense source only. uuid.Nil means free funds.
 	SeriesDeleted         bool
 	LegacyFact            bool `json:"-"`
 	PlanMissing           bool `json:"-"` // Calendar projection only.
