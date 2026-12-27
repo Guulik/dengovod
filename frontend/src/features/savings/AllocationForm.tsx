@@ -149,6 +149,7 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
       event.preventDefault()
       if (!canReview || pending) return
       reviewSent.current = false
+      setNotice(null)
       setReview(version)
     }}>
       <p className="font-semibold">Свободно сейчас {money(free)}</p>
@@ -175,8 +176,8 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
                   </option>
                 ))}
               </Select>
-              {goalError && <span id={errorId} className="text-xs text-red-600">{goalError}</span>}
             </Field>
+            {goalError && <span id={errorId} className="-mt-1.5 text-xs text-red-600">{goalError}</span>}
             <Field label={`Сумма, ₽ · ${label}`} error={amountError}>
               <Input inputMode="decimal" required placeholder="0,00" value={row.value}
                 aria-invalid={!!amountError} onBlur={() => { if (!row.value) update({ amountTouched: true }) }}

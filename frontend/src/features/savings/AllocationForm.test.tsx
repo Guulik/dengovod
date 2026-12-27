@@ -214,6 +214,7 @@ describe('Распределение свободных денег', () => {
     setup()
     change(input(), '1')
     fireEvent.blur(select())
+    expect(select()).toHaveAccessibleName('Цель 1')
     expect(select()).toHaveAccessibleDescription('Выберите цель')
     expect(select()).toHaveAttribute('aria-invalid', 'true')
     expect(button('Проверить')).toBeDisabled()
