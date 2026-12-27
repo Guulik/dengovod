@@ -10,7 +10,8 @@
 |---|---|
 | [App.tsx](../frontend/src/App.tsx), [features](../frontend/src/features/) | React 19 и TypeScript 6. Маршруты входа и календаря, формы сверки, событий и настроек. |
 | [api](../frontend/src/api/), [stores](../frontend/src/stores/) | TanStack Query 5 управляет серверными данными, Zod 4 проверяет ответы, Zustand 5 хранит сессию и состояние интерфейса. Учитывай смену профиля при обновлении кэша. |
-| [main.go](../backend/cmd/server/main.go), [router.go](../backend/internal/transport/http/router.go) | Go и chi 5. Vite 8 проксирует запросы к /api/v1 на сервер. После входа клиент передаёт Bearer-токен. Сервер проверяет запрос и определяет пользователя. Скрытие маршрута в браузере не защищает данные. |
+| [main.go](../backend/cmd/server/main.go), [router.go](../backend/internal/transport/http/router.go) | Go и chi 5. Vite 8 проксирует только маршруты UI под `/api/v1/` на сервер. После входа клиент передаёт Bearer-токен. Сервер проверяет запрос и определяет пользователя. Скрытие маршрута в браузере не защищает данные. |
+| [Отдельный HTTP-обработчик](../backend/internal/transport/integration/router.go), [снимок](../backend/internal/service/assistant.go), [CLI](../backend/cmd/assistant-token/main.go) | Ассистент читает снимок одного владельца через отдельный порт на `127.0.0.1`. Ключи управляются локально, разрешения хранятся в отдельной SQLite. Токен UI для этого не подходит. |
 | [service](../backend/internal/service/), [domain](../backend/internal/domain/) | Прикладные операции и правила. Расчёты прогноза и истории лежат в domain/forecast. Суммы выражены в целых копейках, финансовые даты привязаны к Москве. |
 | [sqlite](../backend/internal/repository/sqlite/), [productioncalendar](../backend/internal/productioncalendar/) | Хранилище, SQL и миграции. Производственный календарь поставляется отдельно от пользовательских данных. |
 
@@ -22,11 +23,13 @@
 
 До запуска проверь, что порт 8080 свободен на IPv4 и IPv6. Например, на macOS команда `lsof -nP -iTCP:8080 -sTCP:LISTEN` не должна вывести слушающий процесс. Если порт занят или сервер сообщил об ошибке привязки, останови проверку. Vite пересылает запросы на localhost:8080 и может попасть в другой экземпляр с рабочей базой.
 
+Миграция 004 присваивает финансовой БД постоянный UUID даже при выключенном порте ассистента. До обновления существующей БД нужна проверенная резервная копия. При замене БД отзови разрешения прежнего набора при остановленном сервере по [инструкции оператора](architecture/assistant-access-v1.md).
+
 **API с одноразовой базой**
 
 ```sh
 cd backend && tmpdir=$(mktemp -d) && \
-  HTTP_ADDR=127.0.0.1:8080 DATABASE_PATH="$tmpdir/demo.db" go run ./cmd/server
+  ASSISTANT_ADDR= HTTP_ADDR=127.0.0.1:8080 DATABASE_PATH="$tmpdir/demo.db" go run ./cmd/server
 ```
 
 **Интерфейс**
@@ -51,5 +54,6 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 - Требования переносятся в [OpenSpec](../openspec/specs/) постепенно. До переноса конкретной возможности используй [SPEC](delivery/SPEC.md), [финансовый контракт](delivery/CONTRACT.md) и связанные документы отдельных поставок. Активные изменения ведутся в [changes](../openspec/changes/).
 - [Выбор Go и SQLite для самостоятельного размещения](architecture/ADR-self-hosted.md).
-- [Архитектура](architecture/README.md) описывает проектные решения. [ADR-021](architecture/ADR-021-assistant-api.md) и [контракт ассистента](architecture/assistant-api-v1.md) описывают проект интеграции. Реализованные маршруты сверяй с router.go.
+- [Архитектура](architecture/README.md) описывает проектные решения.
+- Локальный API ассистента #22/#23 проходит приёмку. [ADR-021](architecture/ADR-021-assistant-api.md) задаёт границы доступа, [контракт HTTP](architecture/assistant-api-v1.md) описывает ответ и ограничения. По умолчанию доступ выключен. Для отдельной проверки используй [инструкцию оператора](architecture/assistant-access-v1.md). Не проксируй порт ассистента через Vite или Tailscale.
 - [Точка продолжения](delivery/RESUME.md) указывает последний проверенный этап. [Отчёты](delivery/README.md) сохраняют историю.
