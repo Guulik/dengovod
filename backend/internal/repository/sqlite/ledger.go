@@ -212,6 +212,13 @@ func (s *Store) validateOccurrenceBalance(ctx context.Context, tx *sql.Tx, userI
 	if removedAt != nil && removedAt.After(latest) {
 		latest = *removedAt
 	}
+	// Waiting for the writer lock can close another Moscow day even
+	// without a new posting. Within one day the reserve is unchanged.
+	if s.now != nil {
+		if locked := s.now(); domain.DateFromTime(locked).After(domain.DateFromTime(latest)) {
+			latest = locked
+		}
+	}
 	if latest.After(now) {
 		return check(latest)
 	}
