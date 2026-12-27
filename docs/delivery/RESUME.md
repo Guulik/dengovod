@@ -6,7 +6,7 @@
 
 ## Самостоятельные операции #13
 
-[PR #29](https://github.com/Guulik/dengovod/pull/29) из `release/DV-13` на `925d168` в `release/DV-23` на `5cef9be` ([PR #28](https://github.com/Guulik/dengovod/pull/28)). [Запуск Verify](https://github.com/Guulik/dengovod/actions/runs/52112284253) ожидает завершения. [Локальная приёмка](REPORT-DV13.md) · [спецификация](../../openspec/specs/standalone-operations/spec.md). После изменения базы повторно сверить diff и CI. Оба PR без слияния. Не запускать обновление реальной базы. Проверки только на синтетических данных.
+[PR #29](https://github.com/Guulik/dengovod/pull/29) из `release/DV-13` на `925d168` в `release/DV-23` на `5cef9be` ([PR #28](https://github.com/Guulik/dengovod/pull/28)). [Запуск Verify](https://github.com/Guulik/dengovod/actions/runs/52112284253) завершился успешно на `925d168`, пройдены backend, frontend, e2e и pwa. [Проверки и приёмка](REPORT-DV13.md) · [спецификация](../../openspec/specs/standalone-operations/spec.md). После изменения базы повторно сверить diff и CI. Оба PR без слияния. Не запускать обновление реальной базы. Проверки только на синтетических данных.
 
 ---
 
