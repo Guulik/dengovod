@@ -110,7 +110,7 @@ describe('Распределение свободных денег', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Отправляем')
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     await act(async () => request.reject(new Error('rejected')))
-    expect(screen.getByText(/Не удалось подтвердить/)).toBeInTheDocument()
+    expect(screen.getByText(/Не удалось подтвердить/)).toHaveFocus()
     expect(input()).toHaveValue('1')
     expect(input(1)).toHaveValue('2,12')
     expect(select(1)).toHaveValue(phone.id)
@@ -120,6 +120,46 @@ describe('Распределение свободных денег', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1)
     await act(async () => { confirm() })
     expect(onConfirm).toHaveBeenLastCalledWith([{ goal_id: rent.id, amount: 100 }, { goal_id: phone.id, amount: 100 }])
+  })
+
+  it.each([
+    [{ ...initial, free: 0 }, /положительный остаток/],
+    [{ free: 100, goals: [archived] }, /создайте активную цель/],
+  ] as const)('показывает отказ и сохраняет черновик при блокировке формы, вариант %#', async (blocked, reason) => {
+    const original = { ...initial, free: 100 }
+    const { onConfirm, refresh } = setup(original)
+    const request = deferred<void>()
+    onConfirm.mockReturnValueOnce(request.promise)
+    enter('0,60')
+    fireEvent.click(button('Ещё цель'))
+    enter('0,40', phone.id, 1)
+    review()
+    confirm()
+    refresh(blocked)
+    await act(async () => request.reject(new Error('rejected')))
+    expect(screen.getByText(reason)).toBeInTheDocument()
+    expect(screen.getByText(/Не удалось подтвердить/)).toHaveFocus()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    refresh(original)
+    expect(select()).toHaveValue(rent.id)
+    expect(input()).toHaveValue('0,60')
+    expect(select(1)).toHaveValue(phone.id)
+    expect(input(1)).toHaveValue('0,40')
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([0, 1])('после проверки фокусирует недоступную цель в строке с индексом %i', index => {
+    const { refresh, onConfirm } = setup()
+    enter('1')
+    fireEvent.click(button('Ещё цель'))
+    expect(select(1)).toHaveFocus()
+    enter('2', phone.id, 1)
+    review()
+    refresh({ ...initial, goals: initial.goals.map((g, i) => i === index ? { ...g, archived: true } : g) })
+    expect(select(index)).toHaveFocus()
+    expect(select(index)).toBeInvalid()
+    expect(button('Проверить')).toBeDisabled()
+    expect(onConfirm).not.toHaveBeenCalled()
   })
 
   it('сбрасывает проверку при изменении данных, в том числе после возврата прежних сумм', () => {
@@ -156,6 +196,39 @@ describe('Распределение свободных денег', () => {
     setup({ free: 1, goals: [archived] })
     expect(screen.getByText(/создайте активную цель/)).toBeInTheDocument()
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
+  it('направляет фокус на сообщение об отказе даже без обновления снимка', async () => {
+    const { onConfirm } = setup()
+    onConfirm.mockRejectedValueOnce(new Error('rejected'))
+    enter('1')
+    fireEvent.click(button('Ещё цель'))
+    enter('2', phone.id, 1)
+    review()
+    confirm()
+    expect(await screen.findByText(/Не удалось подтвердить/)).toHaveFocus()
+    expect(input(1)).toHaveValue('2')
+  })
+
+  it('связывает подсказку с пустым выбором после ухода из поля', () => {
+    setup()
+    change(input(), '1')
+    fireEvent.blur(select())
+    expect(select()).toHaveAccessibleDescription('Выберите цель')
+    expect(select()).toHaveAttribute('aria-invalid', 'true')
+    expect(button('Проверить')).toBeDisabled()
+    change(select(), rent.id)
+    expect(select()).not.toHaveAccessibleDescription()
+    expect(button('Проверить')).toBeEnabled()
+  })
+
+  it('различает превышение диапазона и точность меньше копейки', () => {
+    setup({ ...initial, free: max })
+    enter('90 071 992 547 409,92')
+    expect(screen.getByText(/Сумма вне допустимого диапазона/)).toHaveTextContent('90 071 992 547 409,91 ₽')
+    expect(button('Проверить')).toBeDisabled()
+    change(input(), '1,001')
+    expect(screen.getByText(/с точностью до копейки/)).toBeInTheDocument()
   })
 
   it('проверяет выбор цели, пустую сумму и формат без округления', () => {
