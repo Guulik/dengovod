@@ -5,6 +5,7 @@ import (
 	"maps"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/google/uuid"
 )
 
 // OperationDays makes a bounded calendar window available even if calculating
@@ -106,24 +107,36 @@ func projectOperations(ctx context.Context, input Input, index domain.OperationI
 				return nil, err
 			}
 			var date domain.CalendarDate
-			switch saved.Status {
-			case domain.OccurrenceCancelled:
+			switch {
+			case saved.Status == domain.OccurrenceConfirmed && saved.EffectiveAt != nil:
+				if saved.EffectiveAt.After(input.AsOf) {
+					continue
+				}
+				date = domain.DateFromTime(*saved.EffectiveAt)
+			case saved.FundingGoalID != uuid.Nil:
+				// A missing execution time or a non-posted source is invalid.
+				// Use the plan date only to scope that error to the requested window.
+				if saved.EffectiveAt != nil && saved.EffectiveAt.After(input.AsOf) {
+					continue
+				}
+				date = index.ProjectSaved(saved).PlanDate()
+			case saved.Status == domain.OccurrenceCancelled:
 				if saved.SeriesDeleted {
 					continue
 				}
 				// A cancellation with a plan appears on its scheduled day
 				// above. Only a detached one can remain on the old date.
 				date = saved.Date
-			case domain.OccurrenceConfirmed:
-				if saved.EffectiveAt == nil || saved.EffectiveAt.After(input.AsOf) {
-					continue
-				}
-				date = domain.DateFromTime(*saved.EffectiveAt)
 			default:
 				continue
 			}
 			if !visible(date) {
 				continue
+			}
+			if saved.FundingGoalID != uuid.Nil {
+				if err := validateGoalPurchase(&saved); err != nil {
+					return nil, err
+				}
 			}
 			o := index.ProjectSaved(saved)
 			if o.Status == domain.OccurrenceCancelled && !o.PlanMissing {

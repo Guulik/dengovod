@@ -91,10 +91,21 @@ func TestGoalPaymentInvalidPosting(t *testing.T) {
 			if out, err := CalculateContext(t.Context(), in); out.Summary != nil || !errors.Is(err, domain.ErrValidation) {
 				t.Fatalf("forecast accepted invalid purchase: %v", err)
 			}
+			out, err := OperationDays(t.Context(), in)
+			if err == nil && len(out.Days) == 1 {
+				changed, checkErr := ValidateDayTotalsChange(domain.DayProjection{DayCost: in.Settings.BaseDayCost}, out.Days[0])
+				t.Fatalf("operation view accepted invalid purchase: reserve changed=%v, totals error=%v", changed, checkErr)
+			}
+			if !errors.Is(err, domain.ErrValidation) || len(out.Days) != 0 {
+				t.Fatalf("expected validation without a partial day: %+v, %v", out, err)
+			}
 		})
 	}
 	in.Occurrences = []domain.EventOccurrence{goalPayment(uuid.New(), domain.MaxMoney+1, in.AsOf, 1)}
 	wantHistoryOverflow(t, in)
+	if out, err := OperationDays(t.Context(), in); !errors.Is(err, domain.ErrConflict) || len(out.Days) != 0 {
+		t.Fatalf("expected individual amount overflow: %+v, %v", out, err)
+	}
 }
 
 func TestGoalPaymentChecksIntermediateAmounts(t *testing.T) {
@@ -173,5 +184,37 @@ func TestGoalPaymentAlongsideFreeAndLegacyFacts(t *testing.T) {
 	without, err := CalculateContext(t.Context(), in)
 	if err != nil || *without.Summary != *out.Summary || len(without.Days[0].Events) != 2 || without.Days[0].OptionalTotal.Amount != 0 {
 		t.Fatalf("removal changed free projection: %+v %v", without, err)
+	}
+}
+
+func TestGoalPaymentOperationWindow(t *testing.T) {
+	in := baseInput("2026-07-11T12:00:00Z", "2026-07-11T08:00:00Z", 500, 100, domain.HorizonCustomDate, "2026-07-11")
+	paid := goalPayment(uuid.New(), domain.MaxMoney, in.AsOf, 1)
+	paid.Date = in.RangeFrom.AddDays(-1)
+	old := goalPayment(uuid.New(), 10, in.AsOf.AddDate(0, 0, -1), 2)
+	old.Date = in.RangeFrom
+	old.CountsTowardDayBudget = true
+	future := goalPayment(uuid.New(), 10, in.AsOf.Add(time.Nanosecond), 3)
+	future.CountsTowardDayBudget = true
+	in.Occurrences = []domain.EventOccurrence{old, future, paid}
+	out, err := OperationDays(t.Context(), in)
+	if err != nil || len(out.Days) != 1 || len(out.Days[0].Events) != 1 || out.Days[0].Events[0].EventID != paid.EventID {
+		t.Fatalf("unexpected window: %+v, %v", out, err)
+	}
+	if changed, err := ValidateDayTotalsChange(domain.DayProjection{DayCost: in.Settings.BaseDayCost}, out.Days[0]); err != nil || changed {
+		t.Fatalf("goal payment changed reserve: %v, %v", changed, err)
+	}
+	// Each visible amount fits even though their sum cannot be shown.
+	in.Occurrences = append(in.Occurrences, goalPayment(uuid.Nil, 1, in.AsOf, 4))
+	out, err = OperationDays(t.Context(), in)
+	if err != nil || len(out.Days[0].Events) != 2 {
+		t.Fatalf("lost access on aggregate overflow: %+v %v", out, err)
+	}
+	if _, err = ValidateDayTotalsChange(domain.DayProjection{}, out.Days[0]); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("expected aggregate overflow: %v", err)
+	}
+	in.RangeFrom, in.RangeTo = paid.Date, paid.Date
+	if out, err = OperationDays(t.Context(), in); !errors.Is(err, domain.ErrValidation) || len(out.Days) != 0 {
+		t.Fatalf("visible invalid payment accepted: %+v %v", out, err)
 	}
 }
