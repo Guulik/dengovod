@@ -64,6 +64,18 @@ func TestAssistantE2E(t *testing.T) {
 	}
 	e.call(e.api, "GET", snapshot+"&owner=another", a.key, "", 400)
 	e.call(e.api, "GET", snapshot, a.key, "x", 400)
+	for _, days := range []int{1, 366, 367} {
+		end := day.AddDate(0, 0, days-2).Format(time.DateOnly)
+		path := "/api/integration/v1/snapshot?from=" + yesterday + "&to=" + end
+		if days == 367 {
+			e.call(e.api, "GET", path, a.key, "", 400)
+			continue
+		}
+		var result struct{ Cashflow []json.RawMessage }
+		if json.Unmarshal(e.call(e.api, "GET", path, a.key, "", 200), &result) != nil || len(result.Cashflow) != days {
+			t.Fatal("wrong inclusive range")
+		}
+	}
 	e.checkSnapshot(snapshot, a)
 	e.checkSnapshot(snapshot, b)
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
@@ -128,7 +140,9 @@ func TestAssistantE2E(t *testing.T) {
 		}
 	}
 	restore()
-	e.assertActive(idB)
+	if e.tokenID("") != idB {
+		t.Fatal("original permission not active after rejected foreign revoke")
+	}
 	e.cli("revoke", idB)
 	restore()
 	restored := b
@@ -276,6 +290,9 @@ func (e *assistantRun) cli(args ...string) string {
 	if err != nil {
 		e.t.Fatalf("assistant-token %s failed", args[0])
 	}
+	if args[0] == "issue" && bytes.Contains(stderr.Bytes(), bytes.TrimSpace(out)) {
+		e.t.Fatal("issued secret in stderr")
+	}
 	e.checkPrivate(stderr.String())
 	e.checkPrivate(string(out))
 	return strings.TrimSpace(string(out))
@@ -291,31 +308,18 @@ func (e *assistantRun) issue(owner string) string {
 	return key
 }
 
-func (e *assistantRun) assertActive(id string) {
+func (e *assistantRun) tokenID(previous string) string {
 	e.t.Helper()
 	var items []struct {
 		ID        string
 		RevokedAt *time.Time `json:"revoked_at"`
 	}
-	if json.Unmarshal([]byte(e.cli("list")), &items) == nil {
-		for _, item := range items {
-			if item.ID == id && item.RevokedAt == nil {
-				return
-			}
-		}
-	}
-	e.t.Fatal("active credential missing after rejected foreign revoke")
-}
-
-func (e *assistantRun) tokenID(previous string) string {
-	e.t.Helper()
-	var items []struct{ ID string }
 	if json.Unmarshal([]byte(e.cli("list")), &items) != nil {
 		e.t.Fatal("invalid permission list")
 	}
 	var id string
 	for _, item := range items {
-		if item.ID == previous {
+		if item.ID == previous || item.RevokedAt != nil {
 			continue
 		}
 		if uuid.Validate(item.ID) != nil || id != "" {
@@ -391,7 +395,7 @@ func (e *assistantRun) seed(name string, balance int, past, future string) profi
 		t.Fatal("invalid UI identity")
 	}
 	p := profile{owner: login.Token, balance: balance, marker: "private-" + name}
-	e.private = append(e.private, p.owner, p.marker, fmt.Sprint(balance))
+	e.private = append(e.private, p.owner, p.marker, fmt.Sprintf(`"amount":%d`, balance))
 	anchor := fmt.Sprintf(`{"amount":{"amount":%d,"currency":"RUB"},"anchored_at":"%sT01:00:00Z"}`, balance+123, past)
 	e.call(e.ui, "POST", "/api/v1/balance/anchor", p.owner, anchor, 201)
 	for _, date := range []string{past, future} {
@@ -435,7 +439,7 @@ func (e *assistantRun) checkSnapshot(path string, p profile) {
 		e.t.Fatal("wrong owner, balance, operation, plan or read-only capability")
 	}
 	for _, value := range e.private {
-		if value != p.marker && value != fmt.Sprint(p.balance) && bytes.Contains(raw, []byte(value)) {
+		if value != p.marker && value != fmt.Sprintf(`"amount":%d`, p.balance) && bytes.Contains(raw, []byte(value)) {
 			e.t.Fatal("credential or foreign profile data in snapshot")
 		}
 	}
@@ -474,12 +478,12 @@ func (e *assistantRun) replaceDataset(backup []byte) {
 	}
 }
 
-// These synthetic credential states cannot be issued through the CLI. Only
-// the replacement dataset has a single credential in its list.
+// Issue a second key to seed synthetic denials without invalidating the
+// replacement key used later to verify the reverse dataset change.
 func (e *assistantRun) credentialFailures(path string, p profile) {
 	t := e.t
 	t.Helper()
-	if os.Chmod(e.keys, 0400) != nil {
+	if os.Chmod(e.keys, 0000) != nil {
 		t.Fatal("cannot simulate unsafe credential permissions")
 	}
 	e.call(e.api, "GET", path, p.key, "", 503)
@@ -487,7 +491,10 @@ func (e *assistantRun) credentialFailures(path string, p profile) {
 		t.Fatal("cannot restore credential permissions")
 	}
 	e.checkSnapshot(path, p)
-	id := e.tokenID("")
+	original := e.tokenID("")
+	p.key = e.issue(p.owner)
+	id := e.tokenID(original)
+	e.checkSnapshot(path, p)
 	db, err := sql.Open("sqlite", e.keys)
 	if err != nil {
 		t.Fatal("cannot open temporary credentials")
