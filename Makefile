@@ -20,15 +20,18 @@ dev-remote: tailscale-setup
 ifeq ($(OS),Windows_NT)
 	@echo Remote URL:
 	@$(TAILSCALE_URL)
-	@echo Keep this PC awake and leave make dev running.
+	@echo Keep this PC awake and leave make dev-remote running.
 else
 	@echo "Remote URL: $$($(TAILSCALE_URL))"
-	@echo "Keep this Mac awake and leave make dev running."
+	@echo "Keep this Mac awake and leave make dev-remote running."
 endif
 	@echo ""
 	$(MAKE) dev FRONTEND_ARGS="--host $(or $(remote_ip),$(error Missing Tailscale IPv4 address)) --port $(or $(DENGOVOD_PORT),5173) --strictPort"
 
-dev-backend: export HTTP_ADDR := $(if $(strip $(HTTP_ADDR)),$(HTTP_ADDR),127.0.0.1:8080)
+ifeq ($(strip $(HTTP_ADDR)),)
+export HTTP_ADDR
+dev-backend: override HTTP_ADDR := 127.0.0.1:8080
+endif
 dev-backend:
 	cd backend && go run ./cmd/server
 
