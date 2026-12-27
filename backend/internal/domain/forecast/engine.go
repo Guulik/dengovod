@@ -395,8 +395,14 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	}
 	var current int64
 	var currentAnchor *domain.BalanceAnchor
-	for _, p := range ledger {
+	// A reconciliation within the horizon absorbs all earlier ledger
+	// changes, including those at the same instant with a lower sequence.
+	lastReset := -1
+	for i, p := range ledger {
 		if p.anchor != nil {
+			if !domain.DateFromTime(p.at).After(last) {
+				lastReset = i
+			}
 			current = p.amount
 			currentAnchor = p.anchor
 		} else if currentAnchor != nil {
@@ -472,7 +478,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 			}
 			if p.anchor != nil {
 				day.ledger = transform{true, p.amount}
-			} else if known && needsSuffix(d) {
+			} else if known && pointIndex > lastReset && needsSuffix(d) {
 				day.ledger.value, err = domain.AddMoney(day.ledger.value, p.amount)
 				if err != nil {
 					return Output{}, err

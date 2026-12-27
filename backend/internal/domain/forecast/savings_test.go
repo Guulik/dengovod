@@ -67,6 +67,66 @@ func TestSavingsLaterAnchorDiscardsUnusedChange(t *testing.T) {
 	}
 }
 
+func TestSavingsPostedExpenseBeforeLaterAnchor(t *testing.T) {
+	input := baseInput("2026-07-03T12:00:00Z", "2026-07-01T08:00:00Z", domain.MaxMoney, 0, domain.HorizonCustomDate, "2026-07-03")
+	input.RangeFrom = date("2026-07-01")
+	posted := at("2026-07-02T08:00:00Z")
+	input.Transfers = []domain.SavingsTransfer{{ToGoalID: uuid.UUID{1}, Amount: domain.MaxMoney, EffectiveAt: posted, Sequence: 1}}
+	input.Occurrences = []domain.EventOccurrence{{
+		EventID: uuid.New(), Date: date("2026-07-02"), EffectiveAt: &posted, Sequence: 2,
+		Status: domain.OccurrenceConfirmed, Kind: domain.EventKindExpense, Necessity: domain.NecessityRequired, Amount: domain.Rub(1),
+	}}
+	input.Anchors = []domain.BalanceAnchor{input.Anchor, {AnchoredAt: input.AsOf, Amount: domain.Rub(0), Sequence: 3}}
+	check := func(t *testing.T, in Input, want ...int64) {
+		t.Helper()
+		out, err := CalculateContext(t.Context(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, balance := range want {
+			day := out.Days[i]
+			if day.ExpectedBalance.Amount != balance || day.MoneyForLife.Amount != 0 {
+				t.Errorf("day %d: balance = %v, money for life = %v", i, day.ExpectedBalance, day.MoneyForLife)
+			}
+		}
+		if out.Days[1].RequiredTotal.Amount != 1 {
+			t.Fatalf("expense missing: %+v", out.Days[1])
+		}
+	}
+	t.Run("next day", func(t *testing.T) {
+		check(t, input, domain.MaxMoney, -1, 0)
+	})
+	t.Run("same instant later sequence", func(t *testing.T) {
+		in := input
+		in.Anchors = []domain.BalanceAnchor{input.Anchor, {AnchoredAt: posted, Amount: domain.Rub(0), Sequence: 3}}
+		check(t, in, domain.MaxMoney, 0, 0)
+	})
+	t.Run("hidden reset with another anchor outside horizon", func(t *testing.T) {
+		in := input
+		in.RangeTo = date("2026-07-02")
+		in.AsOf = at("2026-07-04T12:00:00Z")
+		in.Anchors = append(in.Anchors, domain.BalanceAnchor{AnchoredAt: in.AsOf, Amount: domain.Rub(-2), Sequence: 4})
+		check(t, in, domain.MaxMoney, -1)
+	})
+	t.Run("anchor outside horizon does not discard expense", func(t *testing.T) {
+		in := input
+		in.Transfers = nil
+		in.Settings.HorizonCustomDate = new(date("2026-07-02"))
+		out, err := CalculateContext(t.Context(), in)
+		if err != nil || out.Days[0].MoneyForLife.Amount != domain.MaxMoney-1 {
+			t.Fatalf("expense missing from earlier day's forecast: %+v, %v", out.Days, err)
+		}
+	})
+	t.Run("actual balance still checked before reset", func(t *testing.T) {
+		in := input
+		in.Anchors = []domain.BalanceAnchor{{AnchoredAt: input.Anchor.AnchoredAt, Amount: domain.Rub(0)}, input.Anchors[1]}
+		var de *domain.DomainError
+		if _, err := CalculateContext(t.Context(), in); !errors.As(err, &de) || de.Code != "CALCULATION_OVERFLOW" {
+			t.Fatalf("expected actual overflow before reset, got %v", err)
+		}
+	})
+}
+
 func TestSavingsProjectionAndHiddenHistory(t *testing.T) {
 	ctx := t.Context()
 	input := baseInput("2026-07-05T09:00:00Z", "2026-07-01T08:00:00Z", 100000, 100, domain.HorizonCustomDate, "2026-07-05")
