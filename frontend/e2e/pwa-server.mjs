@@ -123,7 +123,7 @@ try {
     child.once('error', fail)
     child.once('exit', (code) => code === 0 ? done() : fail(new Error(`Go build exited ${code}`)))
   })
-  backend = spawn(executable, [], { cwd: scratch, env: { ...process.env, DATABASE_PATH: join(scratch, 'test.sqlite'), HTTP_ADDR: `127.0.0.1:${apiPort}` }, stdio: 'inherit', windowsHide: true })
+  backend = spawn(executable, [], { cwd: scratch, env: { ...process.env, ASSISTANT_ADDR: '', ASSISTANT_CREDENTIALS_PATH: '', DATABASE_PATH: join(scratch, 'test.sqlite'), HTTP_ADDR: `127.0.0.1:${apiPort}` }, stdio: 'inherit', windowsHide: true })
   backend.once('error', (error) => { console.error(error); void stop(1) })
   backend.once('exit', (code) => { if (!stopping) { console.error(`[pwa-e2e] backend exited ${code}`); void stop(1) } })
   let ready = false
@@ -148,7 +148,7 @@ try {
   // Vite build initializes NODE_ENV in-process. The dev fixture needs a fresh
   // development environment to inject React Refresh's HTML preamble.
   process.env.NODE_ENV = 'development'
-  dev = await createViteServer({ root: frontend, server: { host: '127.0.0.1', port: devPort, strictPort: true, watch: { ignored: ['**/e2e/.artifacts/**'] }, proxy: { '/api': `http://127.0.0.1:${apiPort}` } } })
+  dev = await createViteServer({ root: frontend, server: { host: '127.0.0.1', port: devPort, strictPort: true, watch: { ignored: ['**/e2e/.artifacts/**'] }, proxy: { '/api/v1/': { target: `http://127.0.0.1:${apiPort}` } } } })
   await dev.listen()
   server = createServer((req, res) => {
     const pathname = new URL(req.url ?? '/', `http://127.0.0.1:${port}`).pathname

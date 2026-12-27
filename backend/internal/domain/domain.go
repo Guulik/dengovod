@@ -175,6 +175,7 @@ type EventOccurrence struct {
 	Sequence              int64
 	CountsTowardDayBudget bool
 	SeriesDeleted         bool
+	LegacyFact            bool `json:"-"`
 }
 type OccurrenceStatus string
 
@@ -200,6 +201,7 @@ type DayCostVersion struct {
 	Amount        Money
 }
 type FinancialSnapshot struct {
+	Categories         []Category
 	Settings           UserSettings
 	Anchors            []BalanceAnchor
 	Events             []FinancialEvent

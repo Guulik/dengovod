@@ -4,9 +4,19 @@
 
 # Backend
 backend/data/
-backend/*.db
-backend/*.db-shm
-backend/*.db-wal
+# Local financial and credential databases, including SQLite sidecars
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 backend/bin/
 backend/coverage.out
 

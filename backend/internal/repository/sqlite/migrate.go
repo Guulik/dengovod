@@ -85,27 +85,7 @@ func applyNextMigration(ctx context.Context, db *sql.DB, items []migration) (boo
     )`); err != nil {
 		return false, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT version,name,checksum FROM schema_migrations ORDER BY version`)
-	if err != nil {
-		return false, err
-	}
-	applied := 0
-	for rows.Next() {
-		var version int
-		var name, checksum string
-		if err = rows.Scan(&version, &name, &checksum); err != nil {
-			break
-		}
-		if applied >= len(items) || version != applied+1 || name != items[applied].name || checksum != items[applied].checksum {
-			err = fmt.Errorf("unrecognized migration history at version %d", version)
-			break
-		}
-		applied++
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
+	applied, err := appliedMigrations(ctx, tx, items)
 	if err != nil {
 		return false, err
 	}
@@ -130,6 +110,34 @@ func applyNextMigration(ctx context.Context, db *sql.DB, items []migration) (boo
 		return false, fmt.Errorf("record migration %s: %w", next.name, err)
 	}
 	return false, tx.Commit()
+}
+
+func appliedMigrations(ctx context.Context, db schemaReader, items []migration) (int, error) {
+	rows, err := db.QueryContext(ctx, `SELECT version,name,checksum FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return 0, err
+	}
+	applied := 0
+	for rows.Next() {
+		var version int
+		var name, checksum string
+		if err = rows.Scan(&version, &name, &checksum); err != nil {
+			break
+		}
+		if applied >= len(items) || version != applied+1 || name != items[applied].name || checksum != items[applied].checksum {
+			err = fmt.Errorf("unrecognized migration history at version %d", version)
+			break
+		}
+		applied++
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	return applied, nil
 }
 
 func validateMigratedLedgers(ctx context.Context, tx *sql.Tx) error {

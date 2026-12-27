@@ -38,7 +38,14 @@ export default defineConfig(() => ({
   server: {
     host: true,
     proxy: {
-      '/api': 'http://localhost:8080',
+      '/api/v1/': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+        bypass(req) {
+          // Vite normalizes dot segments after matching the prefix. Check the raw UI path first.
+          if (!/^\/api\/v1\/[a-zA-Z0-9-]+(?:\/[a-zA-Z0-9-]+)*(?:\?|$)/.test(req.url ?? '')) return false
+        },
+      },
     },
   },
   test: {
