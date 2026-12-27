@@ -75,8 +75,25 @@ func historicalGap(ctx context.Context, input Input, ledger []ledgerPoint, from,
 }
 
 func reserveBetween(ctx context.Context, input Input, from, to domain.CalendarDate) (int64, error) {
+	periods, err := reservePeriods(ctx, input, from, to)
+	if err != nil {
+		return 0, err
+	}
+	return periods.accrue(ctx, 0, to.AddDays(1))
+}
+
+// Split only on changes in the remaining daily cost. A caller replaying
+// several anchor segments can consume these periods in chronological order.
+type reservePeriod struct {
+	from, until domain.CalendarDate
+	cost        int64
+}
+
+type reserveTimeline []reservePeriod
+
+func reservePeriods(ctx context.Context, input Input, from, to domain.CalendarDate) (reserveTimeline, error) {
 	if to.Before(from) {
-		return 0, nil
+		return nil, nil
 	}
 	end := to.AddDays(1)
 	boundaries := map[domain.CalendarDate]bool{from: true, end: true}
@@ -95,7 +112,7 @@ func reserveBetween(ctx context.Context, input Input, from, to domain.CalendarDa
 	marked := map[domain.CalendarDate]int64{}
 	for _, o := range input.Occurrences {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return nil, err
 		}
 		if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil || o.EffectiveAt.After(input.AsOf) || o.Kind != domain.EventKindExpense || !o.CountsTowardDayBudget {
 			continue
@@ -106,7 +123,7 @@ func reserveBetween(ctx context.Context, input Input, from, to domain.CalendarDa
 		}
 		amount, err := domain.AddMoney(marked[date], o.Amount.Amount)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		marked[date] = amount
 		add(date)
@@ -117,23 +134,44 @@ func reserveBetween(ctx context.Context, input Input, from, to domain.CalendarDa
 		dates = append(dates, date)
 	}
 	sort.Slice(dates, func(i, j int) bool { return dates[i].Before(dates[j]) })
-	var total int64
+	periods := make(reserveTimeline, 0, len(dates)-1)
 	for i := 0; i+1 < len(dates); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		cost := max(dayCost(dates[i], input).Amount-marked[dates[i]], 0)
+		periods = append(periods, reservePeriod{dates[i], dates[i+1], cost})
+	}
+	return periods, nil
+}
+
+// accrue consumes completed days strictly before until, adding them to the
+// reserve accumulated since the last anchor.
+func (periods *reserveTimeline) accrue(ctx context.Context, total int64, until domain.CalendarDate) (int64, error) {
+	for len(*periods) > 0 {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		cost := dayCost(dates[i], input).Amount - marked[dates[i]]
-		if cost < 0 {
-			cost = 0
+		p := &(*periods)[0]
+		if !p.from.Before(until) {
+			break
 		}
-		days := domain.DaysBetween(dates[i], dates[i+1])
-		if cost > 0 && days > domain.MaxMoney/cost {
+		end := p.until
+		if until.Before(end) {
+			end = until
+		}
+		days := domain.DaysBetween(p.from, end)
+		if p.cost > 0 && days > domain.MaxMoney/p.cost {
 			return 0, domain.CalculationOverflow()
 		}
 		var err error
-		total, err = domain.AddMoney(total, cost*days)
+		total, err = domain.AddMoney(total, p.cost*days)
 		if err != nil {
 			return 0, err
+		}
+		p.from = end
+		if end == p.until {
+			*periods = (*periods)[1:]
 		}
 	}
 	return total, nil

@@ -2,9 +2,11 @@ package forecast
 
 import (
 	"context"
-	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"sort"
 	"time"
+
+	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/google/uuid"
 )
 
 type Input struct {
@@ -14,6 +16,7 @@ type Input struct {
 	Events             []domain.FinancialEvent
 	Occurrences        []domain.EventOccurrence
 	LegacyFacts        []domain.EventOccurrence
+	Transfers          []domain.SavingsTransfer
 	Overrides          []domain.DayCostOverride
 	DayCosts           []domain.DayCostVersion
 	RangeFrom, RangeTo domain.CalendarDate
@@ -147,33 +150,64 @@ func ResolveHorizon(settings domain.UserSettings, events []domain.FinancialEvent
 }
 
 type ledgerPoint struct {
-	at     time.Time
-	seq    int64
-	amount int64
-	anchor *domain.BalanceAnchor
+	at       time.Time
+	seq      int64
+	amount   int64 // Free balance at an anchor, otherwise the signed change in free funds.
+	anchor   *domain.BalanceAnchor
+	transfer *domain.SavingsTransfer
 }
 
-func points(input Input) []ledgerPoint {
-	result := []ledgerPoint{}
+func points(ctx context.Context, input Input) ([]ledgerPoint, error) {
 	anchors := input.Anchors
 	if len(anchors) == 0 && !input.Anchor.AnchoredAt.IsZero() {
 		anchors = []domain.BalanceAnchor{input.Anchor}
 	}
+	result := make([]ledgerPoint, 0, len(anchors)+len(input.Occurrences)+len(input.LegacyFacts)+len(input.Transfers))
 	for _, a := range anchors {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !a.AnchoredAt.After(input.AsOf) {
-			v := a
-			result = append(result, ledgerPoint{a.AnchoredAt, a.Sequence, a.Amount.Amount, &v})
+			result = append(result, ledgerPoint{at: a.AnchoredAt, seq: a.Sequence, amount: a.Amount.Amount, anchor: &a})
 		}
 	}
-	for _, o := range append(append([]domain.EventOccurrence{}, input.Occurrences...), input.LegacyFacts...) {
-		if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil || o.EffectiveAt.After(input.AsOf) {
+	for _, facts := range [][]domain.EventOccurrence{input.Occurrences, input.LegacyFacts} {
+		for _, o := range facts {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil || o.EffectiveAt.After(input.AsOf) {
+				continue
+			}
+			amount := o.Amount.Amount
+			if o.Kind == domain.EventKindExpense {
+				amount = -amount
+			}
+			result = append(result, ledgerPoint{at: *o.EffectiveAt, seq: o.Sequence, amount: amount})
+		}
+	}
+	for i := range input.Transfers {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		t := &input.Transfers[i]
+		if t.EffectiveAt.After(input.AsOf) {
 			continue
 		}
-		amount := o.Amount.Amount
-		if o.Kind == domain.EventKindExpense {
-			amount = -amount
+		if t.FromGoalID == t.ToGoalID || t.Amount <= 0 {
+			return nil, domain.Validation("transfer", "requires distinct endpoints and a positive amount")
 		}
-		result = append(result, ledgerPoint{*o.EffectiveAt, o.Sequence, amount, nil})
+		if t.Amount > domain.MaxMoney {
+			return nil, domain.CalculationOverflow()
+		}
+		p := ledgerPoint{at: t.EffectiveAt, seq: t.Sequence, transfer: t}
+		switch {
+		case t.FromGoalID == uuid.Nil:
+			p.amount = -t.Amount
+		case t.ToGoalID == uuid.Nil:
+			p.amount = t.Amount
+		}
+		result = append(result, p)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].at.Equal(result[j].at) {
@@ -181,12 +215,16 @@ func points(input Input) []ledgerPoint {
 		}
 		return result[i].at.Before(result[j].at)
 	})
-	return result
+	return result, ctx.Err()
 }
 func ActualBalance(ctx context.Context, input Input) (domain.Money, *domain.BalanceAnchor, error) {
 	var amount int64
 	var anchor *domain.BalanceAnchor
-	for _, p := range points(input) {
+	ledger, err := points(ctx, input)
+	if err != nil {
+		return domain.Money{}, nil, err
+	}
+	for _, p := range ledger {
 		if err := ctx.Err(); err != nil {
 			return domain.Money{}, nil, err
 		}
@@ -333,7 +371,10 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 		}
 		plan[d.String()] = append(plan[d.String()], o)
 	}
-	ledger := points(input)
+	ledger, err := points(ctx, input)
+	if err != nil {
+		return output, err
+	}
 	var current int64
 	var currentAnchor *domain.BalanceAnchor
 	for _, p := range ledger {

@@ -200,13 +200,25 @@ type DayCostVersion struct {
 	EffectiveFrom CalendarDate
 	Amount        Money
 }
+
+// SavingsTransfer records both sides of a posted transfer. uuid.Nil denotes
+// free funds on at most one side.
+type SavingsTransfer struct {
+	FromGoalID, ToGoalID uuid.UUID
+	Amount               int64
+	EffectiveAt          time.Time
+	Sequence             int64
+}
+
 type FinancialSnapshot struct {
+	HasSavingsGoals    bool
 	Categories         []Category
 	Settings           UserSettings
 	Anchors            []BalanceAnchor
 	Events             []FinancialEvent
 	Occurrences        []EventOccurrence
 	LegacyFacts        []EventOccurrence
+	Transfers          []SavingsTransfer
 	Overrides          []DayCostOverride
 	DayCosts           []DayCostVersion
 	NeedsBalanceReview bool
