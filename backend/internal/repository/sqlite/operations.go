@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
-	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 	"github.com/google/uuid"
 )
 
@@ -65,15 +64,28 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 	if err != nil {
 		return empty, err
 	}
-	result, err := applyOperation(ctx, tx, snapshot, cmd, now)
+	var current domain.EventOccurrence
+	if cmd.Action != "create" {
+		current = currentOperation(snapshot, cmd.Key)
+		if current.Status == "" {
+			return empty, domain.ErrNotFound
+		}
+		if cmd.ExpectedVersion != strconv.FormatInt(snapshot.Revision, 10) {
+			return empty, operationConflict("STALE_VERSION", "operation snapshot has changed")
+		}
+	}
+	result, err := applyOperation(ctx, tx, snapshot, cmd, current, now)
 	if err != nil {
 		return empty, err
 	}
-	rev, err := savingsRevision(ctx, tx, owner)
+	after, err := financialSnapshotTx(ctx, tx, owner)
 	if err != nil {
 		return empty, err
 	}
-	result.Version = strconv.FormatInt(rev, 10)
+	if err := validateOperationChange(ctx, tx, snapshot, after, cmd, current, now); err != nil {
+		return empty, err
+	}
+	result.Version = strconv.FormatInt(after.Revision, 10)
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		return empty, err
@@ -88,7 +100,7 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 	return result, nil
 }
 
-func currentOperation(snapshot domain.FinancialSnapshot, key domain.OperationKey) (domain.EventOccurrence, bool) {
+func currentOperation(snapshot domain.FinancialSnapshot, key domain.OperationKey) domain.EventOccurrence {
 	plan, exists := snapshot.OperationPlan(key)
 	states := snapshot.Occurrences
 	if key.Legacy {
@@ -96,27 +108,20 @@ func currentOperation(snapshot domain.FinancialSnapshot, key domain.OperationKey
 	}
 	for _, o := range states {
 		if o.OperationKey() == key {
-			return o, exists
+			o.PlanMissing = !exists
+			if exists {
+				o.ScheduledDate = plan.PlanDate()
+			}
+			return o
 		}
 	}
-	return plan, exists
+	return plan
 }
 
-func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSnapshot, cmd domain.OperationCommand, now time.Time) (domain.OperationReceipt, error) {
+func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSnapshot, cmd domain.OperationCommand, current domain.EventOccurrence, now time.Time) (domain.OperationReceipt, error) {
 	owner := snapshot.Settings.UserID
 	key := cmd.Key
 	var result domain.OperationReceipt
-	var current domain.EventOccurrence
-	var hasPlan bool
-	if cmd.Action != "create" {
-		current, hasPlan = currentOperation(snapshot, key)
-		if current.Status == "" {
-			return result, domain.ErrNotFound
-		}
-		if cmd.ExpectedVersion != strconv.FormatInt(snapshot.Revision, 10) {
-			return result, operationConflict("STALE_VERSION", "operation snapshot has changed")
-		}
-	}
 	conflict := operationConflict("OCCURRENCE_CONFLICT", "operation status does not allow this action")
 	switch cmd.Action {
 	case "create", "edit":
@@ -160,14 +165,14 @@ func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSn
 		if current.PlanDate().After(domain.DateFromTime(now)) {
 			return result, conflict
 		}
-		if err := checkOperationCategory(snapshot, current.CategoryID, current.Kind); err != nil {
+		if err := checkOperationCategory(snapshot, current.CategoryID, ""); err != nil {
 			return result, err
 		}
 		if err := confirmOperation(ctx, tx, owner, current, *cmd.Fact, now); err != nil {
 			return result, err
 		}
 	case "restore", "unconfirm", "delete":
-		if cmd.Action == "restore" && (current.Status != domain.OccurrenceCancelled || !hasPlan) ||
+		if cmd.Action == "restore" && (current.Status != domain.OccurrenceCancelled || current.PlanMissing) ||
 			cmd.Action == "unconfirm" && current.Status != domain.OccurrenceConfirmed {
 			return result, conflict
 		}
@@ -181,56 +186,12 @@ func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSn
 				return result, err
 			}
 		}
-		result.PlanRestored = cmd.Action != "delete" && hasPlan
+		result.PlanRestored = cmd.Action != "delete" && !current.PlanMissing
 	default:
 		return result, domain.Validation("action", "is invalid")
 	}
 	result.OperationID = key.String()
-	if cmd.Fact != nil || current.Status == domain.OccurrenceConfirmed {
-		return result, validateOperationBalance(ctx, tx, owner, now, cmd.Fact, current)
-	}
 	return result, nil
-}
-
-// A new posting follows every anchor at that instant. A removed posting keeps
-// its original position even if a later reconciliation has the same timestamp.
-func validateOperationBalance(ctx context.Context, tx *sql.Tx, owner uuid.UUID, now time.Time, added *domain.OperationFact, removed domain.EventOccurrence) error {
-	after, err := financialSnapshotTx(ctx, tx, owner)
-	if err != nil {
-		return err
-	}
-	through := latestPosting(after, now)
-	if removed.EffectiveAt != nil && removed.EffectiveAt.After(through) {
-		through = *removed.EffectiveAt
-	}
-	if !after.HasSavingsGoals && len(after.Transfers) == 0 && len(after.Anchors) > 1 {
-		// An old reserve can overflow before a later reconciliation. Preserve the
-		// raw ledger checks, but only replay estimates from the affected segment.
-		if err = validateLedger(ctx, tx, owner); err != nil {
-			return err
-		}
-		var previous *domain.BalanceAnchor
-		var anchors []domain.BalanceAnchor
-		for _, a := range after.Anchors {
-			before := false
-			if added != nil {
-				before = !a.AnchoredAt.After(added.EffectiveAt)
-			} else {
-				before = a.AnchoredAt.Before(*removed.EffectiveAt) || a.AnchoredAt.Equal(*removed.EffectiveAt) && a.Sequence < removed.Sequence
-			}
-			if !before {
-				anchors = append(anchors, a)
-			} else if previous == nil || a.AnchoredAt.After(previous.AnchoredAt) || a.AnchoredAt.Equal(previous.AnchoredAt) && a.Sequence > previous.Sequence {
-				previous = &a
-			}
-		}
-		if previous != nil {
-			anchors = append(anchors, *previous)
-		}
-		after.Anchors = anchors
-	}
-	_, err = forecast.SavingsBalances(ctx, forecast.FromSnapshot(after, through))
-	return err
 }
 
 func operationEvent(snapshot domain.FinancialSnapshot, p domain.OperationPlan, now time.Time) (domain.FinancialEvent, error) {
@@ -253,7 +214,9 @@ func checkOperationCategory(snapshot domain.FinancialSnapshot, id *uuid.UUID, ki
 		return nil
 	}
 	for _, c := range snapshot.Categories {
-		if c.ID == *id && c.Kind == kind {
+		// A pre-006 plan may have a category of another kind. Confirm it
+		// unchanged, but only when its category is still owned by this profile.
+		if c.ID == *id && (kind == "" || c.Kind == kind) {
 			return nil
 		}
 	}
