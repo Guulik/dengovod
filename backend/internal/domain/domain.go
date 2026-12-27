@@ -175,6 +175,7 @@ type EventOccurrence struct {
 	Sequence              int64
 	CountsTowardDayBudget bool
 	SeriesDeleted         bool
+	LegacyFact            bool `json:"-"`
 }
 type OccurrenceStatus string
 

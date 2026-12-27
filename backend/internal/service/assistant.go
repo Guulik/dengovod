@@ -144,10 +144,7 @@ func (a *App) AssistantSnapshot(ctx context.Context, owner uuid.UUID, from, to d
 	for _, category := range snapshot.Categories {
 		categories[category.ID] = category
 	}
-	legacy := map[uuid.UUID]bool{}
-	for _, fact := range snapshot.LegacyFacts {
-		legacy[fact.EventID] = true
-	}
+	remaining := assistantJSONBudget(MaxAssistantSnapshotBytes)
 	for _, day := range output.Days {
 		if err := ctx.Err(); err != nil {
 			return empty, err
@@ -165,10 +162,13 @@ func (a *App) AssistantSnapshot(ctx context.Context, owner uuid.UUID, from, to d
 					entry.CategorySystemCode = category.SystemCode
 				}
 			}
+			if o.LegacyFact {
+				entry.OccurrenceID = "legacy:" + o.EventID.String()
+			}
+			if err := remaining.reserveOperation(ctx, entry); err != nil {
+				return empty, err
+			}
 			if o.Status == domain.OccurrenceConfirmed {
-				if legacy[o.EventID] {
-					entry.OccurrenceID = "legacy:" + o.EventID.String()
-				}
 				result.Operations = append(result.Operations, entry)
 			} else {
 				result.Plans = append(result.Plans, entry)
@@ -189,18 +189,115 @@ func (a *App) AssistantSnapshot(ctx context.Context, owner uuid.UUID, from, to d
 		}
 		return a.OccurrenceID < b.OccurrenceID
 	})
+	todayDate := today.String()
 	for _, p := range result.Plans {
-		if p.Status == domain.OccurrencePlanned && p.Kind == domain.EventKindIncome && !p.Overdue && p.CategorySystemCode != nil && *p.CategorySystemCode == domain.CategorySystemSalary {
+		if p.Status == domain.OccurrencePlanned && p.Kind == domain.EventKindIncome && p.ScheduledDate > todayDate && p.CategorySystemCode != nil && *p.CategorySystemCode == domain.CategorySystemSalary {
 			result.NextSalary = &AssistantSalary{p.ScheduledDate, p.Amount, p.OccurrenceID}
 			break
 		}
 	}
-	body, err := json.Marshal(result)
+	// The envelope includes the array brackets. Only the separators between
+	// the individually sized entries need to be added.
+	commas := max(len(result.Plans)-1, 0) + max(len(result.Operations)-1, 0)
+	envelope := result
+	envelope.Plans = []AssistantOperation{}
+	envelope.Operations = []AssistantOperation{}
+	metadata, err := json.Marshal(envelope)
 	if err != nil {
 		return empty, err
 	}
-	if len(body) > MaxAssistantSnapshotBytes {
-		return empty, domain.Validation("range", "snapshot response is too large; reduce the range")
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	if len(metadata)+commas > int(remaining) {
+		return empty, assistantSnapshotTooLarge()
 	}
 	return result, nil
+}
+
+// AssistantSnapshotJSON returns the exact bytes checked against the response limit.
+func (a *App) AssistantSnapshotJSON(ctx context.Context, owner uuid.UUID, from, to domain.CalendarDate) ([]byte, error) {
+	result, err := a.AssistantSnapshot(ctx, owner, from, to)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(body) > MaxAssistantSnapshotBytes {
+		return nil, assistantSnapshotTooLarge()
+	}
+	return body, nil
+}
+
+func assistantSnapshotTooLarge() error {
+	return domain.Validation("range", "snapshot response is too large; reduce the range")
+}
+
+// Bound the growing arrays before encoding the whole snapshot. json.Encoder
+// buffers a complete value before writing, so limiting its writer is too late.
+type assistantJSONBudget int
+
+func (b *assistantJSONBudget) reserveOperation(ctx context.Context, op AssistantOperation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Account for free text separately so even one large field cannot create
+	// an unbounded JSON buffer. Only the copy used for sizing is modified.
+	if err := b.reserveText(ctx, op.Comment); err != nil {
+		return err
+	}
+	op.Comment = ""
+	if op.CategoryName != nil {
+		if err := b.reserveText(ctx, *op.CategoryName); err != nil {
+			return err
+		}
+		op.CategoryName = new(string)
+	}
+	encoded, err := json.Marshal(op)
+	if err != nil {
+		return err
+	}
+	*b -= assistantJSONBudget(len(encoded))
+	if *b < 0 {
+		return assistantSnapshotTooLarge()
+	}
+	return nil
+}
+
+func (b *assistantJSONBudget) reserveText(ctx context.Context, value string) error {
+	for len(value) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(value) > int(*b) {
+			return assistantSnapshotTooLarge()
+		}
+		// Split on rune boundaries so escaping, including invalid UTF-8,
+		// has the same cost as a single encoding/json call.
+		const chunk = 32 << 10
+		n := len(value)
+		if n > chunk {
+			for i := range value {
+				if i >= chunk {
+					n = i
+					break
+				}
+			}
+		}
+		encoded, err := json.Marshal(value[:n])
+		if err != nil {
+			return err
+		}
+		*b -= assistantJSONBudget(len(encoded) - 2) // op already includes the quotes
+		if *b < 0 {
+			return assistantSnapshotTooLarge()
+		}
+		value = value[n:]
+	}
+	return nil
 }

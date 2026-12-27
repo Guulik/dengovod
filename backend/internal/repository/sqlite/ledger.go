@@ -307,6 +307,7 @@ func (s *Store) FinancialSnapshot(ctx context.Context, userID uuid.UUID) (domain
 			o.Status = domain.OccurrenceConfirmed
 			o.Necessity = domain.NecessityRequired
 			o.SeriesDeleted = true
+			o.LegacyFact = true
 			o.Amount.Currency = "RUB"
 			if category.Valid {
 				id, err := uuid.Parse(category.String)
