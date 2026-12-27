@@ -56,4 +56,5 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 - [Выбор Go и SQLite для самостоятельного размещения](architecture/ADR-self-hosted.md).
 - [Архитектура](architecture/README.md) описывает проектные решения.
 - API ассистента #22/#23 прошёл локальную приёмку по [спецификации](../openspec/specs/assistant-read-api/spec.md). [ADR-021](architecture/ADR-021-assistant-api.md) задаёт границы доступа, [контракт HTTP](architecture/assistant-api-v1.md) описывает ответ и ограничения. По умолчанию доступ выключен. Для отдельной проверки используй [инструкцию оператора](architecture/assistant-access-v1.md). Не проксируй порт ассистента через Vite или Tailscale.
+- [Локальный запуск и ограничения прокси](../openspec/specs/local-frontend-access/spec.md), [версии и аудит #19](delivery/FRONTEND-19.md).
 - [Точка продолжения](delivery/RESUME.md) указывает последний проверенный этап. [Отчёты](delivery/README.md) сохраняют историю.
