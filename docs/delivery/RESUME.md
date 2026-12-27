@@ -8,6 +8,7 @@
 |---|---|---|
 | [#22](https://github.com/Guulik/dengovod/issues/22), [#23](https://github.com/Guulik/dengovod/issues/23) | `feature/assistant-api` → `release/DV-23`, `5cef9be`, [PR #28](https://github.com/Guulik/dengovod/pull/28). Все четыре задания [Verify #17](https://github.com/Guulik/dengovod/actions/runs/52094581171) успешны | `git show feature/assistant-api:docs/delivery/ASSISTANT-API.md` |
 | [#24](https://github.com/Guulik/dengovod/issues/24), [#9](https://github.com/Guulik/dengovod/issues/9), [#27](https://github.com/Guulik/dengovod/issues/27) | `feature/goals-ledger` на базе #28. Код `045f19d`, приёмка `7598e34`. Внутренние команды, миграция 005 и форма отдельно. Нет платёжных маршрутов целей и интеграции в календарь | `git show feature/goals-ledger:docs/delivery/SAVINGS-LEDGER.md` |
+| Ошибка баланса DV-8 | `fix/occurrence-balance` от `7598e34`. Код `6e149a1`, приёмка `7ed4d77`. Проверены подтверждение и отмена на пределе суммы, параллельные запросы и ожидание через полночь | `git show fix/occurrence-balance:docs/delivery/OCCURRENCE-BALANCE.md` |
 | [#13](https://github.com/Guulik/dengovod/issues/13) | `release/DV-13`, `1dd9c1a`. Подтверждена причина сохранения двух расходов после удаления серии. Предложен переход, приложение прежнее | `git show release/DV-13:docs/delivery/OPERATIONS-13.md` |
 | [#19](https://github.com/Guulik/dengovod/issues/19) | `fix/DV-19`, `0d4a698`. Обновления и локальные привязки проверены. Четыре замечания по сборочным зависимостям остаются | `git show fix/DV-19:docs/delivery/FRONTEND-19.md` |
 | [#18](https://github.com/Guulik/dengovod/issues/18) | `deploy/DV-18`, `42c55d0`. Включает изменения #19. Частная репетиция на macOS, нет публикации или проверки на физическом телефоне | `git show deploy/DV-18:docs/delivery/HTTPS-DEMO.md` |
@@ -19,7 +20,7 @@
 3. [#16](https://github.com/Guulik/dengovod/issues/16) затрагивает хранение остатка и календаря на устройстве. До реализации уточнить условия хранения и очистки данных на общем устройстве. [#17](https://github.com/Guulik/dengovod/issues/17) зависит от устойчивой идентичности операций и обработки повторов при потере ответа.
 4. [#25](https://github.com/Guulik/dengovod/issues/25) уточнена владельцем. [Предложение MCP](../../openspec/changes/manage-finances-via-chatgpt/proposal.md) предусматривает отдельную авторизацию на чтение и запись. Прежним ключам права автоматически не выдавать. Подключение к реальному профилю отсутствует.
 
-Принимая изменения из нескольких веток, отдельно сверить их основания, пересекающиеся документы и правила ревью. На совмещённом состоянии проверки ещё не проводились. Не использовать личную SQLite. Режим high сохраняется для разработки и независимого ревью по [правилам команды](../../AGENTS.md).
+Для продолжения кода целей выбирай базу с исправлением `6e149a1`. В снимке `feature/goals-ledger` и в проекте `release/DV-13` его ещё нет. Между финансовой веткой и ветками #19 и #18 различаются редакции `docs/PROJECT_GUIDE.md`, `docs/delivery/README.md` и `docs/delivery/RESUME.md`. При будущей интеграции сохранить действующие правила ревью и обе линии поставки. На совмещённом состоянии проверки ещё не проводились. Не использовать личную SQLite. Режим high сохраняется для разработки и независимого ревью по [правилам команды](../../AGENTS.md).
 
 ---
 
