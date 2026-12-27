@@ -410,7 +410,42 @@ func financialSnapshotPendingTx(ctx context.Context, tx *sql.Tx, userID, pending
 	if err == nil && moved {
 		result.Transfers, err = readSavingsTransfers(ctx, tx, userID, pending)
 	}
+	if err == nil {
+		err = readOperations(ctx, tx, userID, &result)
+	}
 	return result, err
+}
+
+// The 005 preflight reads both the original and upgraded profile before
+// operation exceptions exist. An initial revision of zero preserves its digest.
+func readOperations(ctx context.Context, tx *sql.Tx, owner uuid.UUID, snapshot *domain.FinancialSnapshot) error {
+	var version int
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&version); err != nil || version < 5 {
+		return err
+	}
+	rev, err := savingsRevision(ctx, tx, owner)
+	if err != nil {
+		return err
+	}
+	snapshot.Revision = rev
+	if version < 6 {
+		return nil
+	}
+	return readRows(ctx, tx, `SELECT event_id,original_date,replacement_id FROM operation_exceptions
+        WHERE user_id=? ORDER BY event_id,original_date`, owner, func(rows *sql.Rows) error {
+		var ex domain.OperationException
+		var date string
+		if err := rows.Scan(&ex.Key.EventID, &date, &ex.ReplacementID); err != nil {
+			return err
+		}
+		d, err := domain.ParseDate(date)
+		if err != nil {
+			return err
+		}
+		ex.Key.OriginalDate = d
+		snapshot.OperationExceptions = append(snapshot.OperationExceptions, ex)
+		return nil
+	})
 }
 
 // Migration tests and the 005 preflight also read snapshots of older schemas.

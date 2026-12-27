@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/google/uuid"
@@ -44,6 +45,7 @@ type Store interface {
 	EventRepository
 	DayCostOverrideRepository
 	CategoryRepository
+	ExecuteOperation(context.Context, uuid.UUID, domain.OperationCommand, func() time.Time) (domain.OperationReceipt, error)
 	ChangeOccurrence(context.Context, uuid.UUID, uuid.UUID, domain.CalendarDate, domain.OccurrenceChange) (domain.OccurrenceResult, error)
 	FinancialSnapshot(context.Context, uuid.UUID) (domain.FinancialSnapshot, error)
 }

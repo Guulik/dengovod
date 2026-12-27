@@ -12,6 +12,7 @@ import (
 
 	"github.com/alshatilov/dengovod/backend/internal/repository/sqlite"
 	"github.com/alshatilov/dengovod/backend/internal/service"
+	"github.com/google/uuid"
 )
 
 type elapsedAPI struct {
@@ -103,8 +104,20 @@ func (a elapsedAPI) anchor(amount int64, at string) {
 }
 func (a elapsedAPI) expense(amount int64) string {
 	a.t.Helper()
-	body := a.call(http.MethodPost, "/events", map[string]any{"kind": "EXPENSE", "necessity": "REQUIRED", "amount": elapsedMoney(amount), "recurrence": map[string]any{"type": "NONE", "start_date": "2026-11-16"}}, http.StatusCreated)
-	return elapsedField[string](a.t, body, "id")
+	body := a.call(http.MethodPost, "/operations/create", map[string]any{
+		"command_id": uuid.NewString(),
+		"plan": map[string]any{
+			"kind": "EXPENSE", "necessity": "REQUIRED", "amount": elapsedMoney(amount),
+			"category_id": nil, "comment": "", "date": "2026-11-16",
+		},
+	}, http.StatusOK)
+	return elapsedField[string](a.t, body, "operation_id")
+}
+
+func (a elapsedAPI) command(id string) map[string]any {
+	a.t.Helper()
+	snapshot := a.call(http.MethodGet, "/calendar?from=2026-11-16&to=2026-11-17", nil, http.StatusOK)
+	return map[string]any{"command_id": uuid.NewString(), "operation_id": id, "expected_version": elapsedField[string](a.t, snapshot, "version")}
 }
 
 func TestCompletedDaysHTTPBalancesForecastAndCalendarUseSameEstimate(t *testing.T) {
@@ -113,9 +126,9 @@ func TestCompletedDaysHTTPBalancesForecastAndCalendarUseSameEstimate(t *testing.
 	a.anchor(2000000, "2026-11-16T06:00:00Z")
 	a.balance(2000000)
 	id := a.expense(20000)
-	path := "/events/" + id + "/occurrences/2026-11-16"
-	confirm := map[string]any{"status": "CONFIRMED", "effective_at": "2026-11-16T07:00:00Z", "counts_toward_day_budget": true}
-	a.call(http.MethodPut, path, confirm, http.StatusOK)
+	confirm := a.command(id)
+	confirm["fact"] = map[string]any{"effective_at": "2026-11-16T07:00:00Z", "counts_toward_day_budget": true}
+	a.call(http.MethodPost, "/operations/confirm", confirm, http.StatusOK)
 	a.balance(1980000)
 	*a.now = elapsedAt("2026-11-16T21:00:00Z")
 	for repeat := 0; repeat < 2; repeat++ {
@@ -148,10 +161,12 @@ func TestCompletedDaysHTTPBalancesForecastAndCalendarUseSameEstimate(t *testing.
 	a.balance(1980000)
 	a.call(http.MethodDelete, overridePath, nil, http.StatusNoContent)
 	a.balance(1860000)
-	a.call(http.MethodPut, path, map[string]any{"status": "PLANNED"}, http.StatusOK)
+	a.call(http.MethodPost, "/operations/unconfirm", a.command(id), http.StatusOK)
+	reconfirm := a.command(id)
+	reconfirm["fact"] = confirm["fact"]
 	a.balance(1860000)
-	a.call(http.MethodPut, path, confirm, http.StatusOK)
-	a.call(http.MethodPut, path, confirm, http.StatusOK)
+	a.call(http.MethodPost, "/operations/confirm", reconfirm, http.StatusOK)
+	a.call(http.MethodPost, "/operations/confirm", reconfirm, http.StatusOK)
 	a.balance(1860000)
 	a.settings(200000)
 	a.balance(1860000)
@@ -179,9 +194,9 @@ func TestCompletedDaysHTTPMovedFactUndoAndBackwardAsOf(t *testing.T) {
 	a.anchor(2000000, "2026-11-16T06:00:00Z")
 	a.balance(1860000)
 	id := a.expense(200000)
-	path := "/events/" + id + "/occurrences/2026-11-16"
-	confirm := map[string]any{"status": "CONFIRMED", "effective_at": "2026-11-17T07:00:00Z", "counts_toward_day_budget": true}
-	a.call(http.MethodPut, path, confirm, http.StatusOK)
+	confirm := a.command(id)
+	confirm["fact"] = map[string]any{"effective_at": "2026-11-17T07:00:00Z", "counts_toward_day_budget": true}
+	a.call(http.MethodPost, "/operations/confirm", confirm, http.StatusOK)
 	a.balance(1660000)
 	*a.now = elapsedAt("2026-11-17T21:00:00Z")
 	a.balance(1660000)
@@ -192,9 +207,11 @@ func TestCompletedDaysHTTPMovedFactUndoAndBackwardAsOf(t *testing.T) {
 	if events := elapsedField[[]json.RawMessage](t, days[0], "events"); len(events) != 0 {
 		t.Fatal("moved fact still shown on original date")
 	}
-	a.call(http.MethodPut, path, map[string]any{"status": "PLANNED"}, http.StatusOK)
+	a.call(http.MethodPost, "/operations/unconfirm", a.command(id), http.StatusOK)
+	reconfirm := a.command(id)
+	reconfirm["fact"] = confirm["fact"]
 	a.balance(1720000)
-	a.call(http.MethodPut, path, confirm, http.StatusOK)
+	a.call(http.MethodPost, "/operations/confirm", reconfirm, http.StatusOK)
 	a.balance(1660000)
 	*a.now = elapsedAt("2026-11-16T09:00:00Z")
 	a.balance(2000000)

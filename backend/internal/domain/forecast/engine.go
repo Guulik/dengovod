@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"maps"
 	"sort"
 	"time"
 
@@ -311,11 +312,11 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	if err := ctx.Err(); err != nil {
 		return output, err
 	}
-	index := domain.NewOperationIndex(input.Events, input.OperationExceptions)
 	states := make(map[domain.OperationKey]domain.OccurrenceStatus, len(input.Occurrences))
 	for _, o := range input.Occurrences {
 		states[o.OperationKey()] = o.Status
 	}
+	index := domain.NewOperationIndex(input.Events, input.OperationExceptions, maps.Keys(states))
 	horizon, inclusive, err := resolveHorizon(ctx, input, index, states)
 	if err != nil {
 		return output, err
@@ -369,7 +370,6 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 					continue
 				}
 				o.Status = status
-				delete(states, key)
 			}
 			filtered = append(filtered, o)
 		}
@@ -377,27 +377,31 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	}
 	for _, list := range [][]domain.EventOccurrence{input.Occurrences, input.LegacyFacts} {
 		for _, saved := range list {
-			o := index.WithPlanDate(saved)
 			var date domain.CalendarDate
-			switch o.Status {
+			switch saved.Status {
 			case domain.OccurrenceCancelled:
-				// An old edit may have removed the date from its rule.
-				// Preserve that cancellation only if no plan already showed it.
-				if o.SeriesDeleted || states[o.OperationKey()] != domain.OccurrenceCancelled {
+				if saved.SeriesDeleted {
 					continue
 				}
-				date = o.PlanDate()
+				// A cancellation with a plan appears on its scheduled day
+				// above. Only a detached one can remain on the old date.
+				date = saved.Date
 			case domain.OccurrenceConfirmed:
-				if o.EffectiveAt == nil || o.EffectiveAt.After(input.AsOf) {
+				if saved.EffectiveAt == nil || saved.EffectiveAt.After(input.AsOf) {
 					continue
 				}
-				date = domain.DateFromTime(*o.EffectiveAt)
+				date = domain.DateFromTime(*saved.EffectiveAt)
 			default:
 				continue
 			}
-			if visible(date) {
-				plan[date.String()] = append(plan[date.String()], o)
+			if !visible(date) {
+				continue
 			}
+			o := index.ProjectSaved(saved)
+			if o.Status == domain.OccurrenceCancelled && !o.PlanMissing {
+				continue
+			}
+			plan[date.String()] = append(plan[date.String()], o)
 		}
 	}
 	ledger, err := points(ctx, input)

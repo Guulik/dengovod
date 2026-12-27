@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,21 +47,6 @@ func (m *moneyDTO) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type recurrenceDTO struct {
-	Type         domain.RecurrenceType `json:"type"`
-	StartDate    string                `json:"start_date"`
-	DayOfMonth   *int                  `json:"day_of_month"`
-	IntervalDays *int                  `json:"interval_days"`
-	UntilDate    *string               `json:"until_date"`
-}
-type eventRequest struct {
-	Kind       *domain.EventKind      `json:"kind"`
-	Necessity  *domain.EventNecessity `json:"necessity"`
-	Amount     *moneyDTO              `json:"amount"`
-	CategoryID *string                `json:"category_id"`
-	Comment    *string                `json:"comment"`
-	Recurrence *recurrenceDTO         `json:"recurrence"`
-}
 type overrideRequest struct {
 	DateFrom    string   `json:"date_from"`
 	DateTo      string   `json:"date_to"`
@@ -80,12 +66,19 @@ func NewRouter(app *service.App) http.Handler {
 			r.Put("/settings", h.putSettings)
 			r.Get("/balance", h.getBalance)
 			r.Post("/balance/anchor", h.postAnchor)
-			r.Get("/events", h.listEvents)
-			r.Post("/events", h.postEvent)
-			r.Get("/events/{id}", h.getEvent)
-			r.Put("/events/{id}", h.putEvent)
-			r.Delete("/events/{id}", h.deleteEvent)
-			r.Put("/events/{id}/occurrences/{date}", h.putOccurrence)
+			r.Get("/events", clientUpdateRequired)
+			r.Post("/events", clientUpdateRequired)
+			r.Get("/events/{id}", clientUpdateRequired)
+			r.Put("/events/{id}", clientUpdateRequired)
+			r.Delete("/events/{id}", clientUpdateRequired)
+			r.Put("/events/{id}/occurrences/{date}", clientUpdateRequired)
+			r.Post("/operations/create", h.operation("create"))
+			r.Post("/operations/edit", h.operation("edit"))
+			r.Post("/operations/delete", h.operation("delete"))
+			r.Post("/operations/confirm", h.operation("confirm"))
+			r.Post("/operations/unconfirm", h.operation("unconfirm"))
+			r.Post("/operations/cancel", h.operation("cancel"))
+			r.Post("/operations/restore", h.operation("restore"))
 			r.Get("/day-cost-overrides", h.listOverrides)
 			r.Post("/day-cost-overrides", h.postOverride)
 			r.Put("/day-cost-overrides/{id}", h.putOverride)
@@ -98,6 +91,10 @@ func NewRouter(app *service.App) http.Handler {
 		})
 	})
 	return r
+}
+
+func clientUpdateRequired(w http.ResponseWriter, _ *http.Request) {
+	writeError(w, http.StatusConflict, "CLIENT_UPDATE_REQUIRED", "update the client to manage individual operations", "")
 }
 
 func (h *handler) auth(next http.Handler) http.Handler {
@@ -222,164 +219,12 @@ func (h *handler) postAnchor(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, balanceResponse(value))
 }
 
-func parseRecurrence(value recurrenceDTO) (domain.RecurrenceRule, error) {
-	start, err := domain.ParseDate(value.StartDate)
-	if err != nil {
-		return domain.RecurrenceRule{}, err
-	}
-	result := domain.RecurrenceRule{Type: value.Type, StartDate: start, DayOfMonth: value.DayOfMonth, IntervalDays: value.IntervalDays}
-	if value.UntilDate != nil {
-		until, parseErr := domain.ParseDate(*value.UntilDate)
-		if parseErr != nil {
-			return result, parseErr
-		}
-		result.Until = &until
-	}
-	return result, nil
-}
-
-func applyEventRequest(value *domain.FinancialEvent, request eventRequest) error {
-	if request.Kind != nil {
-		value.Kind = *request.Kind
-	}
-	if request.Necessity != nil {
-		value.Necessity = *request.Necessity
-	}
-	if request.Amount != nil {
-		value.Amount = domain.Rub(request.Amount.Amount)
-	}
-	if request.CategoryID != nil {
-		if *request.CategoryID == "" {
-			value.CategoryID = nil
-		} else {
-			id, err := uuid.Parse(*request.CategoryID)
-			if err != nil {
-				return domain.Validation("category_id", "must be a UUID")
-			}
-			value.CategoryID = &id
-		}
-	}
-	if request.Comment != nil {
-		value.Comment = *request.Comment
-	}
-	if request.Recurrence != nil {
-		recurrence, err := parseRecurrence(*request.Recurrence)
-		if err != nil {
-			return err
-		}
-		value.Recurrence = recurrence
-	}
-	return nil
-}
-
-func eventResponse(value domain.FinancialEvent) map[string]any {
-	var category any
-	if value.CategoryID != nil {
-		category = value.CategoryID.String()
-	}
-	var until any
-	if value.Recurrence.Until != nil {
-		until = value.Recurrence.Until.String()
-	}
-	return map[string]any{
-		"id": value.ID, "kind": value.Kind, "necessity": value.Necessity, "amount": money(value.Amount.Amount),
-		"category_id": category, "comment": value.Comment,
-		"recurrence": map[string]any{"type": value.Recurrence.Type, "start_date": value.Recurrence.StartDate.String(),
-			"day_of_month": value.Recurrence.DayOfMonth, "interval_days": value.Recurrence.IntervalDays, "until_date": until},
-		"created_at": value.CreatedAt.UTC(), "updated_at": value.UpdatedAt.UTC(),
-	}
-}
-
-func (h *handler) postEvent(w http.ResponseWriter, r *http.Request) {
-	var request eventRequest
-	if !decode(w, r, &request) {
-		return
-	}
-	value := domain.FinancialEvent{UserID: userID(r)}
-	if err := applyEventRequest(&value, request); err != nil {
-		respondError(w, err)
-		return
-	}
-	value, err := h.app.CreateEvent(r.Context(), value)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, eventResponse(value))
-}
-
 func parsePathID(r *http.Request) (uuid.UUID, error) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		return uuid.Nil, domain.Validation("id", "must be a UUID")
 	}
 	return id, nil
-}
-
-func (h *handler) getEvent(w http.ResponseWriter, r *http.Request) {
-	id, err := parsePathID(r)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	value, err := h.app.GetEvent(r.Context(), userID(r), id)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, eventResponse(value))
-}
-func (h *handler) listEvents(w http.ResponseWriter, r *http.Request) {
-	values, err := h.app.ListEvents(r.Context(), userID(r))
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	items := []any{}
-	for _, value := range values {
-		if kind := r.URL.Query().Get("kind"); kind == "" || kind == string(value.Kind) {
-			items = append(items, eventResponse(value))
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"events": items})
-}
-func (h *handler) putEvent(w http.ResponseWriter, r *http.Request) {
-	id, err := parsePathID(r)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	value, err := h.app.GetEvent(r.Context(), userID(r), id)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	var request eventRequest
-	if !decode(w, r, &request) {
-		return
-	}
-	if err = applyEventRequest(&value, request); err != nil {
-		respondError(w, err)
-		return
-	}
-	value, err = h.app.UpdateEvent(r.Context(), value)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, eventResponse(value))
-}
-func (h *handler) deleteEvent(w http.ResponseWriter, r *http.Request) {
-	id, err := parsePathID(r)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	if err = h.app.DeleteEvent(r.Context(), userID(r), id); err != nil {
-		respondError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func overrideResponse(value domain.DayCostOverride) map[string]any {
@@ -487,38 +332,6 @@ func occurrenceResponse(value domain.EventOccurrence) map[string]any {
 		"occurrence_date": value.Date.String(), "status": value.Status, "effective_at": value.EffectiveAt,
 		"counts_toward_day_budget": value.CountsTowardDayBudget, "series_deleted": value.SeriesDeleted}
 }
-func (h *handler) putOccurrence(w http.ResponseWriter, r *http.Request) {
-	id, err := parsePathID(r)
-	if err != nil {
-		respondError(w, err)
-		return
-	}
-	date, err := domain.ParseDate(chi.URLParam(r, "date"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), "occurrence_date")
-		return
-	}
-	var request struct {
-		Status                domain.OccurrenceStatus `json:"status"`
-		EffectiveAt           *time.Time              `json:"effective_at"`
-		CountsTowardDayBudget *bool                   `json:"counts_toward_day_budget"`
-	}
-	if !decode(w, r, &request) {
-		return
-	}
-	value, err := h.app.ChangeOccurrence(r.Context(), userID(r), id, date, domain.OccurrenceChange{Status: request.Status, EffectiveAt: request.EffectiveAt, CountsTowardDayBudget: request.CountsTowardDayBudget})
-	if err != nil {
-		if errors.Is(err, domain.ErrValidation) {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), "")
-		} else {
-			respondError(w, err)
-		}
-		return
-	}
-	response := occurrenceResponse(value.EventOccurrence)
-	response["plan_restored"] = value.PlanRestored
-	writeJSON(w, http.StatusOK, response)
-}
 func summaryResponse(value domain.ForecastSummary) map[string]any {
 	return map[string]any{"current_balance": money(value.CurrentBalance.Amount), "money_for_life": money(value.MoneyForLife.Amount),
 		"horizon_date": value.HorizonDate.String(), "horizon_policy": value.HorizonPolicy,
@@ -526,11 +339,17 @@ func summaryResponse(value domain.ForecastSummary) map[string]any {
 		"optional_remaining": money(value.OptionalRemaining.Amount), "days_until_horizon": value.DaysUntilHorizon}
 }
 func calendarResponse(value forecast.Output) map[string]any {
+	version := strconv.FormatInt(value.Revision, 10)
 	days := []any{}
 	for _, day := range value.Days {
 		events := []any{}
 		for _, event := range day.Events {
-			events = append(events, occurrenceResponse(event))
+			entry := occurrenceResponse(event)
+			entry["operation_id"] = event.OperationKey().String()
+			entry["scheduled_date"] = event.PlanDate().String()
+			entry["plan_available"] = !event.PlanMissing
+			entry["version"] = version
+			events = append(events, entry)
 		}
 		days = append(days, map[string]any{"date": day.Date.String(), "expected_balance": nullableMoney(day.ExpectedBalance),
 			"day_cost": money(day.DayCost.Amount), "money_for_life": nullableMoney(day.MoneyForLife),
@@ -541,7 +360,7 @@ func calendarResponse(value forecast.Output) map[string]any {
 	if value.Summary != nil {
 		summary = summaryResponse(*value.Summary)
 	}
-	return map[string]any{"days": days, "summary": summary}
+	return map[string]any{"days": days, "summary": summary, "version": version}
 }
 func nullableMoney(value *domain.Money) any {
 	if value == nil {
@@ -613,6 +432,8 @@ func respondError(w http.ResponseWriter, err error) {
 		status := http.StatusBadRequest
 		if errors.Is(err, domain.ErrAnchorRequired) || errors.Is(err, domain.ErrConflict) {
 			status = http.StatusConflict
+		} else if errors.Is(err, domain.ErrNotFound) {
+			status = http.StatusNotFound
 		}
 		writeError(w, status, typed.Code, typed.Message, typed.Field)
 		return

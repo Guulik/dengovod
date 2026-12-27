@@ -248,10 +248,18 @@ func (s *Store) CreateEvent(ctx context.Context, value domain.FinancialEvent) er
 	if err := s.validateCategory(ctx, value.UserID, value.CategoryID); err != nil {
 		return err
 	}
+	return createEvent(ctx, s.db, value)
+}
+
+type eventWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func createEvent(ctx context.Context, db eventWriter, value domain.FinancialEvent) error {
 	args := []any{value.ID, value.UserID}
 	args = append(args, eventArgs(value)...)
 	args = append(args, value.CreatedAt.UTC())
-	_, err := s.db.ExecContext(ctx, `INSERT INTO financial_events(id,user_id,kind,necessity,amount,category_id,comment,recurrence_type,start_date,day_of_month,interval_days,until_date,updated_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...)
+	_, err := db.ExecContext(ctx, `INSERT INTO financial_events(id,user_id,kind,necessity,amount,category_id,comment,recurrence_type,start_date,day_of_month,interval_days,until_date,updated_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...)
 	return err
 }
 
@@ -259,9 +267,13 @@ func (s *Store) UpdateEvent(ctx context.Context, value domain.FinancialEvent) er
 	if err := s.validateCategory(ctx, value.UserID, value.CategoryID); err != nil {
 		return err
 	}
+	return updateEvent(ctx, s.db, value)
+}
+
+func updateEvent(ctx context.Context, db eventWriter, value domain.FinancialEvent) error {
 	args := eventArgs(value)
 	args = append(args, value.ID, value.UserID)
-	result, err := s.db.ExecContext(ctx, `UPDATE financial_events SET kind=?,necessity=?,amount=?,category_id=?,comment=?,recurrence_type=?,start_date=?,day_of_month=?,interval_days=?,until_date=?,updated_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL`, args...)
+	result, err := db.ExecContext(ctx, `UPDATE financial_events SET kind=?,necessity=?,amount=?,category_id=?,comment=?,recurrence_type=?,start_date=?,day_of_month=?,interval_days=?,until_date=?,updated_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL`, args...)
 	return affected(result, err)
 }
 

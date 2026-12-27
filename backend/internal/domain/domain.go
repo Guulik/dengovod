@@ -177,6 +177,7 @@ type EventOccurrence struct {
 	CountsTowardDayBudget bool
 	SeriesDeleted         bool
 	LegacyFact            bool `json:"-"`
+	PlanMissing           bool `json:"-"` // Calendar projection only.
 }
 type OccurrenceStatus string
 

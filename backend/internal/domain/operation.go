@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"iter"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,21 +93,19 @@ type OperationReceipt struct {
 	PlanRestored bool   `json:"plan_restored"`
 }
 
-// OperationIndex stores only exceptions. An original key maps to its replacement
-// or nil for deletion. The reverse lookup hides replacement IDs when expanding
-// the events in a calendar window.
+// OperationIndex tracks exceptions and only the source rules needed by
+// the requested keys. A nil entry in byKey suppresses the original plan.
 type OperationIndex struct {
-	byKey map[OperationKey]*FinancialEvent
-	byID  map[uuid.UUID]OperationKey
+	sources map[uuid.UUID]*FinancialEvent
+	byKey   map[OperationKey]*FinancialEvent
+	byID    map[uuid.UUID]OperationKey
 }
 
-func NewOperationIndex(events []FinancialEvent, exceptions []OperationException) OperationIndex {
-	if len(exceptions) == 0 {
-		return OperationIndex{}
-	}
+func NewOperationIndex(events []FinancialEvent, exceptions []OperationException, keys iter.Seq[OperationKey]) OperationIndex {
 	idx := OperationIndex{
-		byKey: make(map[OperationKey]*FinancialEvent, len(exceptions)),
-		byID:  make(map[uuid.UUID]OperationKey),
+		sources: make(map[uuid.UUID]*FinancialEvent),
+		byKey:   make(map[OperationKey]*FinancialEvent, len(exceptions)),
+		byID:    make(map[uuid.UUID]OperationKey),
 	}
 	for _, e := range exceptions {
 		idx.byKey[e.Key] = nil
@@ -113,12 +113,22 @@ func NewOperationIndex(events []FinancialEvent, exceptions []OperationException)
 			idx.byID[*e.ReplacementID] = e.Key
 		}
 	}
-	if len(idx.byID) == 0 {
+	for key := range keys {
+		if _, excepted := idx.byKey[key]; !excepted && !key.Legacy {
+			idx.sources[key.EventID] = nil
+		}
+	}
+	if len(idx.byID) == 0 && len(idx.sources) == 0 {
 		return idx
 	}
 	for i := range events {
-		if key, ok := idx.byID[events[i].ID]; ok && events[i].Recurrence.Type == RecurrenceNone {
-			idx.byKey[key] = &events[i]
+		event := &events[i]
+		if key, internal := idx.byID[event.ID]; internal {
+			if event.Recurrence.Type == RecurrenceNone {
+				idx.byKey[key] = event
+			}
+		} else if _, needed := idx.sources[event.ID]; needed {
+			idx.sources[event.ID] = event
 		}
 	}
 	return idx
@@ -148,31 +158,31 @@ func (idx OperationIndex) replacement(key OperationKey) (EventOccurrence, bool) 
 	return o, true
 }
 
-// WithPlanDate preserves all posted fields even when the plan no longer exists.
-func (idx OperationIndex) WithPlanDate(o EventOccurrence) EventOccurrence {
-	if event := idx.byKey[o.OperationKey()]; event != nil {
-		o.ScheduledDate = event.Recurrence.StartDate
-	}
+// ProjectSaved preserves posted fields even when the plan has changed.
+func (idx OperationIndex) ProjectSaved(o EventOccurrence) EventOccurrence {
+	plan, ok := idx.plan(o.OperationKey())
+	o.PlanMissing = o.SeriesDeleted || !ok
+	o.ScheduledDate = plan.ScheduledDate
 	return o
 }
 
-// OperationPlan resolves the plan underlying a possible confirmation or
-// cancellation. Status changes do not create a plan for a detached fact.
-func (s FinancialSnapshot) OperationPlan(key OperationKey) (EventOccurrence, bool) {
+func (idx OperationIndex) plan(key OperationKey) (EventOccurrence, bool) {
 	if key.Legacy {
-		return EventOccurrence{}, false
-	}
-	idx := NewOperationIndex(s.Events, s.OperationExceptions)
-	if _, internal := idx.byID[key.EventID]; internal {
 		return EventOccurrence{}, false
 	}
 	if _, excepted := idx.byKey[key]; excepted {
 		return idx.replacement(key)
 	}
-	for _, event := range s.Events {
-		if event.ID == key.EventID && OccursOn(event.Recurrence, key.OriginalDate) {
-			return PlannedOccurrence(event, key.OriginalDate), true
-		}
+	event := idx.sources[key.EventID]
+	if event == nil || !OccursOn(event.Recurrence, key.OriginalDate) {
+		return EventOccurrence{}, false
 	}
-	return EventOccurrence{}, false
+	return PlannedOccurrence(*event, key.OriginalDate), true
+}
+
+// OperationPlan resolves the plan underlying a possible confirmation or
+// cancellation. Status changes do not create a plan for a detached fact.
+func (s FinancialSnapshot) OperationPlan(key OperationKey) (EventOccurrence, bool) {
+	idx := NewOperationIndex(s.Events, s.OperationExceptions, slices.Values([]OperationKey{key}))
+	return idx.plan(key)
 }

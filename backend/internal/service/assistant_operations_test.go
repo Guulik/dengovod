@@ -47,6 +47,9 @@ func TestAssistantOperationAcrossMonthBoundary(t *testing.T) {
 		if bytes.Contains(body, []byte(moved.ID.String())) {
 			t.Fatal("internal ID in v1 response")
 		}
+		if bytes.Contains(body, []byte(`"plan_available"`)) || bytes.Contains(body, []byte(`"plan_missing"`)) {
+			t.Fatal("calendar-only field in v1 response")
+		}
 		var got AssistantSnapshot
 		if err := json.Unmarshal(body, &got); err != nil {
 			t.Fatal(err)
@@ -83,6 +86,12 @@ func TestAssistantOperationAcrossMonthBoundary(t *testing.T) {
 	}
 	if plans := read(scheduled); len(plans.Plans) != 0 || len(plans.Operations) != 0 {
 		t.Fatalf("duplicate after confirmation: %+v", plans)
+	}
+	store.snapshot.Events = nil
+	store.snapshot.OperationExceptions = nil
+	store.snapshot.Occurrences[0].SeriesDeleted = true
+	if detached := read(today); len(detached.Operations) != 1 || !detached.Operations[0].SeriesDeleted {
+		t.Fatalf("detached fact lost: %+v", detached)
 	}
 	store.snapshot.HasSavingsGoals = true
 	if body, err := app.AssistantSnapshotJSON(t.Context(), owner, today, today); err == nil || body != nil {

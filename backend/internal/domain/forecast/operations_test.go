@@ -89,7 +89,7 @@ func TestNextIncomeSkipsExceptionsAndUsesReplacementStatus(t *testing.T) {
 	}
 	if got.Summary.HorizonDate != date("2026-08-02") || got.Summary.MoneyForLife.Amount != 9700 ||
 		len(got.Days[1].Events) != 1 || got.Days[1].Events[0].Status != domain.OccurrenceCancelled ||
-		got.Days[1].Events[0].Amount.Amount != 650 || got.Days[1].IncomeTotal.Amount != 0 {
+		got.Days[1].Events[0].Amount.Amount != 650 || got.Days[1].Events[0].PlanMissing || got.Days[1].IncomeTotal.Amount != 0 {
 		t.Fatalf("cancelled replacement counted: %+v %+v", got.Days, got.Summary)
 	}
 }
@@ -118,11 +118,22 @@ func TestMovedFactUsesPostedDateAndSnapshot(t *testing.T) {
 		t.Fatalf("fact duplicated: %+v %+v", got.Days, got.Summary)
 	}
 	o := got.Days[2].Events[0]
-	if o.OperationKey() != fact.OperationKey() || o.PlanDate() != moved.Recurrence.StartDate || o.Amount != fact.Amount || o.Comment != fact.Comment {
+	if o.PlanMissing || o.OperationKey() != fact.OperationKey() || o.PlanDate() != moved.Recurrence.StartDate || o.Amount != fact.Amount || o.Comment != fact.Comment {
 		t.Fatalf("fact changed: %+v", o)
 	}
 	if snapshot.Occurrences[0] != fact {
 		t.Fatal("calculation modified snapshot")
+	}
+	input.Occurrences = nil
+	restored, err := CalculateContext(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans := restored.Days[1].Events
+	if len(plans) != 1 || plans[0].PlanMissing || plans[0].Status != domain.OccurrencePlanned ||
+		plans[0].OperationKey() != fact.OperationKey() || plans[0].Amount != moved.Amount ||
+		len(restored.Days[0].Events) != 0 || len(restored.Days[2].Events) != 0 {
+		t.Fatalf("wrong plan restored: %+v", restored.Days)
 	}
 }
 
@@ -147,5 +158,57 @@ func TestNextIncomeSkipsMovedConfirmationAtCalendarLimit(t *testing.T) {
 	if got.Summary.DaysUntilHorizon != 1 || got.Summary.MoneyForLife.Amount != 10550 ||
 		len(got.Days[0].Events) != 1 || got.Days[0].Events[0].OperationKey() != key {
 		t.Fatalf("counted posted income as upcoming: %+v %+v", got.Summary, got.Days)
+	}
+}
+
+func TestCalendarPlanMissingUsesSourceRuleOutsideWindow(t *testing.T) {
+	input := baseInput("2026-08-03T12:00:00Z", "2026-07-30T08:00:00Z", 10000, 0, domain.HorizonEndOfMonth, "")
+	source := event(domain.EventKindExpense, domain.NecessityRequired, 600, "2026-07-31")
+	executed := at("2026-08-03T09:00:00Z")
+	fact := domain.PlannedOccurrence(source, source.Recurrence.StartDate)
+	fact.Status, fact.EffectiveAt = domain.OccurrenceConfirmed, &executed
+	input.Occurrences = []domain.EventOccurrence{fact}
+	input.Events = []domain.FinancialEvent{source}
+	check := func(wantMissing bool) {
+		t.Helper()
+		got, err := CalculateContext(t.Context(), input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := got.Days[0].Events
+		if len(items) != 1 || items[0].PlanMissing != wantMissing || items[0].Amount != fact.Amount ||
+			got.Summary.CurrentBalance.Amount != 9400 {
+			t.Fatalf("want plan missing=%t: %+v %+v", wantMissing, items, got.Summary)
+		}
+	}
+	check(false)
+	input.Events[0].Recurrence.StartDate = date("2026-08-01")
+	check(true)
+	input.Events = nil
+	input.Occurrences[0].SeriesDeleted = true
+	check(true)
+	input.LegacyFacts, input.Occurrences = input.Occurrences, nil
+	input.LegacyFacts[0].LegacyFact = true
+	input.Events = []domain.FinancialEvent{source}
+	check(true)
+}
+
+func TestDetachedCancellationCannotRestoreMissingDate(t *testing.T) {
+	input := baseInput("2026-08-01T12:00:00Z", "2026-07-30T08:00:00Z", 10000, 0, domain.HorizonEndOfMonth, "")
+	source := event(domain.EventKindExpense, domain.NecessityRequired, 600, "2026-08-02")
+	input.Events = []domain.FinancialEvent{source}
+	input.RangeTo = source.Recurrence.StartDate
+	cancelled := domain.PlannedOccurrence(source, input.RangeFrom)
+	cancelled.Status = domain.OccurrenceCancelled
+	input.Occurrences = []domain.EventOccurrence{cancelled}
+	got, err := CalculateContext(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, active := got.Days[0].Events, got.Days[1].Events
+	if len(old) != 1 || !old[0].PlanMissing || old[0].Status != domain.OccurrenceCancelled ||
+		len(active) != 1 || active[0].PlanMissing || active[0].Status != domain.OccurrencePlanned ||
+		got.Summary.RequiredRemaining.Amount != 600 || input.Occurrences[0].PlanMissing {
+		t.Fatalf("detached cancellation affected rule: %+v %+v", got.Days, got.Summary)
 	}
 }
