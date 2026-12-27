@@ -23,6 +23,7 @@ type CardProps = {
 export function OccurrenceCard({ occurrence, day, anchor, keepDraft }: CardProps) {
   const { send, pending, retry, message, stale, reset } = useOperationCommand()
   const [confirming, setConfirming] = useState<Occurrence>()
+  const [submitted, setSubmitted] = useState<Occurrence>()
   const [deletion, setDeletion] = useState<Deletion>()
   const [effectiveTime, setEffectiveTime] = useState('')
   const [budget, setBudget] = useState(false)
@@ -30,7 +31,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft }: CardProps
   const card = useRef<HTMLElement>(null)
   const fields = useRef<HTMLFieldSetElement>(null)
   const alert = useRef<HTMLDivElement>(null)
-  const draft = confirming ?? deletion?.operation
+  const draft = confirming ?? deletion?.operation ?? submitted ?? (retry ? occurrence : undefined)
   useEffect(() => {
     if (draft) return keepDraft?.(draft)
   }, [draft, keepDraft])
@@ -45,11 +46,22 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft }: CardProps
   useEffect(() => { if (confirming) fields.current?.querySelector('input')?.focus() }, [confirming])
 
   const change = async (command: OperationCommand) => {
+    const origin = document.activeElement
+    setSubmitted(item)
     const result = await send(command)
-    if (!result) return
-    const ui = useUIStore.getState()
+    setSubmitted(undefined)
+    // DayOperations remounts on navigation, including a return to the same date.
+    // A refetch may remove this payment from the day before the receipt arrives.
+    if (!result || !card.current?.isConnected) return
     setConfirming(undefined)
-    card.current?.focus()
+    const focus = document.activeElement
+    if (focus !== origin && focus !== document.body && !card.current.contains(focus)) return
+    const ui = useUIStore.getState()
+    card.current.focus()
+    if (retry) {
+      ui.setNotice('Исходная команда принята. Проверьте текущее состояние в календаре.')
+      return
+    }
     if (command.action === 'confirm') ui.setSelectedDate(moscowDate(new Date(command.fact.effective_at)))
     if (command.action === 'unconfirm') {
       if (result.plan_restored) ui.setSelectedDate(item.scheduled_date)

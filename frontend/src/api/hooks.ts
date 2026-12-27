@@ -1,6 +1,8 @@
+import { differenceInCalendarDays, parseISO } from 'date-fns'
+import { today } from '../lib/dates'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  balanceSchema, calendarSchema, categoriesSchema, operationReceiptSchema,
+  balanceSchema, calendarSchema, categoriesSchema, operationsCalendarSchema, operationReceiptSchema,
   forecastSchema, loginSchema, overrideSchema, overridesSchema, settingsSchema, type Money, type Occurrence,
 } from './schemas'
 import { ApiError, apiNoContent, apiRequest } from './client'
@@ -58,11 +60,22 @@ export function useBalance() {
 }
 export function useCalendar(from: string, to: string) {
   const session = useSession()
-  return useQuery({ networkMode: 'always',
-    queryKey: queryKeys.calendar(session.sessionId, from, to),
+  const enabled = Boolean(session.token && from && to)
+  const distant = differenceInCalendarDays(parseISO(to), parseISO(today())) > 3660
+  const queryKey = queryKeys.calendar(session.sessionId, from, to)
+  const calculated = useQuery({ networkMode: 'always', queryKey,
     queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ from, to })}`, calendarSchema, { session, signal }),
-    enabled: !!session.token && Boolean(from && to),
+    enabled: enabled && !distant,
   })
+  const overflow = calculated.error instanceof ApiError && calculated.error.code === 'CALCULATION_OVERFLOW'
+  const reason = distant ? 'distance' : overflow ? 'overflow' : null
+  // Keep the normal query active after overflow so invalidation can restore totals.
+  const operations = useQuery({ networkMode: 'always', queryKey: [...queryKey, 'operations'],
+    queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ view: 'operations', from, to })}`, operationsCalendarSchema, { session, signal }),
+    enabled: enabled && Boolean(reason),
+  })
+  const query = reason ? operations : calculated
+  return { data: query.error ? undefined : query.data, error: query.error, reason }
 }
 export function useCategories(enabled = true) {
   const session = useSession()

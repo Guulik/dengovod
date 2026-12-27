@@ -57,15 +57,23 @@ export const forecastSchema = z.object({
 
 export const operationReceiptSchema = z.object({ operation_id: operationId, version, plan_restored: z.boolean() })
 
-export const calendarDaySchema = z.object({
+const operationsDaySchema = z.object({
   date: isoDate,
-  expected_balance: moneySchema.nullable(),
   day_cost: moneySchema,
+  events: z.array(occurrenceSchema),
+})
+export const operationsCalendarSchema = z.object({
+  version,
+  days: z.array(operationsDaySchema),
+  summary: z.null(),
+})
+
+export const calendarDaySchema = operationsDaySchema.extend({
+  expected_balance: moneySchema.nullable(),
   money_for_life: moneySchema.nullable(),
   income_total: moneySchema,
   required_total: moneySchema,
   optional_total: moneySchema,
-  events: z.array(occurrenceSchema),
 })
 export const calendarSchema = z.object({
   version,
@@ -114,7 +122,7 @@ export type Money = z.infer<typeof moneySchema>
 export type User = z.infer<typeof userSchema>
 export type Category = z.infer<typeof categorySchema>
 export type Forecast = z.infer<typeof forecastSchema>
-export type CalendarDay = z.infer<typeof calendarDaySchema>
+export type CalendarDay = z.infer<typeof calendarDaySchema> | z.infer<typeof operationsDaySchema>
 export type Occurrence = z.infer<typeof occurrenceSchema>
 export type Settings = z.infer<typeof settingsSchema>
 export type DayCostOverride = z.infer<typeof overrideSchema>

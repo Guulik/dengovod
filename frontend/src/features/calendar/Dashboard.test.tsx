@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,7 @@ import { useCalendar } from '../../api/hooks'
 import { ApiError } from '../../api/client'
 import type { CalendarDay, Forecast } from '../../api/schemas'
 import { useAuthStore } from '../../stores/authStore'
-import { occurrenceFixture, userA } from '../../test/fixtures'
+import { deferred, occurrenceFixture, receipt, userA } from '../../test/fixtures'
 
 const state = vi.hoisted(() => ({
   forecast: { data: undefined as Forecast | undefined, error: null as Error | null, isLoading: true },
@@ -110,6 +110,58 @@ describe('calendar remains available during financial loading', () => {
     expect(screen.getByLabelText(/Фактические дата/)).toHaveValue('2026-11-15T09:25')
     fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
     expect(screen.getByText('На этот день операций нет')).toBeInTheDocument()
+  })
+
+  it.each(['confirm', 'unconfirm', 'retry unconfirm', 'return to same day'] as const)('keeps the newer time draft and focus after a late %s', async scenario => {
+    vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-11-15T10:00:00Z'))
+    const response = deferred<Response>()
+    const fetchMock = vi.fn().mockReturnValue(response.promise)
+    if (scenario === 'retry unconfirm') fetchMock.mockRejectedValueOnce(new TypeError('Response lost'))
+    vi.stubGlobal('fetch', fetchMock)
+    const first = '2026-11-10'
+    const second = '2026-11-11'
+    const unconfirm = scenario.includes('unconfirm')
+    const money = occurrenceFixture.amount
+    state.calendar.data = { summary: null, days: [first, second].map(date => ({
+      date, expected_balance: money, money_for_life: money, day_cost: money, income_total: money, required_total: money, optional_total: money,
+      events: [{ ...occurrenceFixture, operation_id: occurrenceFixture.event_id + ':' + date, scheduled_date: date,
+        ...(unconfirm && date === first ? { status: 'CONFIRMED', effective_at: first + 'T10:00:00Z' } as const : {}) }],
+    })) }
+    const view = showDashboard()
+    const openDay = (date: string) => fireEvent.click(view.container.querySelector(`td[data-date="${date}"] button`)!)
+    const openTime = () => fireEvent.click(screen.getByRole('button', { name: 'Подтвердить исполнение' }))
+    openDay(first)
+    if (unconfirm) {
+      fireEvent.click(screen.getByRole('button', { name: 'Снять подтверждение' }))
+      if (scenario === 'retry unconfirm') fireEvent.click(await screen.findByRole('button', { name: 'Повторить действие' }))
+    } else {
+      openTime()
+      if (scenario === 'return to same day') fireEvent.change(screen.getByLabelText(/Фактические дата/), { target: { value: '2026-11-09T12:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Подтвердить факт' }))
+    }
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(scenario === 'retry unconfirm' ? 2 : 1))
+    if (scenario === 'retry unconfirm') expect(fetchMock.mock.calls[1][1].body).toEqual(fetchMock.mock.calls[0][1].body)
+    openDay(second)
+    if (scenario === 'return to same day') openDay(first)
+    const activeDate = scenario === 'return to same day' ? first : second
+    openTime()
+    const time = screen.getByLabelText(/Фактические дата/)
+    fireEvent.change(time, { target: { value: activeDate + 'T10:15' } })
+    await act(async () => { response.resolve(Response.json({ ...receipt, plan_restored: unconfirm })) })
+    expect(useUIStore.getState().selectedDate).toBe(activeDate)
+    expect(useUIStore.getState().notice).toBeNull()
+    expect(time).toHaveFocus()
+    expect(time).toHaveValue(activeDate + 'T10:15')
+  })
+
+  it('limits the final month to 9999-12-31 without navigation or operation buttons in year 10000', () => {
+    const view = showDashboard()
+    act(() => useUIStore.getState().setSelectedDate('9999-12-31'))
+    expect(view.container.querySelector('.fc-toolbar-title')).toHaveTextContent(/декабрь 9999/i)
+    expect(view.container.querySelector('.fc-next-button')).toBeDisabled()
+    expect(view.container.querySelector('td[data-date="9999-12-31"] button')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Открыть .*10000/ })).not.toBeInTheDocument()
+    expect(vi.mocked(useCalendar).mock.calls.at(-1)?.[1]).toBe('9999-12-31')
   })
 
   it('preserves the selected month through loading, errors, and query refresh', () => {

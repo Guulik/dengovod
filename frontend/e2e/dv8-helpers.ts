@@ -62,8 +62,9 @@ export function dayMetric(page: Page, label: string) {
 }
 
 export function rublesPattern(amount: number) {
-  const digits = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, '\\s*')
-  return new RegExp(`(?<!\\d)${digits}\\s*₽`)
+  const sign = amount < 0 ? '[-−]\\s*' : ''
+  const digits = String(Math.abs(amount)).replace(/\B(?=(\d{3})+(?!\d))/g, '\\s*')
+  return new RegExp(`(?<![\\d.,−–-]\\s*)${sign}${digits}\\s*₽`)
 }
 
 export async function openDayCost(page: Page, expectedRubles: string) {

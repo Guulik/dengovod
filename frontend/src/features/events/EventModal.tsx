@@ -145,7 +145,7 @@ function OperationForm({ existing }: { existing: Occurrence | null }) {
             <textarea className="min-h-20 w-full resize-y rounded-xl border border-stone-200 bg-white p-3 text-sm outline-none focus:border-teal-700 focus:ring-3 focus:ring-teal-700/10" placeholder="Например, аренда квартиры" {...register('comment')} />
           </Field>
           <Field label="Дата операции" error={errors.date?.message}>
-            <Input type="date" {...register('date', { onChange: event => {
+            <Input type="date" min="0001-01-01" max="9999-12-31" {...register('date', { onChange: event => {
               setAsFact(false)
               setEffectiveTime(defaultEffectiveTime(event.target.value))
             } })} />

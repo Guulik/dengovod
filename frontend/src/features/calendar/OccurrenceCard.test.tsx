@@ -47,6 +47,32 @@ describe('actions target a single occurrence', () => {
     expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body)
   })
 
+  it.each(['confirm', 'unconfirm'])('does not navigate or promise a stale status when replaying %s after another edit', async action => {
+    const unconfirm = action === 'unconfirm'
+    const selected = unconfirm ? '2026-11-11' : '2026-11-10'
+    useUIStore.getState().setSelectedDate(selected)
+    const original = { ...occurrenceFixture, scheduled_date: '2026-11-10',
+      ...(unconfirm ? { status: 'CONFIRMED' as const, effective_at: '2026-11-11T10:00:00Z' } : {}) }
+    const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError('Response lost'))
+      .mockResolvedValueOnce(Response.json({ ...receipt, plan_restored: unconfirm }))
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(<QueryClientProvider client={client}><OccurrenceCard occurrence={original} /></QueryClientProvider>)
+    if (unconfirm) fireEvent.click(screen.getByRole('button', { name: 'Снять подтверждение' }))
+    else {
+      fireEvent.click(screen.getByRole('button', { name: 'Подтвердить исполнение' }))
+      fireEvent.change(screen.getByLabelText(/Фактические дата/), { target: { value: '2026-11-09T12:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Подтвердить факт' }))
+    }
+    const repeat = await screen.findByRole('button', { name: unconfirm ? 'Повторить действие' : 'Повторить подтверждение' })
+    view.rerender(<QueryClientProvider client={client}><OccurrenceCard occurrence={{ ...original, version: '19', comment: 'Новые данные' }} /></QueryClientProvider>)
+    fireEvent.click(repeat)
+    await waitFor(() => expect(useUIStore.getState().notice).toContain('Исходная команда принята'))
+    expect(useUIStore.getState().notice).not.toContain('План восстановлен')
+    expect(useUIStore.getState().selectedDate).toBe(selected)
+    expect(screen.getByText('Новые данные')).toBeInTheDocument()
+    expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body)
+  })
+
   it('sends the original occurrence key, blocks repeated confirmation, and invalidates financial queries', async () => {
     const response = deferred<Response>()
     const fetchMock = vi.fn((_url: string, _init: RequestInit) => response.promise)

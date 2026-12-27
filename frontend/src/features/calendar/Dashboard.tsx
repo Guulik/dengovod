@@ -57,6 +57,7 @@ function StatCard({
 
 function DayCell({ arg, day, currentDate }: { arg: DayCellContentArg; day?: CalendarDay; currentDate: string }) {
   const setSelectedDate = useUIStore((state) => state.setSelectedDate)
+  if (arg.date.getFullYear() > 9999) return null
   const isToday = toApiDate(arg.date) === currentDate
   return (
     <button type="button" aria-label={`Открыть ${formatDate(toApiDate(arg.date))}`} onClick={() => setSelectedDate(toApiDate(arg.date))} className="flex min-h-[4.5rem] w-full flex-col p-1 text-left focus-visible:outline-2 focus-visible:outline-teal-700 sm:min-h-[5.25rem]">
@@ -65,7 +66,7 @@ function DayCell({ arg, day, currentDate }: { arg: DayCellContentArg; day?: Cale
         <span className="mt-1 grid w-full flex-1 gap-0.5">
           <span className="flex items-baseline gap-1 truncate text-[10px] leading-tight sm:text-[11px]">
             <span className="shrink-0 font-bold uppercase tracking-wide text-stone-400">Б</span>
-            <span className="truncate font-semibold text-stone-700">{day.expected_balance ? formatMoney(day.expected_balance, true) : '—'}</span>
+            <span className="truncate font-semibold text-stone-700">{'expected_balance' in day && day.expected_balance ? formatMoney(day.expected_balance, true) : '—'}</span>
           </span>
           <span className="mt-auto flex min-h-[10px] items-center gap-1">
             {day.events.slice(0, 5).map((event) => (
@@ -82,6 +83,9 @@ function DayCell({ arg, day, currentDate }: { arg: DayCellContentArg; day?: Cale
     </button>
   )
 }
+
+// FullCalendar takes an exclusive upper bound and includes trailing days of the next month.
+const calendarLimit = { end: new Date(10000, 0, 1) }
 
 function CalendarView({ days, onRange, currentDate }: { days: CalendarDay[]; onRange: (from: string, to: string) => void; currentDate: string }) {
   const calendar = useRef<FullCalendar>(null)
@@ -102,6 +106,7 @@ function CalendarView({ days, onRange, currentDate }: { days: CalendarDay[]; onR
         ref={calendar}
         key={currentDate}
         plugins={[dayGridPlugin]}
+        validRange={calendarLimit}
         initialView="dayGridMonth"
         initialDate={visibleMonth.current}
         now={moscowDateTime}
@@ -144,7 +149,7 @@ function DayOperations({ day, anchor }: { day?: CalendarDay; anchor?: string }) 
     <OccurrenceCard key={occurrence.operation_id} occurrence={occurrence} day={day} anchor={anchor} keepDraft={keepDraft} />)
 }
 
-function DayDetail({ day, anchor }: { day?: CalendarDay; anchor?: string }) {
+function DayDetail({ day, anchor, explanation }: { day?: CalendarDay; anchor?: string; explanation?: string }) {
   const selectedDate = useUIStore((state) => state.selectedDate)
   const setSelectedDate = useUIStore((state) => state.setSelectedDate)
   const openEvent = useUIStore((state) => state.openEvent)
@@ -178,10 +183,11 @@ function DayDetail({ day, anchor }: { day?: CalendarDay; anchor?: string }) {
         <Button variant="ghost" className="size-9 p-0" aria-label="Закрыть" onClick={() => setSelectedDate(null)}><X size={18} /></Button>
       </div>
       <div className="mt-5 grid grid-cols-2 gap-2">
-        <div className="rounded-2xl bg-stone-100 p-3"><p className="text-xs text-stone-500">Баланс вечером</p><p className="mt-1 font-black">{day?.expected_balance ? formatMoney(day.expected_balance) : '—'}</p></div>
+        <div className="rounded-2xl bg-stone-100 p-3"><p className="text-xs text-stone-500">Баланс вечером</p><p className="mt-1 font-black">{day && 'expected_balance' in day && day.expected_balance ? formatMoney(day.expected_balance) : '—'}</p></div>
         <div className="rounded-2xl bg-stone-100 p-3"><p className="text-xs text-stone-500">Стоимость дня</p><p className="mt-1 font-black">{day ? formatMoney(day.day_cost) : '—'}</p></div>
-        <div className="rounded-2xl bg-stone-100 p-3"><p className="text-xs text-stone-500">Доходы</p><p className="mt-1 font-black">{day ? formatMoney(day.income_total) : '—'}</p></div>
+        <div className="rounded-2xl bg-stone-100 p-3"><p className="text-xs text-stone-500">Доходы</p><p className="mt-1 font-black">{day && 'income_total' in day ? formatMoney(day.income_total) : '—'}</p></div>
       </div>
+      {explanation && <p className="mt-3 text-sm text-amber-900">{explanation}</p>}
       <p className="mt-3 text-xs text-stone-500">Стоимость дня учитывается в прогнозе к вечеру, а после завершения дня — в текущем балансе. Повседневные расходы уменьшают её неиспользованную часть.</p>
       <DayCostEditor key={selectedDate} date={selectedDate} currentCost={day?.day_cost} />
       <div className="mt-6 flex items-center justify-between">
@@ -243,9 +249,15 @@ export function Dashboard() {
   const setHorizonOpen = useUIStore((state) => state.setHorizonOpen)
   const setBalanceOpen = useUIStore((state) => state.setBalanceOpen)
   const selectedDay = calendar.data?.days.find((day) => day.date === selectedDate)
+  const explanation = calendar.reason === 'distance' ? 'Итоги месяца недоступны. Календарь выходит за пределы расчёта в 3660 дней.'
+    : calendar.reason === 'overflow' ? 'Итоги месяца недоступны. Суммы превышают допустимый диапазон расчёта.' : undefined
+  const currentForecast = forecast.error ? undefined : forecast.data
+  const currentBalance = balance.error ? undefined : balance.data
   const errors = [forecast.error, balance.error, calendar.error]
   const needsAnchor = errors.some((error) => error instanceof ApiError && error.code === 'ANCHOR_REQUIRED')
-  const otherError = errors.find((error) => error && !(error instanceof ApiError && error.code === 'ANCHOR_REQUIRED'))
+  const messages = new Set(errors.filter(error => error && !(error instanceof ApiError && error.code === 'ANCHOR_REQUIRED'))
+    .map(error => error instanceof ApiError && error.code === 'CALCULATION_OVERFLOW'
+      ? 'Расчёт сводки недоступен. Суммы превышают допустимый диапазон.' : errorMessage(error)))
   const loadingSummary = forecast.isLoading || balance.isLoading
 
   return (
@@ -254,30 +266,31 @@ export function Dashboard() {
         <div className="mb-5">
           <p className="text-sm font-semibold text-teal-700">Финансовый календарь</p>
           <h1 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">План на месяц</h1>
-          {forecast.data && (
+          {currentForecast && (
             <button
               type="button"
               onClick={() => setHorizonOpen(true)}
               className="mt-1 text-left text-sm text-stone-500 underline decoration-stone-300 underline-offset-2 transition hover:text-teal-800 hover:decoration-teal-400"
             >
-              Горизонт: {horizonPolicyLabels[forecast.data.horizon_policy].toLowerCase()} · {formatDate(forecast.data.horizon_date)} ({forecast.data.days_until_horizon} дн.)
+              Горизонт: {horizonPolicyLabels[currentForecast.horizon_policy].toLowerCase()} · {formatDate(currentForecast.horizon_date)} ({currentForecast.days_until_horizon} дн.)
             </button>
           )}
         </div>
-        {otherError && <div className="mb-4"><ErrorNotice>{errorMessage(otherError)}</ErrorNotice></div>}
+        {[...messages].map(message => <div key={message} className="mb-4"><ErrorNotice>{message}</ErrorNotice></div>)}
+        {explanation && !selectedDate && <p role="status" className="mb-4 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">{explanation}</p>}
         {needsAnchor && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm"><p>Баланс пока неизвестен — операции и прошлые даты доступны.</p><Button variant="secondary" onClick={() => setOnboardingOpen(true)}>Указать текущий остаток</Button></div>}
-        {balance.data?.needs_balance_review && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm"><p>Расчёт обновлён. Сверьте текущий остаток. Планы учитываются отдельно от фактов, поэтому прежние расчётные суммы могли измениться.</p><Button variant="secondary" onClick={() => setBalanceOpen(true)}>Сверить остаток</Button></div>}
-        {loadingSummary && !needsAnchor ? <LoadingBlock /> : forecast.data && balance.data && (
+        {currentBalance?.needs_balance_review && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm"><p>Расчёт обновлён. Сверьте текущий остаток. Планы учитываются отдельно от фактов, поэтому прежние расчётные суммы могли измениться.</p><Button variant="secondary" onClick={() => setBalanceOpen(true)}>Сверить остаток</Button></div>}
+        {loadingSummary && !needsAnchor ? <LoadingBlock /> : currentForecast && currentBalance && (
             <Summary
-              forecast={forecast.data}
-              balance={balance.data.computed_balance}
+              forecast={currentForecast}
+              balance={currentBalance.computed_balance}
               onEditHorizon={() => setHorizonOpen(true)}
               onEditBalance={() => setBalanceOpen(true)}
             />
         )}
         <div className={`mt-5 grid gap-5 ${selectedDate ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
           <CalendarView days={calendar.data?.days ?? []} onRange={onRange} currentDate={currentDate} />
-          <DayDetail day={selectedDay} anchor={balance.data?.anchor?.anchored_at} />
+          <DayDetail day={selectedDay} explanation={explanation} anchor={currentBalance?.anchor?.anchored_at} />
         </div>
       </main>
       <OnboardingModal open={needsAnchor && onboardingOpen} onClose={() => setOnboardingOpen(false)} />

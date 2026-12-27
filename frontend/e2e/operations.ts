@@ -14,13 +14,19 @@ type Operation = {
   comment: string
 }
 
-export async function operationsOn(request: APIRequestContext, headers: Headers, date = moscowToday()): Promise<Operation[]> {
-  const response = await request.get(`/api/v1/calendar?from=${date}&to=${date}`, { headers })
+export async function operationsOn(request: APIRequestContext, headers: Headers, date = moscowToday(), view: 'default' | 'operations' = 'default'): Promise<Operation[]> {
+  const params = new URLSearchParams({ from: date, to: date })
+  if (view === 'operations') params.set('view', view)
+  const response = await request.get(`/api/v1/calendar?${params}`, { headers })
   expect(response.status()).toBe(200)
-  const { version, days } = await response.json()
+  const { version, days, summary } = await response.json()
   expect(version).toMatch(/^\d+$/)
   expect(days).toHaveLength(1)
   expect(days[0].date).toBe(date)
+  if (view === 'operations') {
+    expect(summary).toBeNull()
+    expect(Object.keys(days[0]).sort()).toEqual(['date', 'day_cost', 'events'])
+  }
   for (const item of days[0].events) {
     expect(item.version).toBe(version)
     expect(typeof item.plan_available).toBe('boolean')
