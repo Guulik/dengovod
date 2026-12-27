@@ -74,29 +74,47 @@ func separatePaths(financePath, credentialsPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parent, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		return "", err
-	}
-	if parent.Mode().Perm()&0022 != 0 {
-		return "", errUnsafe
-	}
 	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
 		if strings.EqualFold(finance+suffix, path) || strings.EqualFold(finance, path+suffix) {
 			return "", errUnsafe
 		}
-		other, err := os.Lstat(path + suffix)
+	}
+	if err := checkDirectoryAndSidecars(path, f); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if info != nil && (!privateFile(info) || os.SameFile(f, info)) {
+		return "", errUnsafe
+	}
+	return path, nil
+}
+
+// SQLite can create and unlink journals between requests. Check permissions
+// from one Lstat per file, without opening a second handle to a live journal.
+func checkDirectoryAndSidecars(path string, finance os.FileInfo) error {
+	parent, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	if !parent.IsDir() || parent.Mode().Perm()&0022 != 0 {
+		return errUnsafe
+	}
+	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		info, err := os.Lstat(path + suffix)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
-		if !privateFile(other) || os.SameFile(f, other) {
-			return "", errUnsafe
+		if !privateFile(info) || (finance != nil && os.SameFile(finance, info)) {
+			return errUnsafe
 		}
 	}
-	return path, nil
+	return nil
 }
 
 // Open requires a previously initialized credential database.
@@ -163,6 +181,9 @@ func open(financePath, credentialsPath string, create bool) (*Store, error) {
 }
 
 func (s *Store) checkFile() error {
+	if err := checkDirectoryAndSidecars(s.path, nil); err != nil {
+		return err
+	}
 	info, err := os.Lstat(s.path)
 	if err != nil {
 		return err
