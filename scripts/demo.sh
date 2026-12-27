@@ -115,7 +115,8 @@ sqlite_read() {
 
 check_snapshot() {
   local result
-  result=$(sqlite_read "$stage/demo.db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;
+  # Завершённый снимок самодостаточен, даже если исходная БД работала в WAL.
+  result=$(cd "$stage" && sqlite_read 'file:demo.db?immutable=1' 'PRAGMA integrity_check; PRAGMA foreign_key_check;
     SELECT count(*) FROM dataset_identity WHERE singleton=1 AND length(dataset_id)=36;')
   [[ $result == $'ok\n1' ]] || fail "Проверка копии SQLite не пройдена."
 }

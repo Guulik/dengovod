@@ -88,6 +88,20 @@ done
 sql "$db" 'PRAGMA foreign_keys=OFF; INSERT INTO child VALUES(2)'
 reject "$demo" backup "$tmp/invalid"
 [[ ! -e $tmp/invalid && ! -e $tmp/invalid.sha256 ]]
+# Не включать в копию незавершённую запись WAL.
+export demo tmp
+sql "$db" > /dev/null <<'SQL'
+DELETE FROM child;
+PRAGMA journal_mode=WAL;
+BEGIN;
+INSERT INTO expense VALUES(200);
+.shell "$demo" backup "$tmp/online"
+COMMIT;
+SQL
+DEMO_DIR="$tmp/from-wal" "$demo" restore "$tmp/online"
+[[ $(sql "$tmp/from-wal/demo.db" 'SELECT sum(cents) FROM expense') == 15000 ]]
+[[ $(sql "$db" 'SELECT sum(cents) FROM expense') == 15200 ]]
+
 export DEMO_DIR="$tmp/unused"
 reject "$demo" restore "$db"
 sql "$tmp/other" 'CREATE TABLE other(id INTEGER)'
