@@ -6,7 +6,8 @@ export const moneySchema = z.object({
 })
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
-const nullableInt = z.number().int().nullable()
+const version = z.string().regex(/^\d+$/)
+const operationId = z.string().min(1)
 
 export const userSchema = z.object({
   id: z.string().uuid(),
@@ -15,28 +16,6 @@ export const userSchema = z.object({
 })
 
 export const loginSchema = z.object({ user: userSchema, token: z.string().uuid() })
-
-export const recurrenceSchema = z.object({
-  type: z.enum(['NONE', 'MONTHLY_ON_DAY', 'EVERY_N_DAYS']),
-  start_date: isoDate,
-  day_of_month: nullableInt,
-  interval_days: nullableInt,
-  until_date: isoDate.nullable(),
-})
-
-export const eventSchema = z.object({
-  id: z.string().uuid(),
-  kind: z.enum(['INCOME', 'EXPENSE']),
-  necessity: z.enum(['REQUIRED', 'OPTIONAL']),
-  amount: moneySchema,
-  category_id: z.string().uuid().nullable(),
-  comment: z.string(),
-  recurrence: recurrenceSchema,
-  created_at: z.string(),
-  updated_at: z.string(),
-})
-
-export const eventsSchema = z.object({ events: z.array(eventSchema) })
 
 export const categorySchema = z.object({
   id: z.string().uuid(),
@@ -48,12 +27,16 @@ export const categorySchema = z.object({
 export const categoriesSchema = z.object({ categories: z.array(categorySchema) })
 
 export const occurrenceSchema = z.object({
+  operation_id: operationId,
+  scheduled_date: isoDate,
+  version,
   event_id: z.string().uuid(),
   occurrence_date: isoDate,
   status: z.enum(['PLANNED', 'CONFIRMED', 'CANCELLED']),
   effective_at: z.string().nullable(),
   counts_toward_day_budget: z.boolean(),
   series_deleted: z.boolean(),
+  plan_available: z.boolean(),
   kind: z.enum(['INCOME', 'EXPENSE']),
   necessity: z.enum(['REQUIRED', 'OPTIONAL']),
   amount: moneySchema,
@@ -72,7 +55,7 @@ export const forecastSchema = z.object({
   days_until_horizon: z.number().int(),
 })
 
-export const occurrenceStateSchema = occurrenceSchema.extend({ plan_restored: z.boolean() })
+export const operationReceiptSchema = z.object({ operation_id: operationId, version, plan_restored: z.boolean() })
 
 export const calendarDaySchema = z.object({
   date: isoDate,
@@ -85,6 +68,7 @@ export const calendarDaySchema = z.object({
   events: z.array(occurrenceSchema),
 })
 export const calendarSchema = z.object({
+  version,
   days: z.array(calendarDaySchema),
   summary: forecastSchema.nullable(),
 })
@@ -128,7 +112,6 @@ export const apiErrorSchema = z.object({
 
 export type Money = z.infer<typeof moneySchema>
 export type User = z.infer<typeof userSchema>
-export type Event = z.infer<typeof eventSchema>
 export type Category = z.infer<typeof categorySchema>
 export type Forecast = z.infer<typeof forecastSchema>
 export type CalendarDay = z.infer<typeof calendarDaySchema>

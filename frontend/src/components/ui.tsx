@@ -1,7 +1,9 @@
 import { X } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
 import { twMerge } from 'tailwind-merge'
 import clsx from 'clsx'
+import { containTab } from '../lib/focus'
 import { useUpdateBlocker } from '../pwa/updateGuard'
 
 const cn = (...values: Parameters<typeof clsx>) => twMerge(clsx(...values))
@@ -57,14 +59,42 @@ type ModalProps = {
   onClose?: () => void
   wide?: boolean
 }
-export function Modal({ open, title, children, onClose, wide }: ModalProps) {
+export function Modal({ open, ...props }: ModalProps) {
   useUpdateBlocker(open)
-  if (!open) return null
+  return open ? <ModalPanel {...props} /> : null
+}
+
+function ModalPanel({ title, children, onClose, wide }: Omit<ModalProps, 'open'>) {
+  const titleId = useId()
+  const panel = useRef<HTMLElement>(null)
+  const [opener] = useState(() => document.activeElement)
+  const initialFocus = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const node = panel.current
+    if (!node) return
+    if (node.contains(document.activeElement) && document.activeElement instanceof HTMLElement) initialFocus.current = document.activeElement
+    else (initialFocus.current ?? node).focus()
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
+    }
+  }, [opener])
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-stone-950/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}>
-      <section role="dialog" aria-modal="true" aria-labelledby="modal-title" className={cn('max-h-[92svh] w-full overflow-y-auto rounded-t-3xl bg-[#fcfbf8] shadow-2xl sm:rounded-3xl', wide ? 'max-w-3xl' : 'max-w-lg')}>
+      <section ref={panel} role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby={titleId}
+        onKeyDown={event => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            onClose?.()
+          }
+          if (event.key === 'Tab') {
+            event.stopPropagation()
+            containTab(event)
+          }
+        }}
+        className={cn('max-h-[92svh] w-full overflow-y-auto rounded-t-3xl bg-[#fcfbf8] shadow-2xl sm:rounded-3xl', wide ? 'max-w-3xl' : 'max-w-lg')}>
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-stone-200/80 bg-[#fcfbf8]/95 px-5 py-4 backdrop-blur">
-          <h2 id="modal-title" className="text-lg font-bold text-stone-900">{title}</h2>
+          <h2 id={titleId} className="text-lg font-bold text-stone-900">{title}</h2>
           {onClose && <Button type="button" variant="ghost" className="size-10 p-0" onClick={onClose} aria-label="Закрыть"><X size={19} /></Button>}
         </header>
         <div className="p-5">{children}</div>

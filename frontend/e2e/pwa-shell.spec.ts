@@ -1,3 +1,4 @@
+import { operationsOn } from './operations'
 import { assertNoHorizontalOverflow, dayCell, dayDetail, loginUI, moscowToday, seedProfile } from './helpers'
 import { cacheAudit, expect, inspectMobileWidths, shellReady, startProfile, test } from './pwa-helpers'
 
@@ -97,14 +98,12 @@ test('реальные профили A/B и финансовые POST не ос
     privateValues.push(profile.login, profile.token, browserToken, comment, index ? '9461287' : '7182944')
     await dayCell(page, moscowToday()).click()
     await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-    const modal = page.getByRole('dialog', { name: 'Новое событие' })
+    const modal = page.getByRole('dialog', { name: 'Новая операция' })
     await modal.getByLabel('Сумма, ₽', { exact: true }).fill('137.29')
     await modal.getByLabel('Комментарий', { exact: true }).fill(comment)
     await modal.getByRole('button', { name: 'Сохранить', exact: true }).click()
     await expect(modal).toBeHidden()
-    const events = await request.get('/api/v1/events', { headers: profile.headers })
-    expect(events.ok()).toBeTruthy()
-    expect((await events.json()).events.filter((event: { comment: string }) => event.comment === comment)).toHaveLength(1)
+    expect((await operationsOn(request, profile.headers)).filter(item => item.comment === comment)).toHaveLength(1)
     await dayDetail(page).getByRole('button', { name: 'Закрыть', exact: true }).click()
   }
   await info.attach('two-real-user-cache-audit', { body: JSON.stringify(await cacheAudit(page, privateValues), null, 2), contentType: 'application/json' })

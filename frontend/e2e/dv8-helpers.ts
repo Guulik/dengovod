@@ -131,10 +131,10 @@ export async function verifyFinancials(request: APIRequestContext, profile: DayC
     request.get('/api/v1/balance', { headers: profile.headers }),
     request.get('/api/v1/forecast', { headers: profile.headers }),
     request.get(`/api/v1/calendar?from=${selected}&to=${selected}`, { headers: profile.headers }),
-    request.get('/api/v1/events', { headers: profile.headers }),
+    request.get(`/api/v1/calendar?from=${profile.start}&to=${profile.tomorrow}`, { headers: profile.headers }),
   ])
   for (const response of responses) expect(response.ok()).toBeTruthy()
-  const [balance, forecast, calendarData, events] = await Promise.all(responses.map((response) => response.json()))
+  const [balance, forecast, calendarData, windowData] = await Promise.all(responses.map((response) => response.json()))
   expect(balance.computed_balance.amount).toBe(expected.balance * 100)
   expect(forecast.current_balance.amount).toBe(expected.balance * 100)
   expect(forecast.money_for_life.amount).toBe(expected.life * 100)
@@ -143,5 +143,5 @@ export async function verifyFinancials(request: APIRequestContext, profile: DayC
   expect(day.day_cost.amount).toBe(expected.cost * 100)
   expect(day.expected_balance.amount).toBe(expected.evening * 100)
   expect(day.events).toEqual([])
-  expect(events.events).toEqual([])
+  for (const date of windowData.days) expect(date.events).toEqual([])
 }

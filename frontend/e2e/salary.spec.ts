@@ -1,3 +1,4 @@
+import { savePlan } from './operations'
 import { expect, test, type Page } from '@playwright/test'
 import { assertNoHorizontalOverflow, calendar, dayCell, dayDetail, loginUI, moscowToday, seedProfile, uniqueLogin } from './helpers'
 
@@ -5,7 +6,7 @@ async function openSalary(page: Page) {
   await expect(calendar(page)).toBeVisible()
   await dayCell(page, moscowToday()).click()
   await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const modal = page.getByRole('dialog', { name: 'Новое событие' })
+  const modal = page.getByRole('dialog', { name: 'Новая операция' })
   await modal.getByText('Доход', { exact: true }).click()
   await modal.getByRole('combobox', { name: 'Категория', exact: true }).selectOption({ label: 'Зарплата' })
   await modal.getByRole('button', { name: 'Калькулятор зарплаты', exact: true }).click()
@@ -31,24 +32,20 @@ test('зарплата числом рабочих дней: 100000 × 10 / 15, 
   await expect(modal.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('123')
   await calculator.getByRole('button', { name: 'Применить к сумме' }).click()
   await expect(modal.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('66666,67')
-  await expect(modal.getByLabel('Дата начала', { exact: true })).toHaveValue(payout)
+  await expect(modal.getByLabel('Дата операции', { exact: true })).toHaveValue(payout)
   await modal.getByLabel('Сумма, ₽', { exact: true }).fill('50001,23')
   await modal.getByLabel('Комментарий', { exact: true }).fill(comment)
   await assertNoHorizontalOverflow(page)
-  const saved = page.waitForResponse((response) => response.url().endsWith('/events') && response.request().method() === 'POST')
-  await modal.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  const response = await saved
-  expect(response.ok()).toBeTruthy()
-  const data = await response.json()
+  const data = await savePlan(page, modal, profile.headers)
   expect(data.amount.amount).toBe(5_000_123)
-  expect(data.recurrence.start_date).toBe(payout)
+  expect(data.scheduled_date).toBe(payout)
   await expect(modal).toBeHidden()
   await page.reload()
   await dayCell(page, payout).click()
-  await dayDetail(page).getByRole('article').filter({ hasText: comment }).getByRole('button', { name: 'Изменить серию' }).click()
-  const editor = page.getByRole('dialog', { name: 'Редактировать событие' })
+  await dayDetail(page).getByRole('article').filter({ hasText: comment }).getByRole('button', { name: /^Изменить операцию / }).click()
+  const editor = page.getByRole('dialog', { name: 'Изменить операцию', exact: true })
   await expect(editor.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('50001,23')
-  await expect(editor.getByLabel('Дата начала', { exact: true })).toHaveValue(payout)
+  await expect(editor.getByLabel('Дата операции', { exact: true })).toHaveValue(payout)
 })
 
 test('зарплата уникальными датами високосного февраля сохраняет сумму и дату выплаты', async ({ page, request }) => {
@@ -70,16 +67,12 @@ test('зарплата уникальными датами високосног�
   await expect(calculator).toContainText('2 из 20')
   await calculator.getByRole('button', { name: 'Применить к сумме' }).click()
   await expect(modal.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('10000')
-  await expect(modal.getByLabel('Дата начала', { exact: true })).toHaveValue(moscowToday())
+  await expect(modal.getByLabel('Дата операции', { exact: true })).toHaveValue(moscowToday())
   await modal.getByLabel('Комментарий', { exact: true }).fill(`Зарплата датами ${uniqueLogin()}`)
   await assertNoHorizontalOverflow(page)
-  const saved = page.waitForResponse((response) => response.url().endsWith('/events') && response.request().method() === 'POST')
-  await modal.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  const response = await saved
-  expect(response.ok()).toBeTruthy()
-  const data = await response.json()
+  const data = await savePlan(page, modal, profile.headers)
   expect(data.amount.amount).toBe(1_000_000)
-  expect(data.recurrence.start_date).toBe(moscowToday())
+  expect(data.scheduled_date).toBe(moscowToday())
   await expect(modal).toBeHidden()
 })
 

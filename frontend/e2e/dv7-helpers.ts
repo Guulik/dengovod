@@ -25,7 +25,7 @@ export async function openDv7Salary(page: Page, manualAmount = '1234') {
   await expect(calendar(page)).toBeVisible()
   await dayCell(page, moscowToday()).click()
   await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const modal = page.getByRole('dialog', { name: 'Новое событие' })
+  const modal = page.getByRole('dialog', { name: 'Новая операция' })
   await modal.getByText('Доход', { exact: true }).click()
   await modal.getByRole('combobox', { name: 'Категория', exact: true }).selectOption({ label: 'Зарплата' })
   await modal.getByLabel('Сумма, ₽', { exact: true }).fill(manualAmount)
@@ -65,14 +65,4 @@ export async function chooseWorkedDate(panel: Locator, date: string) {
   await expect(checkbox).toBeEnabled()
   // Click the visible label, preserving the real pointer path of a custom checkbox.
   await checkbox.locator('xpath=ancestor::label[1]').click()
-}
-
-export async function saveDv7Event(page: Page, modal: Locator) {
-  const saved = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/events' && response.request().method() === 'POST')
-  await modal.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  const response = await saved
-  expect(response.ok()).toBeTruthy()
-  const event = await response.json()
-  await expect(modal).toBeHidden()
-  return event
 }

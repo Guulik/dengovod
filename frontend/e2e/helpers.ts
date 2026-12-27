@@ -17,18 +17,23 @@ export async function loginUI(page: Page, login: string) {
   await expect(page.getByRole('heading', { name: 'План на месяц' })).toBeVisible()
 }
 
-export async function seedProfile(request: APIRequestContext, balanceRubles: number) {
-  const login = uniqueLogin()
+export async function loginAPI(request: APIRequestContext, login: string) {
   const response = await request.post('/api/v1/auth/login', { data: { login } })
   expect(response.ok()).toBeTruthy()
   const { token } = await response.json()
   const headers = { Authorization: `Bearer ${token}` }
+  return { token, headers }
+}
+
+export async function seedProfile(request: APIRequestContext, balanceRubles: number, anchoredAt?: string) {
+  const login = uniqueLogin()
+  const { token, headers } = await loginAPI(request, login)
   const settings = await request.put('/api/v1/settings', {
     headers,
     data: { base_day_cost: { amount: 0, currency: 'RUB' }, horizon_policy: 'END_OF_MONTH', horizon_custom_date: null },
   })
   expect(settings.ok()).toBeTruthy()
-  const anchor = await request.post('/api/v1/balance/anchor', { headers, data: { amount: { amount: balanceRubles * 100, currency: 'RUB' }, anchored_at: new Date().toISOString() } })
+  const anchor = await request.post('/api/v1/balance/anchor', { headers, data: { amount: { amount: balanceRubles * 100, currency: 'RUB' }, anchored_at: anchoredAt ?? new Date().toISOString() } })
   expect(anchor.ok()).toBeTruthy()
   return { login, token, headers }
 }
@@ -44,7 +49,7 @@ export async function dismissOptionalOnboarding(page: Page) {
 
 export async function createExpenseUI(page: Page, comment: string, amount = '1500') {
   await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const modal = page.getByRole('dialog', { name: 'Новое событие' })
+  const modal = page.getByRole('dialog', { name: 'Новая операция' })
   await modal.getByLabel('Сумма, ₽', { exact: true }).fill(amount)
   await modal.getByLabel('Комментарий', { exact: true }).fill(comment)
   await modal.getByRole('button', { name: 'Сохранить', exact: true }).click()

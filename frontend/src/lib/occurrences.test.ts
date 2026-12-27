@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { moscowDate, today, toApiDate } from './dates'
-import { defaultEffectiveTime, effectiveTimeToApi, firstOccurrenceDate, moscowDateTime } from './occurrences'
+import { defaultEffectiveTime, effectiveTimeToApi, moscowDateTime } from './occurrences'
 
 afterEach(() => vi.useRealTimers())
 describe('Moscow financial dates', () => {
@@ -26,11 +26,8 @@ describe('Moscow financial dates', () => {
     expect(() => effectiveTimeToApi('0000-01-01T12:00', now)).toThrow()
     expect(() => effectiveTimeToApi('2026-11-15T24:00', now)).toThrow()
   })
-  it('uses the first valid recurrence date when confirming a newly created series', () => {
-    const rule = { type: 'MONTHLY_ON_DAY' as const, start_date: '2026-02-15', day_of_month: 31, interval_days: null, until_date: null }
-    expect(firstOccurrenceDate(rule)).toBe('2026-02-28')
-    expect(firstOccurrenceDate({ ...rule, day_of_month: 10 })).toBe('2026-03-10')
-    expect(firstOccurrenceDate({ ...rule, day_of_month: 10, until_date: '2026-02-28' })).toBeUndefined()
-    expect(firstOccurrenceDate({ ...rule, start_date: '9999-12-31', day_of_month: 10 })).toBeUndefined()
+  it.each(['2026-02-28', '2028-02-29', '2026-03-31', '2026-04-30'])('defaults an existing plan to noon on its current day %s', date => {
+    expect(defaultEffectiveTime(date)).toBe(`${date}T12:00`)
+    expect(effectiveTimeToApi(defaultEffectiveTime(date), new Date('2030-01-01'))).toBe(`${date}T09:00:00.000Z`)
   })
 })

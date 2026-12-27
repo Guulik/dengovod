@@ -9,7 +9,7 @@ test('поздний PUT настроек A не меняет B и не закр
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Настройки прогноза' })
   await settings.getByLabel('Базовая стоимость дня, ₽').fill('400')
-  const editor = page.getByRole('dialog', { name: 'Новое событие' })
+  const editor = page.getByRole('dialog', { name: 'Новая операция' })
   let release!: () => void
   let captured!: () => void
   let delivered!: () => void
@@ -27,7 +27,7 @@ test('поздний PUT настроек A не меняет B и не закр
     delivered()
   })
   const confirmations: string[] = []
-  page.on('request', (req) => { if (req.method() === 'PUT' && req.url().includes('/occurrences/')) confirmations.push(req.url()) })
+  page.on('request', (req) => { if (req.method() === 'POST' && req.url().endsWith('/operations/confirm')) confirmations.push(req.url()) })
   try {
     await settings.getByRole('button', { name: 'Сохранить настройки', exact: true }).click()
     await received

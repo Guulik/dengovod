@@ -10,7 +10,7 @@ import { deferred, userA, userB } from '../../test/fixtures'
 
 const date = '2026-11-16'
 const money = (amount: number) => ({ amount, currency: 'RUB' as const })
-const calendarFor = (amount: number) => ({ summary: null, days: [{
+const calendarFor = (amount: number) => ({ version: '10', summary: null, days: [{
   date, day_cost: money(amount), expected_balance: null, money_for_life: null,
   income_total: money(0), required_total: money(0), optional_total: money(0), events: [],
 }] })

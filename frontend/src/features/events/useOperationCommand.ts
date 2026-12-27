@@ -1,0 +1,68 @@
+import { useRef, useState } from 'react'
+import { ApiError, errorMessage } from '../../api/client'
+import { useOperation, type OperationCommand } from '../../api/hooks'
+import type { Occurrence } from '../../api/schemas'
+import { currentSession, isCurrentSession } from '../../api/session'
+
+export function commandId(): string {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  // Explicit HTTP development hosts may only expose getRandomValues.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
+
+export function target(operation: Occurrence) {
+  return { command_id: commandId(), operation_id: operation.operation_id, expected_version: operation.version }
+}
+
+function operationError(error: Error | null) {
+  if (!error) return ''
+  if (error instanceof ApiError) {
+    if (error.code === 'CALCULATION_OVERFLOW') return 'Слишком большая сумма для расчёта баланса или прогноза. Изменения не сохранены.'
+    if (error.code === 'VALIDATION_ERROR') {
+      const field = error.details[0]?.field
+      if (field === 'category_id') return 'Выберите категорию для этого вида операции.'
+      if (field === 'effective_at' || field === 'plan.date') return 'Проверьте дату и время. Будущую операцию можно сохранить только как план.'
+      return 'Проверьте данные операции. Изменения не сохранены.'
+    }
+    if (error.status >= 500) return 'Сервер временно недоступен.'
+  }
+  return errorMessage(error)
+}
+
+export function useOperationCommand() {
+  const mutation = useOperation()
+  const locked = useRef(false)
+  const [retry, setRetry] = useState<OperationCommand>()
+  const error = mutation.error
+  const stale = error instanceof ApiError && error.code !== 'CALCULATION_OVERFLOW' && (error.status === 409 || error.status === 404)
+  const message = stale ? 'Данные изменились. Откройте операцию заново и проверьте её перед сохранением.'
+    : operationError(error)
+
+  async function send(command: OperationCommand) {
+    if (locked.current || (retry && command !== retry)) return
+    const session = currentSession()
+    locked.current = true
+    try {
+      const result = await mutation.mutateAsync(command)
+      if (!isCurrentSession(session)) return
+      setRetry(undefined)
+      return result
+    } catch (cause) {
+      if (!isCurrentSession(session)) return
+      // A lost or unreadable response may follow a successful commit. Keep the
+      // original key and body even if the next attempt is made while offline.
+      if (!(cause instanceof ApiError) || cause.status >= 500 || cause.code === 'NETWORK_ERROR' || cause.code === 'INVALID_RESPONSE') {
+        setRetry(command)
+      } else if (cause.code !== 'OFFLINE') {
+        setRetry(undefined)
+      }
+    } finally {
+      locked.current = false
+    }
+  }
+  return { send, pending: mutation.isPending, retry, message, stale, reset: mutation.reset }
+}

@@ -4,10 +4,11 @@ import type { DayCellContentArg, DatesSetArg } from '@fullcalendar/core'
 import { endOfMonth, format, parseISO, startOfMonth, subDays } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import { CalendarDays, Clock3, Coins, Plus, TrendingUp, X } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { useBalance, useCalendar, useForecast } from '../../api/hooks'
-import type { CalendarDay, Money } from '../../api/schemas'
+import type { CalendarDay, Money, Occurrence } from '../../api/schemas'
+import { containTab } from '../../lib/focus'
 import { Button, ErrorNotice, LoadingBlock } from '../../components/ui'
 import { formatDate, toApiDate, today } from '../../lib/dates'
 import { horizonPolicyLabels } from '../../lib/horizon'
@@ -67,8 +68,8 @@ function DayCell({ arg, day, currentDate }: { arg: DayCellContentArg; day?: Cale
             <span className="truncate font-semibold text-stone-700">{day.expected_balance ? formatMoney(day.expected_balance, true) : '—'}</span>
           </span>
           <span className="mt-auto flex min-h-[10px] items-center gap-1">
-            {day.events.slice(0, 5).map((event, index) => (
-              <i key={`${event.event_id}-${index}`} className={`size-1.5 shrink-0 rounded-full ${event.kind === 'INCOME' ? 'bg-emerald-500' : event.necessity === 'REQUIRED' ? 'bg-red-400' : 'bg-stone-400'}`} />
+            {day.events.slice(0, 5).map((event) => (
+              <i key={event.operation_id} className={`size-1.5 shrink-0 rounded-full ${event.kind === 'INCOME' ? 'bg-emerald-500' : event.necessity === 'REQUIRED' ? 'bg-red-400' : 'bg-stone-400'}`} />
             ))}
             {day.day_cost.amount > 0 && (
               <span className="ml-auto truncate text-[9px] font-medium text-stone-400 sm:text-[10px]">{formatMoney(day.day_cost, true)}/д</span>
@@ -83,8 +84,13 @@ function DayCell({ arg, day, currentDate }: { arg: DayCellContentArg; day?: Cale
 }
 
 function CalendarView({ days, onRange, currentDate }: { days: CalendarDay[]; onRange: (from: string, to: string) => void; currentDate: string }) {
-  const byDate = useMemo(() => new Map(days.map((day) => [day.date, day])), [days])
+  const calendar = useRef<FullCalendar>(null)
   const visibleMonth = useRef(useUIStore.getState().visibleMonth ?? currentDate)
+  const selectedDate = useUIStore(state => state.selectedDate)
+  useEffect(() => {
+    if (selectedDate && selectedDate.slice(0, 7) !== visibleMonth.current.slice(0, 7)) calendar.current?.getApi().gotoDate(selectedDate)
+  }, [selectedDate])
+  const byDate = useMemo(() => new Map(days.map((day) => [day.date, day])), [days])
   const datesSet = useCallback((info: DatesSetArg) => {
     visibleMonth.current = toApiDate(info.view.currentStart)
     useUIStore.getState().setVisibleMonth(visibleMonth.current)
@@ -93,6 +99,7 @@ function CalendarView({ days, onRange, currentDate }: { days: CalendarDay[]; onR
   return (
     <div className="money-calendar overflow-hidden rounded-3xl border border-white/80 bg-[#fcfbf8] p-2 shadow-sm sm:p-4">
       <FullCalendar
+        ref={calendar}
         key={currentDate}
         plugins={[dayGridPlugin]}
         initialView="dayGridMonth"
@@ -118,14 +125,51 @@ function CalendarView({ days, onRange, currentDate }: { days: CalendarDay[]; onR
   )
 }
 
-function DayDetail({ day }: { day?: CalendarDay }) {
+function DayOperations({ day, anchor }: { day?: CalendarDay; anchor?: string }) {
+  // A background refresh may move a plan off this day while the user is still
+  // entering a time, or remove an operation whose response was lost.
+  const [drafts, setDrafts] = useState<Occurrence[]>([])
+  const keepDraft = useCallback((item: Occurrence) => {
+    setDrafts(current => [...current, item])
+    return () => setDrafts(current => current.filter(draft => draft !== item))
+  }, [])
+  const items = day?.events ?? []
+  const missing = drafts.filter(draft => !items.some(item => item.operation_id === draft.operation_id))
+  if (!items.length && !missing.length) {
+    return <p className="rounded-2xl border border-dashed border-stone-300 p-5 text-center text-sm text-stone-500">
+      {day ? 'На этот день операций нет' : 'Нет расчёта для этой даты — операцию всё равно можно добавить'}
+    </p>
+  }
+  return [...items, ...missing].map(occurrence =>
+    <OccurrenceCard key={occurrence.operation_id} occurrence={occurrence} day={day} anchor={anchor} keepDraft={keepDraft} />)
+}
+
+function DayDetail({ day, anchor }: { day?: CalendarDay; anchor?: string }) {
   const selectedDate = useUIStore((state) => state.selectedDate)
   const setSelectedDate = useUIStore((state) => state.setSelectedDate)
   const openEvent = useUIStore((state) => state.openEvent)
+  const notice = useUIStore((state) => state.notice)
+  const setNotice = useUIStore((state) => state.setNotice)
+  const panel = useRef<HTMLElement>(null)
+  const previousDate = useRef<string | null>(null)
+  useEffect(() => {
+    if (selectedDate) panel.current?.querySelector('button')?.focus()
+    else if (previousDate.current) {
+      document.querySelector<HTMLButtonElement>(`.money-calendar td[data-date="${previousDate.current}"] button`)?.focus()
+    }
+    previousDate.current = selectedDate
+  }, [selectedDate])
+  const feedback = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (notice) feedback.current?.focus() }, [notice])
   if (!selectedDate) return null
 
   return (
-    <aside className="fixed inset-x-0 bottom-0 z-40 max-h-[76svh] overflow-y-auto rounded-t-3xl border border-stone-200 bg-[#fcfbf8] p-5 shadow-2xl lg:sticky lg:top-20 lg:max-h-[calc(100svh-6rem)] lg:rounded-3xl lg:shadow-sm">
+    <aside ref={panel} aria-label={`Детали дня, ${formatDate(selectedDate)}`}
+      onKeyDown={event => {
+        if (event.key === 'Escape') setSelectedDate(null)
+        if (event.key === 'Tab' && window.matchMedia?.('(width < 64rem)').matches) containTab(event)
+      }}
+      className="fixed inset-x-0 bottom-0 z-40 max-h-[76svh] overflow-y-auto rounded-t-3xl border border-stone-200 bg-[#fcfbf8] p-5 shadow-2xl lg:sticky lg:top-20 lg:max-h-[calc(100svh-6rem)] lg:rounded-3xl lg:shadow-sm">
       <div className="flex items-start justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-teal-700">Детали дня</p>
@@ -141,13 +185,12 @@ function DayDetail({ day }: { day?: CalendarDay }) {
       <p className="mt-3 text-xs text-stone-500">Стоимость дня учитывается в прогнозе к вечеру, а после завершения дня — в текущем балансе. Повседневные расходы уменьшают её неиспользованную часть.</p>
       <DayCostEditor key={selectedDate} date={selectedDate} currentCost={day?.day_cost} />
       <div className="mt-6 flex items-center justify-between">
-        <h3 className="font-bold">События</h3>
+        <h3 className="font-bold">Операции</h3>
         <Button variant="secondary" className="min-h-9 px-3 py-1" onClick={() => openEvent()}><Plus size={15} />Добавить</Button>
       </div>
       <div className="mt-3 grid gap-2">
-        {!day && <p className="rounded-2xl border border-dashed border-stone-300 p-5 text-center text-sm text-stone-500">Нет расчёта для этой даты — операцию всё равно можно добавить</p>}
-        {day && day.events.length === 0 && <p className="rounded-2xl border border-dashed border-stone-300 p-5 text-center text-sm text-stone-500">На этот день событий нет</p>}
-        {(day?.events ?? []).map((occurrence) => <OccurrenceCard key={`${occurrence.event_id}-${occurrence.occurrence_date}`} occurrence={occurrence} />)}
+        {notice && <div ref={feedback} role="status" tabIndex={-1} className="mb-4 flex items-center justify-between gap-2 rounded-2xl bg-teal-50 p-4 text-sm"><p>{notice}</p><Button variant="ghost" aria-label="Закрыть уведомление" onClick={() => setNotice(null)}><X size={16} /></Button></div>}
+        <DayOperations key={selectedDate} day={day} anchor={anchor} />
       </div>
     </aside>
   )
@@ -199,8 +242,6 @@ export function Dashboard() {
   const selectedDate = useUIStore((state) => state.selectedDate)
   const setHorizonOpen = useUIStore((state) => state.setHorizonOpen)
   const setBalanceOpen = useUIStore((state) => state.setBalanceOpen)
-  const notice = useUIStore((state) => state.notice)
-  const setNotice = useUIStore((state) => state.setNotice)
   const selectedDay = calendar.data?.days.find((day) => day.date === selectedDate)
   const errors = [forecast.error, balance.error, calendar.error]
   const needsAnchor = errors.some((error) => error instanceof ApiError && error.code === 'ANCHOR_REQUIRED')
@@ -224,7 +265,6 @@ export function Dashboard() {
           )}
         </div>
         {otherError && <div className="mb-4"><ErrorNotice>{errorMessage(otherError)}</ErrorNotice></div>}
-        {notice && <div role="status" className="mb-4 flex items-center justify-between gap-2 rounded-2xl bg-teal-50 p-4 text-sm"><p>{notice}</p><Button variant="ghost" aria-label="Закрыть уведомление" onClick={() => setNotice(null)}><X size={16} /></Button></div>}
         {needsAnchor && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm"><p>Баланс пока неизвестен — операции и прошлые даты доступны.</p><Button variant="secondary" onClick={() => setOnboardingOpen(true)}>Указать текущий остаток</Button></div>}
         {balance.data?.needs_balance_review && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm"><p>Расчёт обновлён. Сверьте текущий остаток. Планы учитываются отдельно от фактов, поэтому прежние расчётные суммы могли измениться.</p><Button variant="secondary" onClick={() => setBalanceOpen(true)}>Сверить остаток</Button></div>}
         {loadingSummary && !needsAnchor ? <LoadingBlock /> : forecast.data && balance.data && (
@@ -237,7 +277,7 @@ export function Dashboard() {
         )}
         <div className={`mt-5 grid gap-5 ${selectedDate ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
           <CalendarView days={calendar.data?.days ?? []} onRange={onRange} currentDate={currentDate} />
-          <DayDetail day={selectedDay} />
+          <DayDetail day={selectedDay} anchor={balance.data?.anchor?.anchored_at} />
         </div>
       </main>
       <OnboardingModal open={needsAnchor && onboardingOpen} onClose={() => setOnboardingOpen(false)} />
