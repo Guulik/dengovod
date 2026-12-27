@@ -24,23 +24,10 @@ func verifySavingsMigration(ctx context.Context, tx *sql.Tx, items []migration, 
 	if applied != 5 {
 		return errors.New("unexpected savings migration history")
 	}
+	if err := verifyLedgerReferences(ctx, tx); err != nil {
+		return err
+	}
 	var broken bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
-		return err
-	}
-	if broken {
-		return errors.New("foreign key violation")
-	}
-	// The old schema's separate foreign keys do not enforce owner equality.
-	// A mismatched occurrence would be silently filtered out of both snapshots.
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM occurrence_states o JOIN financial_events e ON o.event_id=e.id
- WHERE o.user_id<>e.user_id)`).Scan(&broken); err != nil {
-		return err
-	}
-	if broken {
-		return errors.New("occurrence owner mismatch")
-	}
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM users u
  LEFT JOIN savings_pockets p ON p.user_id=u.id AND p.kind='FREE' AND p.archived_at IS NULL
