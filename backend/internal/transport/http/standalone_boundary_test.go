@@ -275,3 +275,32 @@ func TestStandaloneBoundaryDistantPlan(t *testing.T) {
 	q.one(july12, "PLANNED", 10)
 	q.totals(100, 100)
 }
+
+func TestStandaloneBoundaryOldForecastAndNewDayOverflow(t *testing.T) {
+	q := overflowProfile005(t)
+	q.oldRule(domain.EventKindExpense, domain.MaxMoney-1, july12, july12)
+	small := q.oldRule(domain.EventKindExpense, 1, july12, july12)
+	opCode(t, q.call("GET", "/forecast", nil, 409), "CALCULATION_OVERFLOW")
+	before := q.counts()
+	rows := boundaryRows(q, july12)
+	if len(rows) != 2 {
+		t.Fatal("expected both expenses")
+	}
+	var target opEntry
+	for _, row := range rows {
+		if row.EventID == small.ID.String() {
+			target = row
+		}
+	}
+	if target.ID == "" || target.Amount.Amount != 1 {
+		t.Fatal("missing one-kopeck expense")
+	}
+	// Today's broken forecast must not hide a new overflow in tomorrow's expenses.
+	cmd := target.edit(opPlan(july12, "EXPENSE", 2))
+	opCode(t, q.reject("edit", cmd, 409), "CALCULATION_OVERFLOW")
+	q.unchanged(before)
+	q.send("delete", boundaryPlan(q, july11, 200).command())
+	q.reopen()
+	q.totals(domain.MaxMoney-100, domain.MaxMoney-100)
+	q.evening(july12, 2, -100)
+}

@@ -418,7 +418,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 		if err = ctx.Err(); err != nil {
 			return Output{}, err
 		}
-		day := calculationDay{projection: domain.DayProjection{Date: d, DayCost: dayCost(d, input), Events: plan[d.String()], RequiredTotal: domain.Rub(0), OptionalTotal: domain.Rub(0), IncomeTotal: domain.Rub(0)}}
+		day := calculationDay{projection: domain.DayProjection{Date: d, DayCost: dayCost(d, input), Events: plan[d.String()]}}
 		// A jump between the visible history and today must update actual state
 		// without assigning all intervening effects to today's ledger transform.
 		for pointIndex < len(ledger) && ledger[pointIndex].at.Before(d.Time()) {
@@ -442,28 +442,9 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 			}
 			pointIndex++
 		}
-		var marked int64
+		var totals dayTotals
 		for _, o := range day.projection.Events {
-			if o.Status == domain.OccurrenceCancelled {
-				continue
-			}
-			total := &day.projection.IncomeTotal.Amount
-			if o.Kind == domain.EventKindExpense {
-				total = &day.projection.RequiredTotal.Amount
-				if o.Necessity == domain.NecessityOptional {
-					total = &day.projection.OptionalTotal.Amount
-				}
-			}
-			*total, err = domain.AddMoney(*total, o.Amount.Amount)
-			if err != nil {
-				return Output{}, err
-			}
-			if o.Status == domain.OccurrenceConfirmed && o.CountsTowardDayBudget && o.Kind == domain.EventKindExpense {
-				marked, err = domain.AddMoney(marked, o.Amount.Amount)
-				if err != nil {
-					return Output{}, err
-				}
-			}
+			totals.add(o)
 			if o.Status != domain.OccurrencePlanned || d.Before(today) || (currentAnchor != nil && d.Before(domain.DateFromTime(currentAnchor.AnchoredAt))) {
 				continue
 			}
@@ -479,10 +460,13 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 				return Output{}, err
 			}
 		}
-		day.reserve = day.projection.DayCost.Amount - marked
-		if day.reserve < 0 {
-			day.reserve = 0
+		if err := totals.check(dayTotals{}); err != nil {
+			return Output{}, err
 		}
+		day.projection.IncomeTotal = domain.Rub(totals.income.amount)
+		day.projection.RequiredTotal = domain.Rub(totals.required.amount)
+		day.projection.OptionalTotal = domain.Rub(totals.optional.amount)
+		day.reserve = totals.reserve(day.projection.DayCost)
 		if d.Before(today) {
 			if known {
 				estimated, err := estimateThrough(ctx, input, actual, historicalAnchor, d)

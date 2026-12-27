@@ -207,3 +207,74 @@ func TestOperationGuardRestoreMovedPlanOnChangedDay(t *testing.T) {
 	applyCmd(t, s, u, cmd)
 	rejectOperationOverflow(t, s, u, operationCmd(t, s, u, key, "restore"))
 }
+
+func TestOperationGuardSparseDistantDay(t *testing.T) {
+	s, u := ledgerStore(t)
+	today := domain.DateFromTime(ledgerNow)
+	far := today.AddDays(3660)
+	var key domain.OperationKey
+	for range 55 {
+		e := ledgerEvent(t, s, u, domain.EventKindExpense, 1)
+		interval := 1
+		e.Recurrence.Type = domain.RecurrenceEveryNDays
+		e.Recurrence.IntervalDays = &interval
+		if err := s.UpdateEvent(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+		key = domain.OperationKey{EventID: e.ID, OriginalDate: far}
+	}
+	execSQL(t, s.db, "UPDATE settings SET horizon_policy='CUSTOM_DATE',horizon_custom_date='2026-07-11'")
+	applyCmd(t, s, u, operationCmd(t, s, u, key, "delete"))
+	snap := operationSnapshot(t, s, u)
+	if _, ok := snap.OperationPlan(key); ok {
+		t.Fatal("distant plan not removed")
+	}
+	// The existing forecast exceeds the occurrence cap even after one
+	// deletion. Keep individual operations accessible for further repairs.
+	execSQL(t, s.db, "UPDATE settings SET horizon_custom_date='2036-07-18'")
+	key.OriginalDate = far.AddDays(-1)
+	applyCmd(t, s, u, operationCmd(t, s, u, key, "delete"))
+}
+
+func TestOperationGuardIndependentAfterUnchangedMarkedReserve(t *testing.T) {
+	s, u := ledgerStore(t)
+	day9 := ledgerNow.AddDate(0, 0, -2)
+	ledgerAnchor(t, s, u, 100, day9)
+	old := newOperation(domain.EventKindExpense, 10)
+	old.Plan.Date = domain.DateFromTime(day9)
+	old.Fact = &domain.OperationFact{EffectiveAt: day9, CountsTowardDayBudget: true}
+	key, err := domain.ParseOperationKey(applyCmd(t, s, u, old).OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledgerAnchor(t, s, u, 0, day9.Add(time.Hour))
+	expense := newOperation(domain.EventKindExpense, domain.MaxMoney)
+	expense.Fact = &domain.OperationFact{EffectiveAt: ledgerNow}
+	applyCmd(t, s, u, expense)
+	ledgerAnchor(t, s, u, 200, ledgerNow)
+	rule := legacyOneKopeckOverride(u.ID)
+	rule.DateFrom = old.Plan.Date.AddDays(1)
+	rule.DateTo = rule.DateFrom
+	if err = s.CreateOverride(t.Context(), rule); err != nil {
+		t.Fatal(err)
+	}
+	applyCmd(t, s, u, operationCmd(t, s, u, key, "delete"))
+	checkEstimate(t, s, u, day9, 100)
+	checkEstimate(t, s, u, ledgerNow, 200)
+}
+
+func TestOperationGuardOldOverflowAndAnotherColumn(t *testing.T) {
+	s, u := ledgerStore(t)
+	yesterday := ledgerNow.AddDate(0, 0, -1)
+	for _, at := range []time.Time{yesterday, ledgerNow} {
+		balanceEvent(t, s, u, at, domain.EventKindIncome, domain.MaxMoney)
+		balanceEvent(t, s, u, at, domain.EventKindIncome, 1)
+	}
+	balanceEvent(t, s, u, yesterday, domain.EventKindExpense, domain.MaxMoney-1)
+	e := balanceEvent(t, s, u, yesterday, domain.EventKindExpense, 1)
+	key := domain.OperationKey{EventID: e.ID, OriginalDate: e.Recurrence.StartDate}
+	edit := operationCmd(t, s, u, key, "edit")
+	edit.Plan = newOperation(domain.EventKindExpense, 2).Plan
+	edit.Plan.Date = key.OriginalDate
+	rejectOperationOverflow(t, s, u, edit)
+}

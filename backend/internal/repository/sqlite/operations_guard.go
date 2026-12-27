@@ -10,100 +10,109 @@ import (
 	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 )
 
-// Validate the same projections served to the user, not a second set of
-// financial formulas. A single-day query spans the ordinary forecast horizon
-// and crosses invisible history sparsely. Never expand a whole old series.
+// Only project the changed dates. Even a single distant payment must not
+// cause recurring plans to expand between today and that payment.
 func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after domain.FinancialSnapshot, cmd domain.OperationCommand, current domain.EventOccurrence, now time.Time) error {
 	today := domain.DateFromTime(now)
-	dates := []domain.CalendarDate{today}
+	var dates []domain.CalendarDate
 	if current.Status != "" && !current.PlanMissing {
 		dates = append(dates, current.PlanDate())
 	}
 	if cmd.Plan != nil {
 		dates = append(dates, cmd.Plan.Date)
 	}
-	if cmd.Fact != nil || current.Status == domain.OccurrenceConfirmed {
-		if err := validateOperationBalance(ctx, tx, after, now, cmd.Fact, current); err != nil {
-			return err
-		}
-		at := current.EffectiveAt
-		if cmd.Fact != nil {
-			at = &cmd.Fact.EffectiveAt
-		}
-		dates = append(dates, domain.DateFromTime(*at))
-		// NEXT_INCOME may exclude today, and planned income can mask a
-		// shortfall. Check the close of today using posted money alone.
-		if err := guardNewOverflow(before, after, func(s domain.FinancialSnapshot) error {
-			_, _, err := forecast.EstimatedBalance(ctx, forecast.FromSnapshot(s, today.AddDays(1).Time()))
-			if errors.Is(err, domain.ErrAnchorRequired) {
-				return nil
-			}
-			return err
-		}); err != nil {
-			return err
-		}
+	at := current.EffectiveAt
+	if cmd.Fact != nil {
+		at = &cmd.Fact.EffectiveAt
 	}
+	if at != nil {
+		dates = append(dates, domain.DateFromTime(*at))
+	}
+	old, next := forecast.FromSnapshot(before, now), forecast.FromSnapshot(after, now)
 	seen := make(map[domain.CalendarDate]bool)
+	reserveChanged := false
 	for _, date := range dates {
 		if seen[date] || domain.DaysBetween(today, date) > forecast.MaxForecastDays {
 			continue
 		}
 		seen[date] = true
-		if err := guardNewOverflow(before, after, func(s domain.FinancialSnapshot) error {
-			in := forecast.FromSnapshot(s, now)
-			in.RangeFrom, in.RangeTo = date, date
-			_, err := forecast.CalculateContext(ctx, in)
+		old.RangeFrom, old.RangeTo = date, date
+		next.RangeFrom, next.RangeTo = date, date
+		prior, err := forecast.OperationDays(ctx, old)
+		if err != nil {
 			return err
-		}); err != nil {
+		}
+		updated, err := forecast.OperationDays(ctx, next)
+		if err != nil {
+			return err
+		}
+		changed, err := forecast.ValidateDayTotalsChange(prior.Days[0], updated.Days[0])
+		if err != nil {
+			return err
+		}
+		reserveChanged = reserveChanged || changed
+	}
+	if at != nil {
+		if err := validateOperationBalance(ctx, tx, after, now, *at, current.Sequence, reserveChanged); err != nil {
+			return err
+		}
+		// NEXT_INCOME may exclude today, and planned income can mask a
+		// shortfall. Check the close of today using posted money alone.
+		closeDay := func(in forecast.Input) error {
+			in.AsOf = today.AddDays(1).Time()
+			_, _, err := forecast.EstimatedBalance(ctx, in)
+			if errors.Is(err, domain.ErrAnchorRequired) {
+				return nil
+			}
+			return err
+		}
+		if err := checkProjectionChange(old, next, closeDay); err != nil {
 			return err
 		}
 	}
-	return nil
+	return checkProjectionChange(old, next, func(in forecast.Input) error {
+		in.RangeFrom, in.RangeTo = today, today
+		_, err := forecast.CalculateContext(ctx, in)
+		return err
+	})
 }
 
-// A broken old forecast must remain repairable in several commands. Only
-// recompute the original result when the updated projection overflows.
-func guardNewOverflow(before, after domain.FinancialSnapshot, check func(domain.FinancialSnapshot) error) error {
+// Recompute the original projection only on failure. An existing overflow
+// or occurrence cap can take more than one edit to repair.
+func checkProjectionChange(before, after forecast.Input, check func(forecast.Input) error) error {
 	err := check(after)
-	var problem *domain.DomainError
-	if !errors.As(err, &problem) || problem.Code != "CALCULATION_OVERFLOW" {
+	var problem, prior *domain.DomainError
+	if !errors.As(err, &problem) || !(problem.Code == "CALCULATION_OVERFLOW" || problem.Code == "VALIDATION_ERROR" && problem.Field == "range") {
 		return err
 	}
-	prior := check(before)
-	if errors.As(prior, &problem) && problem.Code == "CALCULATION_OVERFLOW" {
+	previous := check(before)
+	if errors.As(previous, &prior) && prior.Code == problem.Code && prior.Field == problem.Field {
 		return nil
 	}
-	if prior != nil {
-		return prior
+	if previous != nil && prior == nil {
+		return previous
 	}
 	return err
 }
 
 // A new posting follows every anchor at that instant. A removed posting keeps
 // its original position even if a later reconciliation has the same timestamp.
-func validateOperationBalance(ctx context.Context, tx *sql.Tx, after domain.FinancialSnapshot, now time.Time, added *domain.OperationFact, removed domain.EventOccurrence) error {
+func validateOperationBalance(ctx context.Context, tx *sql.Tx, after domain.FinancialSnapshot, now, at time.Time, removedSequence int64, reserveChanged bool) error {
 	through := latestPosting(after, now)
-	if removed.EffectiveAt != nil && removed.EffectiveAt.After(through) {
-		through = *removed.EffectiveAt
+	if at.After(through) {
+		through = at
 	}
 	if !after.HasSavingsGoals && len(after.Transfers) == 0 && len(after.Anchors) > 0 {
-		// An old reserve can overflow before a later reconciliation. Preserve the
-		// raw ledger checks, but only replay estimates from the affected segment.
-		if err := validateLedger(ctx, tx, after.Settings.UserID); err != nil {
-			return err
-		}
-		at, marked := removed.EffectiveAt, removed.CountsTowardDayBudget
-		if added != nil {
-			at, marked = &added.EffectiveAt, added.CountsTowardDayBudget
-		}
+		// An old reserve can overflow in another reconciled segment.
+		end := through
 		var previous *domain.BalanceAnchor
 		var anchors []domain.BalanceAnchor
 		for _, a := range after.Anchors {
-			before := a.AnchoredAt.Before(*at) || a.AnchoredAt.Equal(*at) && (added != nil || a.Sequence < removed.Sequence)
+			before := a.AnchoredAt.Before(at) || a.AnchoredAt.Equal(at) && (removedSequence == 0 || a.Sequence < removedSequence)
 			if !before {
-				// A reconciliation ends the changed segment. A marked expense
-				// still affects the reserve after a reset on the same Moscow day.
-				if (!marked || domain.DateFromTime(a.AnchoredAt) != domain.DateFromTime(*at)) && a.AnchoredAt.Before(through) {
+				// A reconciliation ends the changed segment. A change in the
+				// reserve survives a reset on the same Moscow day.
+				if (!reserveChanged || domain.DateFromTime(a.AnchoredAt) != domain.DateFromTime(at)) && a.AnchoredAt.Before(through) {
 					through = a.AnchoredAt
 				}
 				anchors = append(anchors, a)
@@ -113,6 +122,13 @@ func validateOperationBalance(ctx context.Context, tx *sql.Tx, after domain.Fina
 		}
 		if previous != nil {
 			anchors = append(anchors, *previous)
+		}
+		// SavingsBalances already checks the raw ledger when no segment
+		// was excluded. Only run a separate full check if we cut the history.
+		if through.Before(end) || len(anchors) != len(after.Anchors) {
+			if err := validateLedger(ctx, tx, after.Settings.UserID); err != nil {
+				return err
+			}
 		}
 		after.Anchors = anchors
 	}
