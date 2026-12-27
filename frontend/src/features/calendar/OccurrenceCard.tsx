@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useCategories, type OperationCommand } from '../../api/hooks'
 import type { CalendarDay, Occurrence } from '../../api/schemas'
 import { Button, ErrorNotice } from '../../components/ui'
@@ -17,10 +17,11 @@ type CardProps = {
   occurrence: Occurrence
   day?: CalendarDay
   anchor?: string
+  interaction?: RefObject<number>
   keepDraft?: (item: Occurrence) => () => void
 }
 
-export function OccurrenceCard({ occurrence, day, anchor, keepDraft }: CardProps) {
+export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction }: CardProps) {
   const { send, pending, retry, message, stale, reset } = useOperationCommand()
   const [confirming, setConfirming] = useState<Occurrence>()
   const [submitted, setSubmitted] = useState<Occurrence>()
@@ -46,6 +47,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft }: CardProps
   useEffect(() => { if (confirming) fields.current?.querySelector('input')?.focus() }, [confirming])
 
   const change = async (command: OperationCommand) => {
+    const action = interaction?.current
     const origin = document.activeElement
     setSubmitted(item)
     const result = await send(command)
@@ -55,10 +57,10 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft }: CardProps
     if (!result || !card.current?.isConnected) return
     setConfirming(undefined)
     const focus = document.activeElement
-    if (focus !== origin && focus !== document.body && !card.current.contains(focus)) return
+    if (action !== interaction?.current || (focus !== origin && focus !== document.body && !card.current.contains(focus))) return
     const ui = useUIStore.getState()
     card.current.focus()
-    if (retry) {
+    if (retry || !result.matchesCalendar) {
       ui.setNotice('Исходная команда принята. Проверьте текущее состояние в календаре.')
       return
     }

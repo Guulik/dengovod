@@ -67,9 +67,10 @@ export function useCalendar(from: string, to: string) {
     queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ from, to })}`, calendarSchema, { session, signal }),
     enabled: enabled && !distant,
   })
-  const overflow = calculated.error instanceof ApiError && calculated.error.code === 'CALCULATION_OVERFLOW'
-  const reason = distant ? 'distance' : overflow ? 'overflow' : null
-  // Keep the normal query active after overflow so invalidation can restore totals.
+  const error = calculated.error instanceof ApiError ? calculated.error : null
+  const tooMany = error?.status === 400 && error.code === 'VALIDATION_ERROR' && error.details.some(detail => detail.field === 'range')
+  const reason = distant ? 'distance' : tooMany ? 'limit' : error?.code === 'CALCULATION_OVERFLOW' ? 'overflow' : null
+  // Keep the normal query active after a calculation failure so invalidation can restore totals.
   const operations = useQuery({ networkMode: 'always', queryKey: [...queryKey, 'operations'],
     queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ view: 'operations', from, to })}`, operationsCalendarSchema, { session, signal }),
     enabled: enabled && Boolean(reason),

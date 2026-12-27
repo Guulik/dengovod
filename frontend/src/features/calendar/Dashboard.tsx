@@ -4,7 +4,7 @@ import type { DayCellContentArg, DatesSetArg } from '@fullcalendar/core'
 import { endOfMonth, format, parseISO, startOfMonth, subDays } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import { CalendarDays, Clock3, Coins, Plus, TrendingUp, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { useBalance, useCalendar, useForecast } from '../../api/hooks'
 import type { CalendarDay, Money, Occurrence } from '../../api/schemas'
@@ -130,7 +130,7 @@ function CalendarView({ days, onRange, currentDate }: { days: CalendarDay[]; onR
   )
 }
 
-function DayOperations({ day, anchor }: { day?: CalendarDay; anchor?: string }) {
+function DayOperations({ day, anchor, interaction }: { day?: CalendarDay; anchor?: string; interaction: RefObject<number> }) {
   // A background refresh may move a plan off this day while the user is still
   // entering a time, or remove an operation whose response was lost.
   const [drafts, setDrafts] = useState<Occurrence[]>([])
@@ -146,7 +146,7 @@ function DayOperations({ day, anchor }: { day?: CalendarDay; anchor?: string }) 
     </p>
   }
   return [...items, ...missing].map(occurrence =>
-    <OccurrenceCard key={occurrence.operation_id} occurrence={occurrence} day={day} anchor={anchor} keepDraft={keepDraft} />)
+    <OccurrenceCard key={occurrence.operation_id} occurrence={occurrence} day={day} anchor={anchor} keepDraft={keepDraft} interaction={interaction} />)
 }
 
 function DayDetail({ day, anchor, explanation }: { day?: CalendarDay; anchor?: string; explanation?: string }) {
@@ -156,6 +156,10 @@ function DayDetail({ day, anchor, explanation }: { day?: CalendarDay; anchor?: s
   const notice = useUIStore((state) => state.notice)
   const setNotice = useUIStore((state) => state.setNotice)
   const panel = useRef<HTMLElement>(null)
+  // Focus can return to the body after blur. Remember later actions in this
+  // day even when there is no longer a focused field.
+  const interaction = useRef(0)
+  const markInteraction = () => { interaction.current++ }
   const previousDate = useRef<string | null>(null)
   useEffect(() => {
     if (selectedDate) panel.current?.querySelector('button')?.focus()
@@ -169,7 +173,7 @@ function DayDetail({ day, anchor, explanation }: { day?: CalendarDay; anchor?: s
   if (!selectedDate) return null
 
   return (
-    <aside ref={panel} aria-label={`Детали дня, ${formatDate(selectedDate)}`}
+    <aside ref={panel} onClickCapture={markInteraction} onChangeCapture={markInteraction} aria-label={`Детали дня, ${formatDate(selectedDate)}`}
       onKeyDown={event => {
         if (event.key === 'Escape') setSelectedDate(null)
         if (event.key === 'Tab' && window.matchMedia?.('(width < 64rem)').matches) containTab(event)
@@ -196,7 +200,7 @@ function DayDetail({ day, anchor, explanation }: { day?: CalendarDay; anchor?: s
       </div>
       <div className="mt-3 grid gap-2">
         {notice && <div ref={feedback} role="status" tabIndex={-1} className="mb-4 flex items-center justify-between gap-2 rounded-2xl bg-teal-50 p-4 text-sm"><p>{notice}</p><Button variant="ghost" aria-label="Закрыть уведомление" onClick={() => setNotice(null)}><X size={16} /></Button></div>}
-        <DayOperations key={selectedDate} day={day} anchor={anchor} />
+        <DayOperations key={selectedDate} day={day} anchor={anchor} interaction={interaction} />
       </div>
     </aside>
   )
@@ -250,6 +254,7 @@ export function Dashboard() {
   const setBalanceOpen = useUIStore((state) => state.setBalanceOpen)
   const selectedDay = calendar.data?.days.find((day) => day.date === selectedDate)
   const explanation = calendar.reason === 'distance' ? 'Итоги месяца недоступны. Календарь выходит за пределы расчёта в 3660 дней.'
+    : calendar.reason === 'limit' ? 'Итоги месяца недоступны. Превышен лимит количества операций для расчёта.'
     : calendar.reason === 'overflow' ? 'Итоги месяца недоступны. Суммы превышают допустимый диапазон расчёта.' : undefined
   const currentForecast = forecast.error ? undefined : forecast.data
   const currentBalance = balance.error ? undefined : balance.data

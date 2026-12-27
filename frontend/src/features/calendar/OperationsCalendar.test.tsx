@@ -7,7 +7,7 @@ import { queryKeys, useCalendar } from '../../api/hooks'
 import { today, toApiDate } from '../../lib/dates'
 import { useAuthStore } from '../../stores/authStore'
 import { useUIStore } from '../../stores/uiStore'
-import { occurrenceFixture, receipt, userA } from '../../test/fixtures'
+import { deferred, occurrenceFixture, receipt, userA } from '../../test/fixtures'
 import { Dashboard } from './Dashboard'
 
 const cost = { amount: 140000, currency: 'RUB' }
@@ -40,6 +40,22 @@ describe('calendar without computed totals', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/v1/calendar?${days === 3660 ? '' : 'view=operations&'}from=${from}&to=${to}`)
   })
 
+  it.each(['range', 'to', 'from'])('limits operations-only recovery to the range validation error, received %s', async field => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({
+      error: { code: 'VALIDATION_ERROR', message: 'Ошибка периода', details: [{ field, message: 'Ошибка периода' }] },
+    }, { status: 400 })).mockResolvedValueOnce(Response.json({ version: '17', days: [{ date: today(), day_cost: cost, events: [occurrenceFixture] }], summary: null }))
+    vi.stubGlobal('fetch', fetchMock)
+    const view = renderHook(() => useCalendar(today(), today()), { wrapper })
+    if (field === 'range') {
+      await waitFor(() => expect(view.result.current.data?.days[0].events).toEqual([occurrenceFixture]))
+      expect(view.result.current.reason).toBe('limit')
+      expect(fetchMock.mock.calls[1][0]).toBe(`/api/v1/calendar?view=operations&from=${today()}&to=${today()}`)
+    } else {
+      await waitFor(() => expect(view.result.current.error).toMatchObject({ code: 'VALIDATION_ERROR' }))
+      expect(fetchMock).toHaveBeenCalledOnce()
+    }
+  })
+
   it('does not turn unrelated errors into an operations-only calendar', async () => {
     const fetchMock = vi.fn().mockResolvedValue(failure('CONFLICT'))
     vi.stubGlobal('fetch', fetchMock)
@@ -60,6 +76,51 @@ describe('calendar without computed totals', () => {
     await waitFor(() => expect(view.result.current.error).toMatchObject({ code: 'CONFLICT' }))
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(view.result.current.data).toBeUndefined()
+  })
+
+  it('moves the same plan to the final day of 9999, then opens and moves it back without querying year 10000', async () => {
+    const far = '9999-12-31'
+    const initial = today()
+    let date = initial
+    let version = '17'
+    const windows: string[] = []
+    const edits: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith('/categories')) return Response.json({ categories: [] })
+      if (url.endsWith('/operations/edit')) {
+        const body = JSON.parse(options.body as string)
+        edits.push(body.expected_version)
+        date = body.plan.date
+        version = String(Number(version) + 1)
+        return Response.json({ ...receipt, version })
+      }
+      if (!url.includes('/calendar?')) return failure('ANCHOR_REQUIRED')
+      windows.push(url)
+      const query = new URLSearchParams(url.split('?')[1])
+      const inside = query.get('from')! <= date && date <= query.get('to')!
+      const day = { date, day_cost: cost, events: [{ ...occurrenceFixture, scheduled_date: date, version }] }
+      return Response.json({ version, summary: null, days: inside ? [query.has('view') ? day : { ...day, ...totals }] : [] })
+    }))
+    useUIStore.getState().setSelectedDate(initial)
+    render(<Dashboard />, { wrapper })
+    async function move(from: string, to: string) {
+      fireEvent.click(await screen.findByRole('button', { name: /^Изменить операцию/ }))
+      const field = screen.getByLabelText('Дата операции')
+      expect(field).toHaveValue(from)
+      fireEvent.change(field, { target: { value: to } })
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(useUIStore.getState().selectedDate).toBe(to)
+    }
+    await move(initial, far)
+    await screen.findByText(/Итоги месяца недоступны.*3660/)
+    expect(windows.some(url => url.includes('view=operations&from=9999-') && url.endsWith('&to=9999-12-31'))).toBe(true)
+    expect(windows.some(url => url.includes('10000-'))).toBe(false)
+    expect(screen.getByText('Доходы').parentElement).toHaveTextContent('Доходы—')
+    await move(far, initial)
+    await waitFor(() => expect(screen.getByText('Доходы').parentElement).toHaveTextContent('1 400 ₽'))
+    expect(screen.queryByText(/Итоги месяца недоступны/)).not.toBeInTheDocument()
+    expect(edits).toEqual(['17', '18'])
   })
 
   it('keeps access to a plan after overflow, removes stale numbers and resumes calculation after deletion', async () => {
@@ -100,5 +161,44 @@ describe('calendar without computed totals', () => {
     expect(screen.queryByText('Зарплата')).not.toBeInTheDocument()
     const deletion = fetchMock.mock.calls.find(([url]) => url.endsWith('/operations/delete'))!
     expect(JSON.parse(deletion[1].body as string)).toMatchObject({ operation_id: occurrenceFixture.operation_id, expected_version: '17' })
+  })
+})
+
+describe('first unconfirm response after a concurrent payment', () => {
+  it.each(['restored', 'confirmed again', 'read failed', 'no plan'])('uses only a matching refreshed calendar for navigation and notice: %s', async scenario => {
+    const response = deferred<Response>()
+    const planDate = '2026-11-10'
+    const payment = { ...occurrenceFixture, status: 'CONFIRMED', scheduled_date: planDate, effective_at: today() + 'T00:00:00+03:00', plan_available: scenario !== 'no plan' }
+    let submitted = false
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/operations/unconfirm')) {
+        submitted = true
+        return response.promise
+      }
+      if (!url.includes('/calendar?')) return failure('ANCHOR_REQUIRED')
+      if (submitted && scenario === 'read failed') return failure('CONFLICT')
+      const version = !submitted ? '17' : scenario === 'confirmed again' ? '19' : '18'
+      return Response.json({ version, summary: null, days: [
+        { date: today(), day_cost: cost, ...totals, events: !submitted || scenario === 'confirmed again' ? [{ ...payment, version }] : [] },
+        { date: planDate, day_cost: cost, ...totals, events: submitted && scenario === 'restored' ? [{ ...occurrenceFixture, version, scheduled_date: planDate }] : [] },
+      ] })
+    }))
+    useUIStore.getState().setSelectedDate(today())
+    render(<Dashboard />, { wrapper })
+    fireEvent.click(await screen.findByRole('button', { name: 'Снять подтверждение' }))
+    await waitFor(() => expect(submitted).toBe(true))
+    await act(async () => { response.resolve(Response.json({ ...receipt, plan_restored: scenario !== 'no plan' })) })
+    await waitFor(() => expect(useUIStore.getState().notice).not.toBeNull())
+    expect(useUIStore.getState().selectedDate).toBe(scenario === 'restored' ? planDate : today())
+    if (scenario === 'restored') {
+      expect(useUIStore.getState().notice).toContain('План восстановлен')
+      expect(await screen.findByRole('button', { name: /^Изменить операцию/ })).toBeEnabled()
+    } else if (scenario === 'no plan') {
+      expect(useUIStore.getState().notice).toContain('Исходного плана больше нет')
+    } else {
+      expect(useUIStore.getState().notice).toContain('Исходная команда принята')
+      expect(screen.queryByText(/План восстановлен/)).not.toBeInTheDocument()
+      if (scenario === 'confirmed again') expect(await screen.findByRole('button', { name: 'Снять подтверждение' })).toBeEnabled()
+    }
   })
 })

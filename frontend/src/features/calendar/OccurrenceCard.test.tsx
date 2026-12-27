@@ -1,5 +1,6 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OccurrenceCard } from './OccurrenceCard'
 import { occurrenceFixture, receipt, deferred, userA } from '../../test/fixtures'
@@ -10,6 +11,16 @@ import { queryKeys } from '../../api/hooks'
 import { currentSession } from '../../api/session'
 
 let client: QueryClient
+
+function observeCalendar(version: string) {
+  renderHook(() => useQuery({
+    queryKey: queryKeys.calendar(currentSession().sessionId, '2026-11-01', '2026-11-30'),
+    initialData: { version: occurrenceFixture.version },
+    staleTime: Infinity,
+    queryFn: async () => ({ version }),
+  }), { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+}
+
 beforeEach(() => { useAuthStore.getState().setAuth('A', userA); client = new QueryClient({ defaultOptions: { mutations: { retry: false } } }) })
 afterEach(() => { client.clear(); useAuthStore.getState().logout(); vi.unstubAllGlobals(); vi.useRealTimers() })
 describe('actions target a single occurrence', () => {
@@ -93,8 +104,9 @@ describe('actions target a single occurrence', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ operation_id: occurrence.operation_id, expected_version: '17', command_id: expect.any(String), fact: { counts_toward_day_budget: true, effective_at: expect.any(String) } })
   })
   it('explains when removing confirmation cannot restore a plan after recurrence changes', async () => {
+    observeCalendar(receipt.version)
     const occurrence = { ...occurrenceFixture, status: 'CONFIRMED' as const, effective_at: '2026-11-15T09:00:00Z' }
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({ ...occurrence, status: 'PLANNED', effective_at: null, plan_restored: false }))))
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json(receipt))))
     render(<QueryClientProvider client={client}><OccurrenceCard occurrence={occurrence} /></QueryClientProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Снять подтверждение' }))
     await waitFor(() => expect(useUIStore.getState().notice).toBe('Подтверждение снято. Исходного плана больше нет.'))
@@ -102,6 +114,7 @@ describe('actions target a single occurrence', () => {
   it('allows unconfirming a preserved fact without editing it or recreating a plan', async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json(receipt))
     vi.stubGlobal('fetch', fetchMock)
+    observeCalendar(receipt.version)
     const operation = { ...occurrenceFixture, status: 'CONFIRMED' as const, series_deleted: true, plan_available: false, comment: 'Сохранённая сумма' }
     render(<QueryClientProvider client={client}><OccurrenceCard occurrence={operation} /></QueryClientProvider>)
     expect(screen.getByText('Сохранённая сумма')).toBeInTheDocument()
@@ -120,6 +133,7 @@ describe('actions target a single occurrence', () => {
   ] as const)('changes just the selected %s operation', async (status, label, action) => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ ...receipt, plan_restored: action !== 'cancel' }))
     vi.stubGlobal('fetch', fetchMock)
+    observeCalendar(receipt.version)
     const operation = { ...occurrenceFixture, status, scheduled_date: '2026-07-10' }
     render(<QueryClientProvider client={client}><OccurrenceCard occurrence={operation} /></QueryClientProvider>)
     if (status !== 'PLANNED') expect(screen.queryByRole('button', { name: /^Изменить операцию/ })).not.toBeInTheDocument()

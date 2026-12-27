@@ -154,6 +154,39 @@ describe('calendar remains available during financial loading', () => {
     expect(time).toHaveValue(activeDate + 'T10:15')
   })
 
+  it('keeps a second time draft on the same day even after blur while the first confirmation is in flight', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-11-15T10:00:00Z'))
+    const response = deferred<Response>()
+    const fetchMock = vi.fn().mockReturnValue(response.promise)
+    vi.stubGlobal('fetch', fetchMock)
+    const date = '2026-11-10'
+    const money = occurrenceFixture.amount
+    state.calendar.data = { summary: null, days: [{ date, expected_balance: money, money_for_life: money,
+      day_cost: money, income_total: money, required_total: money, optional_total: money, events: [
+        { ...occurrenceFixture, scheduled_date: date, comment: 'Первый' },
+        { ...occurrenceFixture, scheduled_date: date, comment: 'Второй', operation_id: occurrenceFixture.event_id + ':2026-11-16' },
+      ] }] }
+    const view = showDashboard()
+    fireEvent.click(view.container.querySelector('td[data-date="2026-11-10"] button')!)
+    const first = within(screen.getByRole('article', { name: /Первый/ }))
+    const second = within(screen.getByRole('article', { name: /Второй/ }))
+    fireEvent.click(first.getByRole('button', { name: 'Подтвердить исполнение' }))
+    fireEvent.change(first.getByLabelText(/Фактические дата/), { target: { value: '2026-11-09T10:35' } })
+    fireEvent.click(first.getByRole('button', { name: 'Подтвердить факт' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    fireEvent.click(second.getByRole('button', { name: 'Подтвердить исполнение' }))
+    const time = second.getByLabelText(/Фактические дата/)
+    fireEvent.change(time, { target: { value: '2026-11-10T11:40' } })
+    time.blur()
+    expect(document.body).toHaveFocus()
+    await act(async () => { response.resolve(Response.json(receipt)) })
+    expect(useUIStore.getState().selectedDate).toBe(date)
+    expect(useUIStore.getState().notice).toBeNull()
+    expect(time).toBeInTheDocument()
+    expect(time).toHaveValue('2026-11-10T11:40')
+    expect(document.body).toHaveFocus()
+  })
+
   it('limits the final month to 9999-12-31 without navigation or operation buttons in year 10000', () => {
     const view = showDashboard()
     act(() => useUIStore.getState().setSelectedDate('9999-12-31'))

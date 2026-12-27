@@ -1,6 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
-import { useOperation, type OperationCommand } from '../../api/hooks'
+import { queryKeys, useOperation, type OperationCommand } from '../../api/hooks'
 import type { Occurrence } from '../../api/schemas'
 import { currentSession, isCurrentSession } from '../../api/session'
 
@@ -34,6 +35,7 @@ function operationError(error: Error | null) {
 }
 
 export function useOperationCommand() {
+  const client = useQueryClient()
   const mutation = useOperation()
   const locked = useRef(false)
   const [retry, setRetry] = useState<OperationCommand>()
@@ -50,7 +52,15 @@ export function useOperationCommand() {
       const result = await mutation.mutateAsync(command)
       if (!isCurrentSession(session)) return
       setRetry(undefined)
-      return result
+      // The receipt may describe an earlier state even on the first delivery.
+      // mutateAsync has awaited invalidation. Ignore failed reads and old caches.
+      const calendars = client.getQueriesData<{ version: string }>({
+        queryKey: [...queryKeys.session(session.sessionId), 'calendar'],
+        type: 'active',
+        predicate: ({ state }) => state.status === 'success' && !state.isInvalidated && state.fetchStatus === 'idle',
+      })
+      const matchesCalendar = calendars.length > 0 && calendars.every(([, data]) => data?.version === result.version)
+      return { ...result, matchesCalendar }
     } catch (cause) {
       if (!isCurrentSession(session)) return
       // A lost or unreadable response may follow a successful commit. Keep the
