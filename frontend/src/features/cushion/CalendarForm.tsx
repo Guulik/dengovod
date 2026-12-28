@@ -20,6 +20,7 @@ export function CalendarForm({ financialDate, calendarVersion, dayCost }: { fina
   const [target, setTarget] = useState('90')
   const [draft, setDraft] = useState<typeof emptyScenario | null>(null)
   const { pending, result, error, run, reset } = useCalculation<CalendarEstimate>()
+  const form = useRef<HTMLFormElement>(null)
   const original = useRef<CalendarEstimate | undefined>(undefined)
   const start = financialDate ?? today()
   const previousDate = useRef({ start, calendarVersion })
@@ -29,6 +30,9 @@ export function CalendarForm({ financialDate, calendarVersion, dayCost }: { fina
     if (previous.start === start && previous.calendarVersion === calendarVersion) return
     previousDate.current = { start, calendarVersion }
     if (!original.current && !pending && !result) return
+    if (form.current?.querySelector('[role="region"]')?.contains(document.activeElement)) {
+      form.current.querySelector<HTMLElement>('input:enabled, select:enabled')?.focus()
+    }
     original.current = undefined
     reset()
     setNotice(previous.start === start ? 'Изменился календарь.' : 'Начался новый день.')
@@ -75,7 +79,7 @@ export function CalendarForm({ financialDate, calendarVersion, dayCost }: { fina
   }
 
   return (
-    <form autoComplete="off" noValidate onSubmit={submit}>
+    <form ref={form} autoComplete="off" noValidate onSubmit={submit}>
       <p className="text-sm text-stone-600">С сегодняшнего дня учитываем остаток стоимости каждого дня и неоплаченные обязательные расходы. Доходы и текущий баланс не прибавляем.</p>
       {dayCost && <p className="mt-2 text-sm text-stone-700">Стоимость дня сегодня — {formatMoney(dayCost)} до вычета покупок.</p>}
       {notice && <p role="status" className="mt-2 text-sm text-amber-800">{notice} Повторите расчёт.</p>}

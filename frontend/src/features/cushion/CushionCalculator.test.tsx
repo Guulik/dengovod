@@ -344,6 +344,7 @@ it('removes an earlier estimate after the calendar revision changes in another t
   await respond(calendar)
   mounted.rerender(<StrictMode><CushionCalculator calendarVersion="10" dayCost={{ currency: 'RUB', amount: 100000 }} /></StrictMode>)
   expect(screen.getByText(/Изменился календарь/)).toBeVisible()
+  expect(input(reserve)).toHaveFocus()
   expect(input(reserve)).toHaveValue('10000')
   expect(screen.queryByText(/Первая нехватка/)).toBeNull()
 })
