@@ -388,3 +388,69 @@ func TestSavingsAllocateBeforeRecordedExpenseChecksMidnight(t *testing.T) {
 		t.Fatalf("expected valid lower bound after rollback, got %+v", next)
 	}
 }
+
+func TestSavingsReturnBeforeRecordedReconciliationChecksMidnight(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		returnHour int
+		anchorHour int
+		purchase   int64
+		reject     bool
+	}{
+		{"later anchor resets free funds", 10, 11, domain.MaxMoney, true},
+		{"clock rolled back one day", 10 - 24, 11, domain.MaxMoney, true},
+		{"one kopeck above overflow", 10, 11, domain.MaxMoney - 1, false},
+		{"same instant anchor precedes return", 10, 10, domain.MaxMoney, false},
+		{"no subsequent anchor", 10, 0, domain.MaxMoney, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, u := ledgerStore(t)
+			s.now = operationNow
+			at := func(hour int) time.Time {
+				return domain.DateFromTime(ledgerNow).Time().Add(time.Duration(hour) * time.Hour)
+			}
+			apply := func(hour int, cmd savings.Command) (savings.Receipt, error) {
+				t.Helper()
+				cmd.ID = uuid.New()
+				cmd.ExpectedVersion = storeSavingsState(t, s, u.ID, at(hour)).Version
+				return s.ApplySavings(t.Context(), u.ID, cmd, func() time.Time { return at(hour) })
+			}
+			must := func(hour int, cmd savings.Command) savings.Receipt {
+				t.Helper()
+				r, err := apply(hour, cmd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+
+			goal := must(tt.returnHour-1, savings.Command{Kind: savings.KindCreate, Name: "A"}).CreatedGoalID
+			must(tt.returnHour-1, savings.Command{Kind: savings.KindReconcile, Amount: 1})
+			must(tt.returnHour-1, savings.Command{Kind: savings.KindAllocate, Lines: []savings.Line{{GoalID: goal, Amount: 1}}})
+			if err := s.CreateOverride(t.Context(), legacyOneKopeckOverride(u.ID)); err != nil {
+				t.Fatal(err)
+			}
+			if tt.anchorHour != 0 {
+				must(tt.anchorHour, savings.Command{Kind: savings.KindReconcile, Amount: 0})
+			}
+			purchase := goalExpense(tt.purchase, goal)
+			purchase.Fact = &domain.OperationFact{GoalID: goal, EffectiveAt: at(12)}
+			applyCmd(t, s, u, purchase)
+			before := legacySavingsRows(t, s)
+			r, err := apply(tt.returnHour, savings.Command{Kind: savings.KindReturn, GoalID: goal, Amount: 1})
+			if tt.reject {
+				requireLegacySavingsRollback(t, s, before, err)
+				if !reflect.DeepEqual(r, savings.Receipt{}) {
+					t.Fatal("failed return produced a receipt")
+				}
+			} else if err != nil || r.State.Free == nil || *r.State.Free != 1 || r.State.Goals[goal].Balance != 0 {
+				t.Fatalf("valid return failed: %+v, %v", r.State.Result, err)
+			}
+			midnight := domain.DateFromTime(ledgerNow).AddDays(1).Time()
+			next := storeSavingsState(t, s, u.ID, midnight)
+			if next.Total == nil || *next.Total != -domain.MaxMoney {
+				t.Fatalf("expected capital at lower bound, got %+v", next.Result)
+			}
+		})
+	}
+}
