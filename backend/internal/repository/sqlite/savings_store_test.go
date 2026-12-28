@@ -175,7 +175,7 @@ func TestSavingsStoreRollback(t *testing.T) {
 			if _, err := s.ApplySavings(t.Context(), user.ID, cmd, clock); err == nil {
 				t.Fatal("expected injected failure")
 			}
-			if !reflect.DeepEqual(storeSavingsState(t, s, user.ID, ledgerNow), anchor.State) ||
+			if !reflect.DeepEqual(storeSavingsState(t, s, user.ID, ledgerNow).ReceiptState(), anchor.State) ||
 				!reflect.DeepEqual(snapshot(t, s.db, clockSQL), before) ||
 				len(snapshot(t, s.db, "SELECT command_id FROM savings_transfers UNION ALL SELECT command_id FROM savings_commands WHERE kind='ALLOCATE'")) != 0 {
 				t.Fatal("failed command changed balances, revision, sequence, transfers or request key")
@@ -251,7 +251,7 @@ func TestSavingsStoreConcurrentWriters(t *testing.T) {
 			case "same key different amount":
 				requireSavingsCode(t, next.err, "COMMAND_ID_REUSED")
 			}
-			if !reflect.DeepEqual(storeSavingsState(t, second, u.ID, ledgerNow), win.r.State) ||
+			if !reflect.DeepEqual(storeSavingsState(t, second, u.ID, ledgerNow).ReceiptState(), win.r.State) ||
 				len(snapshot(t, first.db, "SELECT sequence FROM savings_transfers")) != 1 {
 				t.Fatal("writers did not settle on one movement")
 			}
@@ -297,8 +297,8 @@ func TestSavingsStoreOwnerAndReconciliationIdentity(t *testing.T) {
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("foreign goal should be unavailable: %v", err)
 	}
-	if !reflect.DeepEqual(storeSavingsState(t, s, owner.ID, ledgerNow), first.State) ||
-		!reflect.DeepEqual(storeSavingsState(t, s, other.ID, ledgerNow), second.State) {
+	if !reflect.DeepEqual(storeSavingsState(t, s, owner.ID, ledgerNow).ReceiptState(), first.State) ||
+		!reflect.DeepEqual(storeSavingsState(t, s, other.ID, ledgerNow).ReceiptState(), second.State) {
 		t.Fatal("refusal changed one of the owners")
 	}
 }
@@ -411,7 +411,7 @@ func TestSavingsStoreEarlierClockChecksLaterPostings(t *testing.T) {
 		FromGoalID: a, ToGoalID: b, Amount: 1}
 	_, err := s.ApplySavings(t.Context(), u.ID, cmd, func() time.Time { return earlier })
 	requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
-	if !reflect.DeepEqual(storeSavingsState(t, s, u.ID, ledgerNow), r.State) {
+	if !reflect.DeepEqual(storeSavingsState(t, s, u.ID, ledgerNow).ReceiptState(), r.State) {
 		t.Fatal("failed movement damaged a later posting")
 	}
 }
@@ -562,7 +562,7 @@ func TestSavingsStoreRejectsChangedReceiptOnReplay(t *testing.T) {
 			}
 			if !reflect.DeepEqual(damaged, snapshot(t, s.db, command)) ||
 				len(snapshot(t, s.db, "SELECT sequence FROM savings_transfers")) != 1 ||
-				!reflect.DeepEqual(storeSavingsState(t, s, u.ID, ledgerNow), r.State) {
+				!reflect.DeepEqual(storeSavingsState(t, s, u.ID, ledgerNow).ReceiptState(), r.State) {
 				t.Fatal("replay changed stored receipt, movements or owner state")
 			}
 		})

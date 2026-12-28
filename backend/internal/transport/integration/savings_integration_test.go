@@ -280,16 +280,28 @@ func TestSavingsIntegrationNoPublicCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []struct {
-		handler     http.Handler
-		prefix, key string
-	}{{ui, "/api/v1", owner.String()}, {h.v1, "/api/integration/v1", key}} {
-		for _, suffix := range []string{"/savings", "/savings/state", "/savings/spend", "/savings/create", "/savings/goals", "/savings/allocate", "/savings/return", "/savings/move", "/savings/reconcile", "/goals"} {
-			for _, method := range []string{"GET", "POST"} {
-				w := savingsRequest(route.handler, method, route.prefix+suffix, route.key, "")
-				if w.Code != 404 || strings.Contains(w.Body.String(), "private-goal") || strings.Contains(w.Body.String(), g.String()) {
-					t.Fatalf("%s %s should not be exposed", method, route.prefix+suffix)
-				}
+	// Stage 3 exposes goals to UI sessions only. A previously issued
+	// finance:read key grants neither UI access nor new v1 routes.
+	for _, suffix := range []string{"state", "create", "rename", "archive", "restore", "allocate", "return", "move", "reconcile", "preview", "progress"} {
+		path := "/savings/" + suffix
+		for _, method := range []string{"GET", "POST"} {
+			if w := savingsRequest(h.v1, method, "/api/integration/v1"+path, key, ""); w.Code != 404 {
+				t.Fatalf("v1 exposed %s %s", method, path)
+			}
+			if suffix != "progress" && (method == "GET") != (suffix == "state") {
+				continue
+			}
+			w := savingsRequest(ui, method, "/api/v1"+path, key, "")
+			if w.Code != 401 || strings.Contains(w.Body.String(), "private-goal") || strings.Contains(w.Body.String(), g.String()) {
+				t.Fatalf("UI did not reject a legacy key for %s %s", method, path)
+			}
+		}
+	}
+	for _, suffix := range []string{"/savings", "/savings/spend", "/savings/goals", "/goals"} {
+		for _, method := range []string{"GET", "POST"} {
+			if savingsRequest(ui, method, "/api/v1"+suffix, owner.String(), "").Code != 404 ||
+				savingsRequest(h.v1, method, "/api/integration/v1"+suffix, key, "").Code != 404 {
+				t.Fatalf("unexpected route %s %s", method, suffix)
 			}
 		}
 	}

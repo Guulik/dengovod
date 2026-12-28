@@ -11,6 +11,7 @@ import (
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
+	"github.com/alshatilov/dengovod/backend/internal/domain/savings"
 	"github.com/alshatilov/dengovod/backend/internal/productioncalendar"
 	"github.com/alshatilov/dengovod/backend/internal/service"
 	"github.com/go-chi/chi/v5"
@@ -60,10 +61,22 @@ func NewRouter(app *service.App) http.Handler {
 	r.Use(recoverer, cors, requestDeadline)
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/auth/login", h.login)
-		r.With(noStore, h.auth).Post("/calculators/cushion", calculateCushion)
-		r.With(noStore, h.auth).Post("/calculators/cushion/calendar", h.calculateCalendarCushion)
 		r.Group(func(r chi.Router) {
-			r.Use(h.auth)
+			r.Use(noStore, h.auth)
+			r.Post("/calculators/cushion", calculateCushion)
+			r.Post("/calculators/cushion/calendar", h.calculateCalendarCushion)
+			r.Get("/savings/state", h.savingsState)
+			r.Get("/savings/progress", h.readGoalProgress)
+			r.Post("/savings/progress", h.setGoalProgress)
+			r.Post("/savings/preview", h.savingsPreview)
+			r.Post("/savings/create", h.savingsCommand(savings.KindCreate))
+			r.Post("/savings/rename", h.savingsCommand(savings.KindRename))
+			r.Post("/savings/archive", h.savingsCommand(savings.KindArchive))
+			r.Post("/savings/restore", h.savingsCommand(savings.KindRestore))
+			r.Post("/savings/allocate", h.savingsCommand(savings.KindAllocate))
+			r.Post("/savings/return", h.savingsCommand(savings.KindReturn))
+			r.Post("/savings/move", h.savingsCommand(savings.KindMove))
+			r.Post("/savings/reconcile", h.savingsCommand(savings.KindReconcile))
 			r.Get("/settings", h.getSettings)
 			r.Put("/settings", h.putSettings)
 			r.Get("/balance", h.getBalance)
@@ -97,6 +110,13 @@ func NewRouter(app *service.App) http.Handler {
 
 func clientUpdateRequired(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusConflict, "CLIENT_UPDATE_REQUIRED", "update the client to manage individual operations", "")
+}
+
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *handler) auth(next http.Handler) http.Handler {
@@ -345,6 +365,8 @@ func operationDayResponse(day domain.DayProjection, version string) map[string]a
 	for _, event := range day.Events {
 		entry := occurrenceResponse(event)
 		entry["operation_id"] = event.OperationKey().String()
+		entry["planned_goal_id"] = nullableID(event.PlannedGoalID)
+		entry["funded_goal_id"] = nullableID(event.FundingGoalID)
 		entry["scheduled_date"] = event.PlanDate().String()
 		entry["plan_available"] = !event.PlanMissing
 		entry["version"] = version

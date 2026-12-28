@@ -9,13 +9,6 @@ import (
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 )
 
-func noStore(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		next.ServeHTTP(w, r)
-	})
-}
-
 func calculateCushion(w http.ResponseWriter, r *http.Request) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil || !utf8.Valid(data) || !json.Valid(data) {

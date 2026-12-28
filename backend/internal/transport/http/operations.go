@@ -15,9 +15,8 @@ import (
 
 func (h *handler) operation(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-		if err != nil || !utf8.Valid(data) || !json.Valid(data) {
-			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "malformed JSON request", "")
+		data, ok := commandBody(w, r)
+		if !ok {
 			return
 		}
 		cmd, err := parseOperation(action, data)
@@ -34,23 +33,49 @@ func (h *handler) operation(action string) http.HandlerFunc {
 	}
 }
 
+func commandBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil || !utf8.Valid(data) || !json.Valid(data) {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "malformed JSON request", "")
+		return nil, false
+	}
+	return data, true
+}
+
+func requestUUID(field, value string) (uuid.UUID, error) {
+	id, err := uuid.Parse(value)
+	if err != nil || len(value) != 36 || id == uuid.Nil {
+		return uuid.Nil, domain.Validation(field, "must be a non-zero UUID")
+	}
+	return id, nil
+}
+
 func parseOperation(action string, data []byte) (domain.OperationCommand, error) {
 	cmd := domain.OperationCommand{Action: action}
-	var commandID, operationID string
+	var operationID string
 	var plan, fact json.RawMessage
-	required := map[string]any{"command_id": &commandID}
+	required := map[string]any{"command_id": &cmd.CommandID}
 	if action != "create" {
 		required["operation_id"] = &operationID
 		required["expected_version"] = &cmd.ExpectedVersion
 	}
-	if err := operationObject(data, required, map[string]any{"plan": &plan, "fact": &fact}); err != nil {
+	var restore []string
+	optional := map[string]any{"plan": &plan, "fact": &fact, "funding_aware": &cmd.FundingAware,
+		"restore_archived_goal_ids": &restore}
+	if err := operationObject(data, required, optional); err != nil {
 		return cmd, err
 	}
-	id, err := uuid.Parse(commandID)
-	if err != nil || len(commandID) != 36 {
-		return cmd, domain.Validation("command_id", "must be a UUID")
+	if restore != nil && !cmd.FundingAware {
+		return cmd, domain.Validation("restore_archived_goal_ids", "requires funding_aware")
 	}
-	cmd.CommandID = id
+	for _, value := range restore {
+		goal, err := requestUUID("restore_archived_goal_ids", value)
+		if err != nil {
+			return cmd, err
+		}
+		cmd.RestoreArchivedGoalIDs = append(cmd.RestoreArchivedGoalIDs, goal)
+	}
+	var err error
 	if action != "create" {
 		cmd.Key, err = domain.ParseOperationKey(operationID)
 		if err != nil {
@@ -58,27 +83,38 @@ func parseOperation(action string, data []byte) (domain.OperationCommand, error)
 		}
 	}
 	if plan != nil {
-		cmd.Plan, err = parseOperationPlan(plan)
+		cmd.Plan, err = parseOperationPlan(plan, cmd.FundingAware)
 		if err != nil {
 			return cmd, err
 		}
 	}
 	if fact != nil {
-		cmd.Fact, err = parseOperationFact(fact)
+		cmd.Fact, err = parseOperationFact(fact, cmd.FundingAware)
 	}
 	return cmd, err
 }
 
-func parseOperationPlan(data []byte) (*domain.OperationPlan, error) {
+func parseOperationPlan(data []byte, aware bool) (*domain.OperationPlan, error) {
 	var plan domain.OperationPlan
 	var date string
-	var category *string
+	var category, goal *string
 	var amount json.RawMessage
-	if err := operationObject(data, map[string]any{
+	required := map[string]any{
 		"date": &date, "kind": &plan.Kind, "necessity": &plan.Necessity,
 		"amount": &amount, "category_id": &category, "comment": &plan.Comment,
-	}, nil); err != nil {
+	}
+	if aware {
+		required["goal_id"] = &goal
+	}
+	if err := operationObject(data, required, nil); err != nil {
 		return nil, err
+	}
+	if goal != nil {
+		id, err := requestUUID("goal_id", *goal)
+		if err != nil {
+			return nil, err
+		}
+		plan.GoalID = id
 	}
 	if err := operationObject(amount, map[string]any{
 		"amount": &plan.Amount.Amount, "currency": &plan.Amount.Currency,
@@ -86,9 +122,9 @@ func parseOperationPlan(data []byte) (*domain.OperationPlan, error) {
 		return nil, err
 	}
 	if category != nil {
-		id, err := uuid.Parse(*category)
-		if err != nil || len(*category) != 36 || id == uuid.Nil {
-			return nil, domain.Validation("category_id", "must be a UUID or null")
+		id, err := requestUUID("category_id", *category)
+		if err != nil {
+			return nil, err
 		}
 		plan.CategoryID = &id
 	}
@@ -104,12 +140,24 @@ func parseOperationPlan(data []byte) (*domain.OperationPlan, error) {
 // invalid zone offsets and precision that would silently be truncated.
 var operationTimestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
 
-func parseOperationFact(data []byte) (*domain.OperationFact, error) {
+func parseOperationFact(data []byte, aware bool) (*domain.OperationFact, error) {
 	var fact domain.OperationFact
 	var at string
-	if err := operationObject(data, map[string]any{"effective_at": &at},
+	var goal *string
+	required := map[string]any{"effective_at": &at}
+	if aware {
+		required["goal_id"] = &goal
+	}
+	if err := operationObject(data, required,
 		map[string]any{"counts_toward_day_budget": &fact.CountsTowardDayBudget}); err != nil {
 		return nil, err
+	}
+	if goal != nil {
+		id, err := requestUUID("goal_id", *goal)
+		if err != nil {
+			return nil, err
+		}
+		fact.GoalID = id
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, at)
 	if err != nil || !operationTimestamp.MatchString(at) || parsed.Year() < 1 || parsed.UTC().Year() < 1 || parsed.UTC().Year() > 9999 {
@@ -143,7 +191,22 @@ func operationObject(data []byte, required, optional map[string]any) error {
 		delete(required, key)
 		delete(optional, key)
 		var raw json.RawMessage
-		if err := decoder.Decode(&raw); err != nil || (key != "category_id" && bytes.Equal(raw, []byte("null"))) || json.Unmarshal(raw, dest) != nil {
+		_, isNullableString := dest.(**string)
+		nullable := isNullableString && (key == "category_id" || key == "goal_id") || key == "target_kopecks"
+		if err := decoder.Decode(&raw); err != nil || (!nullable && bytes.Equal(raw, []byte("null"))) {
+			return domain.Validation(key, "invalid field value")
+		}
+		if id, ok := dest.(*uuid.UUID); ok {
+			var value string
+			if json.Unmarshal(raw, &value) != nil {
+				return domain.Validation(key, "expected a UUID")
+			}
+			parsed, err := requestUUID(key, value)
+			if err != nil {
+				return err
+			}
+			*id = parsed
+		} else if json.Unmarshal(raw, dest) != nil {
 			return domain.Validation(key, "invalid field value")
 		}
 	}

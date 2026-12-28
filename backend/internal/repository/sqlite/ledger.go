@@ -431,7 +431,7 @@ func readOperations(ctx context.Context, tx *sql.Tx, owner uuid.UUID, snapshot *
 	if version < 6 {
 		return nil
 	}
-	return readRows(ctx, tx, `SELECT event_id,original_date,replacement_id FROM operation_exceptions
+	err = readRows(ctx, tx, `SELECT event_id,original_date,replacement_id FROM operation_exceptions
         WHERE user_id=? ORDER BY event_id,original_date`, owner, func(rows *sql.Rows) error {
 		var ex domain.OperationException
 		var date string
@@ -446,6 +446,10 @@ func readOperations(ctx context.Context, tx *sql.Tx, owner uuid.UUID, snapshot *
 		snapshot.OperationExceptions = append(snapshot.OperationExceptions, ex)
 		return nil
 	})
+	if err != nil || version < 7 {
+		return err
+	}
+	return readOperationSources(ctx, tx, owner, snapshot)
 }
 
 // Migration tests and the 005 preflight also read snapshots of older schemas.

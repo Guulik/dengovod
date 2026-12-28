@@ -31,6 +31,11 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 		}
 		cmd.Fact = &fact
 	}
+	restores, err := canonicalRestores(cmd.RestoreArchivedGoalIDs)
+	if err != nil {
+		return empty, err
+	}
+	cmd.RestoreArchivedGoalIDs = restores
 	request, err := json.Marshal(cmd)
 	if err != nil {
 		return empty, err
@@ -57,12 +62,19 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 	}
 
 	now := clock().UTC()
-	if cmd.Fact != nil && cmd.Fact.EffectiveAt.After(now) {
-		return empty, domain.Validation("effective_at", "must be a non-future timestamp")
-	}
 	snapshot, err := financialSnapshotTx(ctx, tx, owner)
 	if err != nil {
 		return empty, err
+	}
+	if !cmd.FundingAware && (snapshot.HasSavingsGoals || len(restores) != 0 ||
+		cmd.Plan != nil && cmd.Plan.GoalID != uuid.Nil || cmd.Fact != nil && cmd.Fact.GoalID != uuid.Nil) {
+		return empty, operationConflict("CLIENT_UPDATE_REQUIRED", "use a client that supports operation sources")
+	}
+	if cmd.Fact != nil && cmd.Fact.EffectiveAt.After(now) {
+		return empty, domain.Validation("effective_at", "must be a non-future timestamp")
+	}
+	if len(restores) != 0 && cmd.Action != "unconfirm" && cmd.Action != "restore" && cmd.Action != "delete" {
+		return empty, domain.Validation("restore_archived_goal_ids", "only allowed when correcting an operation")
 	}
 	var current domain.EventOccurrence
 	if cmd.Action != "create" {
@@ -111,6 +123,7 @@ func currentOperation(snapshot domain.FinancialSnapshot, key domain.OperationKey
 			o.PlanMissing = !exists
 			if exists {
 				o.ScheduledDate = plan.PlanDate()
+				o.PlannedGoalID = plan.PlannedGoalID
 			}
 			return o
 		}
@@ -135,8 +148,14 @@ func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSn
 		if err != nil {
 			return result, err
 		}
+		if err := checkOperationSource(ctx, tx, owner, cmd.Plan.GoalID, event.Kind); err != nil {
+			return result, err
+		}
 		if cmd.Action == "edit" {
-			return domain.OperationReceipt{OperationID: key.String()}, editOperation(ctx, tx, snapshot, key, event)
+			if err := editOperation(ctx, tx, snapshot, key, event); err != nil {
+				return result, err
+			}
+			return domain.OperationReceipt{OperationID: key.String()}, changePlanSource(ctx, tx, owner, key, current.PlannedGoalID, cmd.Plan.GoalID)
 		}
 		if cmd.Fact != nil && cmd.Plan.Date.After(domain.DateFromTime(now)) {
 			return result, domain.Validation("plan.date", "cannot confirm a future plan")
@@ -146,6 +165,9 @@ func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSn
 		}
 		current = domain.PlannedOccurrence(event, cmd.Plan.Date)
 		key = current.OperationKey()
+		if err = changePlanSource(ctx, tx, owner, key, uuid.Nil, cmd.Plan.GoalID); err != nil {
+			return result, err
+		}
 		if cmd.Fact != nil {
 			if err = confirmOperation(ctx, tx, owner, current, *cmd.Fact, now); err != nil {
 				return result, err
@@ -176,8 +198,22 @@ func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSn
 			cmd.Action == "unconfirm" && current.Status != domain.OccurrenceConfirmed {
 			return result, conflict
 		}
+		if err := restoreOperationGoals(ctx, tx, owner, cmd, current); err != nil {
+			return result, err
+		}
+		if current.FundingGoalID != uuid.Nil {
+			if err := affected(tx.ExecContext(ctx, `DELETE FROM savings_funding WHERE user_id=? AND event_id=? AND original_date=?`,
+				owner, key.EventID, key.OriginalDate.String())); err != nil {
+				return result, err
+			}
+		}
 		if current.Status != domain.OccurrencePlanned {
 			if err := removeOperationState(ctx, tx, owner, key); err != nil {
+				return result, err
+			}
+		}
+		if cmd.Action == "delete" || current.PlanMissing {
+			if err := changePlanSource(ctx, tx, owner, key, snapshot.PlanGoalIDs[key], uuid.Nil); err != nil {
 				return result, err
 			}
 		}
@@ -258,8 +294,11 @@ func deleteOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialS
 
 func confirmOperation(ctx context.Context, tx *sql.Tx, owner uuid.UUID, o domain.EventOccurrence, fact domain.OperationFact, now time.Time) error {
 	at := fact.EffectiveAt
-	if fact.CountsTowardDayBudget && o.Kind != domain.EventKindExpense {
-		return domain.Validation("counts_toward_day_budget", "is only allowed for expenses")
+	if fact.CountsTowardDayBudget && (o.Kind != domain.EventKindExpense || fact.GoalID != uuid.Nil) {
+		return domain.Validation("counts_toward_day_budget", "is only allowed for expenses from free funds")
+	}
+	if err := checkOperationSource(ctx, tx, owner, fact.GoalID, o.Kind); err != nil {
+		return err
 	}
 	seq, err := nextSequence(ctx, tx)
 	if err != nil {
@@ -269,7 +308,14 @@ func confirmOperation(ctx context.Context, tx *sql.Tx, owner uuid.UUID, o domain
 	o.EffectiveAt = &at
 	o.Sequence = seq
 	o.CountsTowardDayBudget = fact.CountsTowardDayBudget
-	return insertOperationState(ctx, tx, owner, o, now)
+	if err := insertOperationState(ctx, tx, owner, o, now); err != nil {
+		return err
+	}
+	if fact.GoalID != uuid.Nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO savings_funding(user_id,event_id,original_date,goal_id) VALUES(?,?,?,?)`,
+			owner, o.EventID, o.Date.String(), fact.GoalID)
+	}
+	return err
 }
 
 func insertOperationState(ctx context.Context, tx *sql.Tx, owner uuid.UUID, o domain.EventOccurrence, now time.Time) error {

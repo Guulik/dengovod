@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/alshatilov/dengovod/backend/internal/domain/savings"
 	"github.com/google/uuid"
 )
 
@@ -38,7 +39,15 @@ type CategoryRepository interface {
 	ListCategories(context.Context, uuid.UUID) ([]domain.Category, error)
 }
 
+type SavingsRepository interface {
+	SavingsState(context.Context, uuid.UUID, func() time.Time) (savings.State, error)
+	ApplySavings(context.Context, uuid.UUID, savings.Command, func() time.Time) (savings.Receipt, error)
+}
+
 type Store interface {
+	CushionSnapshot(context.Context, uuid.UUID, func() time.Time) (domain.FinancialSnapshot, time.Time, error)
+	ProgressRepository
+	SavingsRepository
 	UserRepository
 	SettingsRepository
 	BalanceRepository
@@ -47,6 +56,5 @@ type Store interface {
 	CategoryRepository
 	ExecuteOperation(context.Context, uuid.UUID, domain.OperationCommand, func() time.Time) (domain.OperationReceipt, error)
 	ChangeOccurrence(context.Context, uuid.UUID, uuid.UUID, domain.CalendarDate, domain.OccurrenceChange) (domain.OccurrenceResult, error)
-	CushionSnapshot(context.Context, uuid.UUID, func() time.Time) (domain.FinancialSnapshot, time.Time, error)
 	FinancialSnapshot(context.Context, uuid.UUID) (domain.FinancialSnapshot, error)
 }
