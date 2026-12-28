@@ -92,7 +92,7 @@ function ModalPanel({ title, children, onClose, wide }: Omit<ModalProps, 'open'>
             containTab(event)
           }
         }}
-        className={cn('max-h-[92svh] w-full overflow-y-auto rounded-t-3xl bg-[#fcfbf8] shadow-2xl sm:rounded-3xl', wide ? 'max-w-3xl' : 'max-w-lg')}>
+        className={cn('max-h-[92svh] w-full overflow-y-auto scroll-pt-24 rounded-t-3xl bg-[#fcfbf8] shadow-2xl sm:rounded-3xl', wide ? 'max-w-3xl' : 'max-w-lg')}>
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-stone-200/80 bg-[#fcfbf8]/95 px-5 py-4 backdrop-blur">
           <h2 id={titleId} className="text-lg font-bold text-stone-900">{title}</h2>
           {onClose && <Button type="button" variant="ghost" className="size-10 p-0" onClick={onClose} aria-label="Закрыть"><X size={19} /></Button>}

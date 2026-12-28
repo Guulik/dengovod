@@ -1,9 +1,12 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { CheckPrevious } from './CheckPrevious'
+import { useAuthStore } from '../../stores/authStore'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
-import { useCategories, type OperationCommand, type OperationPlan } from '../../api/hooks'
+import { queryKeys, useCategories, type OperationCommand, type OperationPlan } from '../../api/hooks'
 import { useDraftGuard } from '../savings/useSavingsCommand'
 import { useSavings, activeSource, useForecastForPlan } from '../../api/savings'
 import { FundingSelect, PurchaseSummary } from './Funding'
@@ -31,12 +34,23 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>
 
 export function EventModal() {
-  const { eventOpen, editingOperation } = useUIStore()
+  const { eventOpen, editingOperation, closeEvent, setNotice } = useUIStore()
+  const client = useQueryClient()
+  const session = useAuthStore(state => state.sessionId)
+  const [uncertain, setUncertain] = useState<{ date: string; session: number }>()
   if (!eventOpen || (editingOperation && editingOperation.status !== 'PLANNED')) return null
-  return <OperationForm key={editingOperation?.operation_id ?? 'new'} existing={editingOperation} />
+  if (uncertain?.session === session) {
+    return <CheckPrevious date={uncertain.date} cancel={closeEvent} checked={() => setUncertain(undefined)} />
+  }
+  return <OperationForm key={editingOperation?.operation_id ?? 'new'} existing={editingOperation} abandon={date => {
+    setUncertain({ date, session })
+    closeEvent()
+    setNotice('Ответ потерян. Перед следующей записью сверьте календарь и остатки.')
+    void client.invalidateQueries({ queryKey: queryKeys.session(session) })
+  }} />
 }
 
-function OperationForm({ existing }: { existing: Occurrence | null }) {
+function OperationForm({ existing, abandon }: { existing: Occurrence | null; abandon: (date: string) => void }) {
   const { selectedDate, setSelectedDate, closeEvent, spendingGoalId, setNotice } = useUIStore()
   const categoryQuery = useCategories()
   const { send, pending, retry, message, stale } = useOperationCommand()
@@ -73,7 +87,7 @@ function OperationForm({ existing }: { existing: Occurrence | null }) {
     operation_id: existing?.operation_id, category_id: categoryId || null, comment: watch('comment'),
   } : null
   const preview = useForecastForPlan(state, source, draft)
-  const waitingForSource = Boolean(selectedGoalId && (!source || savings.isFetching || (draft && preview.isLoading)))
+  const waitingForSource = Boolean(selectedGoalId && (!source || savings.isFetching || (draft && (preview.isFetching || preview.isLoading || !!preview.error))))
   const categories = categoryQuery.data?.categories.filter((category) => category.kind === kind) ?? []
   const category = categories.find(item => item.id === categoryId)
   const unavailable = Boolean(categoryId && categoryQuery.data && !category)
@@ -206,7 +220,11 @@ function OperationForm({ existing }: { existing: Occurrence | null }) {
         {discard ? <div className="grid gap-2" role="alert">
           <p>Закрыть без сохранения? Введённые данные будут потеряны.{retry && ' Выход не отменяет отправленную операцию. Сверьте календарь перед новой записью.'}</p>
           <Button type="button" autoFocus onClick={() => setDiscard(false)}>Продолжить ввод</Button>
-          <Button type="button" variant="danger" onClick={closeEvent}>Отказаться от ввода</Button>
+          <Button type="button" variant="danger" onClick={() => {
+            if (retry?.action === 'create' || retry?.action === 'edit') {
+              abandon(retry.action === 'create' && retry.fact ? moscowDate(new Date(retry.fact.effective_at)) : retry.plan.date)
+            } else closeEvent()
+          }}>Отказаться от ввода</Button>
         </div> : retry
           ? <Button type="button" disabled={pending} onClick={() => void save(retry)}>{pending ? 'Сохраняем…' : 'Повторить сохранение'}</Button>
           : <Button type="submit" className="sm:ml-auto" disabled={pending || stale || unavailable || waitingForSource}><Save size={17} />{pending ? 'Сохраняем…' : 'Сохранить'}</Button>}

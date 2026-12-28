@@ -1,5 +1,6 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, ErrorNotice, Field, Input, Select } from '../../components/ui'
+import { SignedAmount } from '../events/Funding'
 import { formatMoney, parseRubles } from '../../lib/money'
 
 export type AllocationLine = { goal_id: string; amount: number }
@@ -19,10 +20,11 @@ const emptyRow = (key: number) => ({ key, goal: '', value: '', amountTouched: fa
 const focusHeading = (node: HTMLHeadingElement | null) => node?.focus()
 
 function Change({ label, before, delta }: { label: string; before: number; delta: number }) {
+  const value = { amount: before, currency: 'RUB' as const }
   return (
     <div className="border-b border-stone-200 py-2">
       <dt className="font-medium">{label}</dt>
-      <dd className="tabular-nums">{money(before)} → <strong>{money(before + delta)}</strong></dd>
+      <dd className="tabular-nums"><SignedAmount value={value} /> → <strong><SignedAmount value={value} delta={delta} /></strong></dd>
     </div>
   )
 }

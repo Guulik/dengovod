@@ -4,6 +4,8 @@ import { useSavings, type SavingsGoal, type SavingsState } from '../../api/savin
 import { Button, ErrorNotice } from '../../components/ui'
 import { formatDate } from '../../lib/dates'
 import { moscowDateTime } from '../../lib/occurrences'
+import { useAuthStore } from '../../stores/authStore'
+import { useUIStore } from '../../stores/uiStore'
 import { SignedAmount } from '../events/Funding'
 import { GoalDialog, type GoalAction } from './GoalDialog'
 import { goalLabel } from './goalNames'
@@ -48,24 +50,34 @@ function GoalCard({ goal, state, open }: {
 }
 
 export function GoalsPanel() {
+  const session = useAuthStore(store => store.sessionId)
+  return <SavingsContent key={session} />
+}
+
+function SavingsContent() {
   const { data, error, refetch, isFetching } = useSavings()
   const [selection, setSelection] = useState<GoalAction>()
   const [notice, setNotice] = useState('')
   const [showArchive, setShowArchive] = useState(false)
   const active = data?.goals.filter(goal => !goal.archived_at) ?? []
   const archived = data?.goals.filter(goal => goal.archived_at) ?? []
-  const open = (next: GoalAction) => { setNotice(''); setSelection(next) }
+  const open = (next: GoalAction) => {
+    setNotice('')
+    setSelection(next)
+  }
 
   return (
     <section aria-label="Деньги и цели" className="mt-5 grid min-w-0 grid-cols-1 gap-3 rounded-3xl bg-[#fcfbf8] p-4 shadow-sm wrap-anywhere sm:p-5">
       {notice && <p role="status" className="rounded-xl bg-teal-50 p-3 text-sm text-teal-900">{notice}</p>}
-      {error ? <ErrorNotice>Не удалось получить остатки по целям. <Button variant="secondary" onClick={() => void refetch()}>Повторить чтение</Button></ErrorNotice>
-        : !data ? <p role="status">Получаем баланс…</p> : <>
+      {error && <ErrorNotice>Не удалось получить остатки по целям. Показанные суммы могли измениться. <Button variant="secondary" onClick={() => void refetch()}>Повторить чтение</Button></ErrorNotice>}
+      {!data && !error && <p role="status">Получаем баланс…</p>}
+      {data && <fieldset disabled={!!error || isFetching} className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-lg font-bold"><WalletCards className="text-teal-800" size={20} />Деньги и цели</h2>
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => open({ action: 'create' })} disabled={isFetching}><Plus size={16} />Создать цель</Button>
-              <Button onClick={() => open({ action: 'allocate' })} disabled={isFetching || !data.free || data.free.amount <= 0}>
+              {data.free && <Button variant="ghost" onClick={() => useUIStore.getState().setBalanceOpen(true)}>Сверить свободные</Button>}
+              <Button variant="secondary" onClick={() => open({ action: 'create' })}><Plus size={16} />Создать цель</Button>
+              <Button onClick={() => open({ action: 'allocate' })} disabled={!data.free || data.free.amount <= 0}>
                 <ArrowDownToLine size={16} />Распределить деньги
               </Button>
             </div>
@@ -88,8 +100,10 @@ export function GoalsPanel() {
               <Button variant="secondary" onClick={() => open({ action: 'restore', id: goal.id })}>Восстановить цель</Button>
             </div>)}
           </>}
-        </>}
-      {selection && data && <GoalDialog selection={selection} state={data} readFailed={!!error} close={receipt => {
+        </fieldset>}
+      {selection && data && <GoalDialog selection={selection} state={data} readFailed={!!error}
+        onUncertain={() => setNotice('Результат пока неизвестен. Сверьте обновлённые суммы перед новой отправкой.')}
+        close={receipt => {
         setSelection(undefined)
         if (receipt) setNotice(`Действие принято · ${moscowDateTime(new Date(receipt.executed_at)).replace('T', ' ')} (Москва). Сверьте текущие суммы.`)
       }} />}

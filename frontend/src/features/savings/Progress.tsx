@@ -7,6 +7,7 @@ import { isCurrentSession } from '../../api/session'
 import type { SavingsGoal } from '../../api/savings'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
 import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
+import { useUpdateBlocker } from '../../pwa/updateGuard'
 import { useDraftGuard } from './useSavingsCommand'
 import { commandId } from '../events/useOperationCommand'
 
@@ -48,6 +49,7 @@ function TargetEditor({ goal, version }: Props) {
     ? progress.data.goals.find(item => item.goal_id === goal.id) : undefined
   const [draft, setDraft] = useState<Draft>()
   useDraftGuard(!!draft)
+  useUpdateBlocker(!!draft)
   const [retry, setRetry] = useState<Change>()
   const [issue, setIssue] = useState('')
   const [sending, setSending] = useState(false)

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OnboardingModal } from './OnboardingModal'
 import { BalanceModal } from './BalanceModal'
 import { useFinancialDateRefresh } from '../../api/useFinancialDateRefresh'
 import { currentSession, installSessionIsolation } from '../../api/session'
@@ -137,5 +138,66 @@ describe('balance reconciliation draft', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
     act(() => useUIStore.getState().setBalanceOpen(true))
     expect(input()).toHaveValue('7000')
+  })
+})
+
+
+describe('free-only reconciliation', () => {
+  it.each([true, false])('previews the total and sends only free money with the latest version (initial setup: %s)', async initial => {
+    vi.useRealTimers()
+    const state = {
+      ...balanceData(5000000), version: 'v1', in_goals: { amount: 3000000, currency: 'RUB' },
+      ...(initial ? { free: null, total: null, status: 'ANCHOR_REQUIRED' } : { total: { amount: 8000000, currency: 'RUB' } }),
+    }
+    const key = queryKeys.savings(currentSession().sessionId)
+    client.setQueryData(key, state)
+    const close = vi.fn()
+    const writes: string[] = []
+    const fetcher = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === '/api/v1/savings/state') return Response.json(state)
+      const body = JSON.parse(String(options.body))
+      if (url === '/api/v1/settings') {
+        state.version = 'v2'
+        return Response.json({ ...body, currency: 'RUB', updated_at: state.as_of })
+      }
+      if (url !== '/api/v1/savings/reconcile') throw new Error('Unexpected path: ' + url)
+      writes.push(String(options.body))
+      if (writes.length === 1) throw new TypeError('lost response')
+      return Response.json({ command_id: body.command_id, created_goal_id: null, executed_at: state.as_of, version: 'v3' })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    if (initial) {
+      render(<QueryClientProvider client={client}><OnboardingModal open onClose={close} /></QueryClientProvider>)
+      fireEvent.change(screen.getByRole('textbox', { name: /Базовая стоимость/ }), { target: { value: '1500' } })
+    } else {
+      show()
+      expect(input()).toHaveValue('50000')
+    }
+    const field = screen.getByRole('textbox', { name: /Свободные деньги без целей/ })
+    fireEvent.change(field, { target: { value: '70000' } })
+    expect(screen.getByText(/В целях/)).toHaveTextContent('30 000 ₽')
+    expect(screen.getByText(/Всего денег после сверки/)).toHaveTextContent('100 000 ₽')
+    fireEvent.click(screen.getByRole('button', { name: initial ? 'Начать планировать' : 'Сохранить' }))
+    const retry = await screen.findByRole('button', { name: 'Повторить действие' })
+    expect(field).toHaveValue('70000')
+    expect(JSON.parse(writes[0])).toEqual({ amount: 7000000, expected_version: initial ? 'v2' : 'v1', command_id: expect.any(String) })
+    fireEvent.click(retry)
+    await waitFor(() => initial ? expect(close).toHaveBeenCalledOnce() : expect(screen.queryByRole('dialog')).toBeNull())
+    expect(writes).toEqual([writes[0], writes[0]])
+    expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/settings'))).toHaveLength(initial ? 1 : 0)
+  })
+
+  it('keeps an outdated draft blocked even after typing until the new snapshot has been reviewed', async () => {
+    const key = queryKeys.savings(currentSession().sessionId)
+    client.setQueryData(key, balanceData(100))
+    show()
+    fireEvent.change(input(), { target: { value: '600' } })
+    act(() => { client.setQueryData(key, balanceData(200)) })
+    await tick()
+    fireEvent.change(input(), { target: { value: '601' } })
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Суммы проверены' }))
+    expect(input()).toHaveValue('601')
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeEnabled()
   })
 })

@@ -377,3 +377,47 @@ describe('corrections and explicit consent', () => {
     expect(localStorage.getItem('dengovod-auth')).not.toContain(reserve.name)
   })
 })
+
+it('keeps the editor gated after discarding an unknown result until the day and balances agree', async () => {
+  useUIStore.getState().openEvent(null, reserve.id)
+  show()
+  post = async () => { throw new TypeError('connection lost') }
+  input('Сумма, ₽', '600')
+  fireEvent.click(button('Сохранить'))
+  const retry = await screen.findByRole('button', { name: 'Повторить сохранение' })
+  fireEvent.keyDown(retry, { key: 'Escape' })
+  fireEvent.click(button('Отказаться от ввода'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  let revision = '16'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (options.method === 'POST') throw Error('unexpected write')
+    if (url.endsWith('/savings/state')) return Response.json(state)
+    if (url.endsWith('/categories')) return Response.json({ categories: [] })
+    return Response.json({ version: revision, days: [{ date, day_cost: money(0), events: [{ ...paid, comment: 'Билет в музей' }] }], summary: null })
+  }))
+  act(() => useUIStore.getState().openEvent())
+  await screen.findByText(/Не удалось сверить данные/)
+  expect(screen.queryByText('Сохранить')).toBeNull()
+  revision = state.revision
+  fireEvent.click(button('Обновить данные'))
+  expect(await screen.findByText(/Билет в музей/)).toBeVisible()
+  fireEvent.click(button('Сверил, продолжить ввод'))
+  expect(screen.getByLabelText('Сумма, ₽')).toHaveValue('')
+  expect(commands).toHaveLength(1)
+})
+
+it('refreshes a conflicting preview before saving and keeps the draft', async () => {
+  preview = async () => Response.json({ error: { code: 'STALE_VERSION', message: 'conflict' } }, { status: 409 })
+  show()
+  input('Сумма, ₽', '100')
+  input('Источник', vacation.id)
+  await screen.findByText(/Прогноз недоступен/)
+  expect(button('Сохранить')).toBeDisabled()
+  state = { ...state, version: 'state:18', revision: '18' }
+  preview = async () => Response.json({ forecast: money(-100), plans: [] })
+  fireEvent.click(button('Обновить данные'))
+  await screen.findByText(/К дате платежа не хватает/)
+  await waitFor(() => expect(button('Сохранить')).toBeEnabled())
+  expect(screen.getByLabelText('Сумма, ₽')).toHaveValue('100')
+  expect(previews.at(-1)).toMatchObject({ expected_version: 'state:18' })
+})

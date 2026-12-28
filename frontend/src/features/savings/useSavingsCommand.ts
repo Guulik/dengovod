@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { ApiError, apiRequest } from '../../api/client'
 import { queryKeys, useSession } from '../../api/hooks'
 import { isCurrentSession } from '../../api/session'
+import { useUpdateBlocker } from '../../pwa/updateGuard'
+import { useUIStore } from '../../stores/uiStore'
 import { commandId } from '../events/useOperationCommand'
 import type { AllocationLine } from './AllocationForm'
 
@@ -95,14 +97,33 @@ export function useSavingsCommand() {
 
 export type SavingsCommand = ReturnType<typeof useSavingsCommand>
 
+let openDrafts = 0
+
+export function hasOpenDraft() {
+  return openDrafts > 0
+}
+
+export function selectDay(date: string | null) {
+  const ui = useUIStore.getState()
+  if (date !== ui.selectedDate && document.querySelector('[data-day-draft]:enabled')
+    && !window.confirm('Закрыть день и отказаться от ввода? Отправленные операции не отменятся.')) return false
+  ui.setSelectedDate(date)
+  return true
+}
+
 export function useDraftGuard(active: boolean) {
+  useUpdateBlocker(active)
   useEffect(() => {
     if (!active) return
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault()
       event.returnValue = true
     }
+    openDrafts++
     window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
+    return () => {
+      openDrafts--
+      window.removeEventListener('beforeunload', warn)
+    }
   }, [active])
 }

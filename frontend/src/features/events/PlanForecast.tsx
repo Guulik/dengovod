@@ -27,7 +27,7 @@ export function PlanForecast({ forecast, goal, draft, date }: {
         <p>Сейчас <SignedAmount value={goal.balance} /></p>
         {data && <p>Прогноз на {formatDate(draft.scheduled_date)} · <strong><SignedAmount value={data.forecast} /></strong></p>}
         {!required && <p>Необязательный расход изменит остаток только после оплаты.</p>}
-        {deficit && <p className="font-semibold text-amber-900">К дате платежа не хватает {formatMoney({ ...data.forecast, amount: -data.forecast.amount })}</p>}
+        {deficit && <p className="font-semibold text-amber-900">К дате платежа не хватает {formatMoney({ ...data.forecast, amount: -data.forecast.amount })} в цели «{goal.name}». Свободные деньги автоматически не спишутся.</p>}
         {forecast.isLoading && <p>Получаем прогноз…</p>}
         {forecast.error && <p>Прогноз недоступен. <Button type="button" variant="secondary" onClick={() => void client.invalidateQueries({ queryKey: queryKeys.session(session.sessionId) })}>Обновить данные</Button></p>}
       </div>
