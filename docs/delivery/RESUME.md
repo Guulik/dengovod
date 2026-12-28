@@ -1,3 +1,11 @@
+# Цели, подушка и игровые функции · локальная интеграция
+
+Ветка `feature/cushion-runway`, worktree `.`, high, критические изменения. Исходная точка `925d168`. Связанные задачи [#24](https://github.com/Guulik/dengovod/issues/24), [#9](https://github.com/Guulik/dengovod/issues/9), [#27](https://github.com/Guulik/dengovod/issues/27). Основные сценарии из `feature/goals-operations` перенесены отдельными локальными коммитами до `f40a084`. Этот worktree содержит полный набор функций. Серия сверок, паузы и ревизия бюджета отложены по решению владельца. Никакого доступа к личной базе, публикаций, push или слияний.
+
+На `d5720f6` до подключения целей проверены backend с race, vet, сборкой, 273 Vitest, 100 Playwright и 30 PWA в Chrome. На `861e092` сервер с играми прошёл `go test -race -shuffle=on -count=1 ./...`, `go vet ./...` и `go build ./...`. Проверен горячий переход между конфигурациями в одном процессе `go test -race ./cmd/server -run TestPlayHotReloadInRunningServer`. На `bf330c4` исправлена доступность отказа от испытания при ошибке расчёта. На `70c89c5` добавлены независимые тесты, ещё нужны проверки итогового среза, повторное ревью и сверка OpenSpec. Для продолжения сначала проверить git status, HEAD и активные изменения. Приёмка идёт только на синтетике.
+
+## История разработки
+
 # На сколько хватит подушки? · локальный MVP · high
 
 Ветка `feature/cushion-runway`, worktree `.`, изолированная база `925d168` ([PR #29](https://github.com/Guulik/dengovod/pull/29)). Собственного issue и PR нет. В рамках эксперимента проверяем точность финансовых расчётов и конфиденциальность как критические требования. [Предложение и границы](../../openspec/changes/add-cushion-runway/proposal.md) · [дизайн](../../openspec/changes/add-cushion-runway/design.md) · [задачи](../../openspec/changes/add-cushion-runway/tasks.md).
