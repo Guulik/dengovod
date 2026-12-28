@@ -337,3 +337,13 @@ it('explains calendar limits separately from invalid input', async () => {
   await act(async () => { fireEvent.click(calculate()) })
   expect(screen.getByRole('alert')).toHaveTextContent('Свои расходы')
 })
+
+it('removes an earlier estimate after the calendar revision changes in another tab', async () => {
+  fill(reserve, '10000')
+  fill(/^Срок/, '7')
+  await respond(calendar)
+  mounted.rerender(<StrictMode><CushionCalculator calendarVersion="10" dayCost={{ currency: 'RUB', amount: 100000 }} /></StrictMode>)
+  expect(screen.getByText(/Изменился календарь/)).toBeVisible()
+  expect(input(reserve)).toHaveValue('10000')
+  expect(screen.queryByText(/Первая нехватка/)).toBeNull()
+})

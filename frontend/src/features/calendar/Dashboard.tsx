@@ -273,7 +273,7 @@ export function Dashboard() {
           <p className="text-sm font-semibold text-teal-700">Финансовый календарь</p>
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-2xl font-black tracking-tight sm:text-3xl">План на месяц</h1>
-            <CushionCalculator financialDate={currentDate} dayCost={calendar.data?.days.find(day => day.date === currentDate)?.day_cost} />
+            <CushionCalculator financialDate={currentDate} calendarVersion={calendar.data?.version} dayCost={calendar.data?.days.find(day => day.date === currentDate)?.day_cost} />
           </div>
           {currentForecast && (
             <button

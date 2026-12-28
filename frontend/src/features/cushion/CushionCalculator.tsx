@@ -7,7 +7,7 @@ import { ManualForm } from './ManualForm'
 
 import type { Money } from '../../api/schemas'
 
-type Props = { financialDate?: string; dayCost?: Money }
+type Props = { financialDate?: string; calendarVersion?: string; dayCost?: Money }
 
 const title = 'На сколько хватит подушки?'
 
