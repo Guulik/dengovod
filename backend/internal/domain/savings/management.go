@@ -24,13 +24,28 @@ func (s State) GoalName(id uuid.UUID, name string) (string, error) {
 	return name, nil
 }
 
-func (s State) CheckArchive(id uuid.UUID) error {
+func (s State) CheckArchive(id uuid.UUID, ledger domain.FinancialSnapshot) error {
 	goal, err := s.active(id)
 	if err != nil {
 		return err
 	}
 	if goal.Balance != 0 {
 		return conflict("GOAL_NOT_EMPTY", "goal balance must be zero")
+	}
+	// A rolled-back clock can hide a deposit and a subsequent withdrawal.
+	// Even when they cancel, the goal was not empty between the postings.
+	for _, transfer := range ledger.Transfers {
+		if (transfer.FromGoalID == id || transfer.ToGoalID == id) && transfer.EffectiveAt.After(s.AsOf) {
+			return conflict("GOAL_NOT_EMPTY", "goal has recorded transfers after the current time")
+		}
+	}
+	for _, facts := range [][]domain.EventOccurrence{ledger.Occurrences, ledger.LegacyFacts} {
+		for _, fact := range facts {
+			if fact.FundingGoalID == id && fact.Status == domain.OccurrenceConfirmed &&
+				fact.EffectiveAt != nil && fact.EffectiveAt.After(s.AsOf) {
+				return conflict("GOAL_NOT_EMPTY", "goal has recorded expenses after the current time")
+			}
+		}
 	}
 	for _, plan := range s.Plans {
 		if plan.PlannedGoalID == id {

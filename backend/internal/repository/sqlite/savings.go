@@ -28,9 +28,16 @@ func savingsStateTx(ctx context.Context, tx *sql.Tx, owner, pending uuid.UUID, r
 	if err != nil {
 		return savings.State{}, err
 	}
+	if snapshot.Revision != rev {
+		return savings.State{}, errors.New("inconsistent savings snapshot revision")
+	}
+	return projectSavingsTx(ctx, tx, snapshot, now)
+}
+
+func projectSavingsTx(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSnapshot, now time.Time) (savings.State, error) {
 	var goals []savings.GoalInfo
-	err = readRows(ctx, tx, `SELECT id,name,archived_at FROM savings_pockets
- WHERE user_id=? AND kind='GOAL' ORDER BY created_at,id`, owner, func(rows *sql.Rows) error {
+	err := readRows(ctx, tx, `SELECT id,name,archived_at FROM savings_pockets
+ WHERE user_id=? AND kind='GOAL' ORDER BY created_at,id`, snapshot.Settings.UserID, func(rows *sql.Rows) error {
 		var goal savings.GoalInfo
 		if err := rows.Scan(&goal.ID, &goal.Name, &goal.ArchivedAt); err != nil {
 			return err
@@ -41,22 +48,14 @@ func savingsStateTx(ctx context.Context, tx *sql.Tx, owner, pending uuid.UUID, r
 	if err != nil {
 		return savings.State{}, err
 	}
-	// A clock rollback can hide both overflow and a nonzero goal balance.
-	// Check later postings already committed before accepting an archive.
+	// The as-of projection cannot detect overflow at later postings
+	// already committed before a clock rollback.
 	if last := latestPosting(snapshot, now); last.After(now) {
-		latest, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, last))
-		if err != nil {
+		if _, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, last)); err != nil {
 			return savings.State{}, err
 		}
-		if pending != uuid.Nil {
-			for _, goal := range goals {
-				if goal.ArchivedAt != nil && latest[goal.ID] != 0 {
-					return savings.State{}, savings.Conflict("GOAL_NOT_EMPTY", "later recorded postings leave a nonzero goal balance")
-				}
-			}
-		}
 	}
-	return savings.BuildState(ctx, snapshot, goals, rev, now)
+	return savings.BuildState(ctx, snapshot, goals, snapshot.Revision, now)
 }
 
 func (s *Store) SavingsState(ctx context.Context, owner uuid.UUID, clock func() time.Time) (savings.State, error) {
@@ -182,11 +181,11 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 	}
 
 	now := clock().UTC()
-	rev, err := savingsRevision(ctx, tx, owner)
+	beforeLedger, err := financialSnapshotTx(ctx, tx, owner)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
-	before, err := savingsStateTx(ctx, tx, owner, uuid.Nil, rev, now)
+	before, err := projectSavingsTx(ctx, tx, beforeLedger, now)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
@@ -222,7 +221,7 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 	case savings.KindArchive, savings.KindRestore:
 		var archivedAt *time.Time
 		if cmd.Kind == savings.KindArchive {
-			if err := before.CheckArchive(cmd.GoalID); err != nil {
+			if err := before.CheckArchive(cmd.GoalID, beforeLedger); err != nil {
 				return savings.Receipt{}, err
 			}
 			archivedAt = &now
@@ -259,19 +258,28 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 		}
 	}
 	// BuildState checks the full history while projecting the new balances.
-	afterRev, err := savingsRevision(ctx, tx, owner)
+	afterLedger, err := financialSnapshotPendingTx(ctx, tx, owner, cmd.ID)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
-	if afterRev <= rev {
+	afterRev := afterLedger.Revision
+	if afterRev <= beforeLedger.Revision {
 		return savings.Receipt{}, errors.New("savings command did not advance revision")
 	}
-	receipt.State, err = savingsStateTx(ctx, tx, owner, cmd.ID, afterRev, now)
+	receipt.State, err = projectSavingsTx(ctx, tx, afterLedger, now)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
 	if expected != nil && !reflect.DeepEqual(*expected, receipt.State.Result) {
 		return savings.Receipt{}, errors.New("stored savings disagree with calculated balances")
+	}
+	// Reconciliation can reduce capital. After a clock rollback an
+	// allocation can also precede an existing debit and exhaust free funds
+	// when today's remaining reserve is charged.
+	if cmd.Kind == savings.KindReconcile || cmd.Kind == savings.KindAllocate && latestPosting(afterLedger, now).After(now) {
+		if err := checkClosingCapitalChange(ctx, forecast.FromSnapshot(beforeLedger, now), forecast.FromSnapshot(afterLedger, now)); err != nil {
+			return savings.Receipt{}, err
+		}
 	}
 	if cmd.Kind == savings.KindReconcile {
 		// A past anchor can be superseded or followed by later movements.

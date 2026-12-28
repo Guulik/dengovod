@@ -277,3 +277,114 @@ func TestSavingsCreateConcurrentNames(t *testing.T) {
 	}
 	rejectGoalChange(t, first, u.ID, savings.Command{Kind: savings.KindCreate, Name: "ОТПУСК"}, "GOAL_NAME_TAKEN")
 }
+
+func TestSavingsArchiveRejectsLaterPostingsEvenWhenTheyCancel(t *testing.T) {
+	s, u := ledgerStore(t)
+	at := func(hour, minute int) time.Time {
+		return time.Date(2026, 7, 11, hour, minute, 0, 0, domain.Moscow)
+	}
+	apply := func(when time.Time, cmd savings.Command) error {
+		t.Helper()
+		cmd.ID = uuid.New()
+		cmd.ExpectedVersion = storeSavingsState(t, s, u.ID, when).Version
+		_, err := s.ApplySavings(t.Context(), u.ID, cmd, func() time.Time { return when })
+		return err
+	}
+	must := func(when time.Time, cmd savings.Command) {
+		t.Helper()
+		if err := apply(when, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goal := storeSavingsGoal(t, s, u.ID, "A")
+	unrelated := storeSavingsGoal(t, s, u.ID, "B")
+	must(at(9, 0), savings.Command{Kind: savings.KindReconcile, Amount: 10000})
+	must(at(11, 0), savings.Command{Kind: savings.KindAllocate, Lines: []savings.Line{{GoalID: goal, Amount: 10000}}})
+	must(at(12, 0), savings.Command{Kind: savings.KindReturn, GoalID: goal, Amount: 10000})
+	before := legacySavingsRows(t, s)
+	archive := savings.Command{Kind: savings.KindArchive, GoalID: goal}
+	requireSavingsCode(t, apply(at(10, 0), archive), "GOAL_NOT_EMPTY")
+	if !reflect.DeepEqual(before, legacySavingsRows(t, s)) {
+		t.Fatal("archive changed the ledger or committed a receipt")
+	}
+	must(at(10, 0), savings.Command{Kind: savings.KindArchive, GoalID: unrelated})
+	state := storeSavingsState(t, s, u.ID, at(11, 30))
+	if state.Goals[goal].Archived || state.Goals[goal].Balance != 10000 || !state.Goals[unrelated].Archived {
+		t.Fatalf("wrong intermediate state: %+v", state.Goals)
+	}
+	must(at(12, 0), archive)
+}
+
+func TestSavingsArchiveRejectsLaterGoalPurchase(t *testing.T) {
+	s, u := ledgerStore(t)
+	goal := storeSavingsGoal(t, s, u.ID, "A")
+	purchase := newOperation(domain.EventKindExpense, 1)
+	purchase.FundingAware = true
+	purchase.Fact = &domain.OperationFact{GoalID: goal, EffectiveAt: ledgerNow}
+	applyCmd(t, s, u, purchase)
+	now := ledgerNow.Add(-time.Nanosecond)
+	before := storeSavingsState(t, s, u.ID, now)
+	_, err := s.ApplySavings(t.Context(), u.ID, savings.Command{
+		ID: uuid.New(), ExpectedVersion: before.Version, Kind: savings.KindArchive, GoalID: goal,
+	}, func() time.Time { return now })
+	requireSavingsCode(t, err, "GOAL_NOT_EMPTY")
+	if !reflect.DeepEqual(before, storeSavingsState(t, s, u.ID, now)) {
+		t.Fatal("failed archive changed state")
+	}
+}
+
+func TestSavingsReconcileRejectsCapitalOverflowAtMidnight(t *testing.T) {
+	s, u := ledgerStore(t)
+	s.now = operationNow
+	goal := storeSavingsGoal(t, s, u.ID, "A")
+	storeSavingsCommand(t, s, u.ID, savings.Command{Kind: savings.KindReconcile, Amount: 1})
+	if err := s.CreateOverride(t.Context(), legacyOneKopeckOverride(u.ID)); err != nil {
+		t.Fatal(err)
+	}
+	purchase := newOperation(domain.EventKindExpense, domain.MaxMoney)
+	purchase.FundingAware = true
+	purchase.Fact = &domain.OperationFact{GoalID: goal, EffectiveAt: ledgerNow}
+	applyCmd(t, s, u, purchase)
+	before := legacySavingsRows(t, s)
+	state := storeSavingsState(t, s, u.ID, ledgerNow)
+	_, err := s.ApplySavings(t.Context(), u.ID, savings.Command{
+		ID: uuid.New(), Kind: savings.KindReconcile, ExpectedVersion: state.Version, Amount: 0,
+	}, operationNow)
+	requireLegacySavingsRollback(t, s, before, err)
+	midnight := domain.DateFromTime(ledgerNow).AddDays(1).Time()
+	next := storeSavingsState(t, s, u.ID, midnight)
+	if next.Total == nil || *next.Total != -domain.MaxMoney {
+		t.Fatalf("expected valid lower bound after rollback, got %+v", next)
+	}
+}
+
+func TestSavingsAllocateBeforeRecordedExpenseChecksMidnight(t *testing.T) {
+	s, u := ledgerStore(t)
+	s.now = operationNow
+	goal := storeSavingsGoal(t, s, u.ID, "A")
+	anchor := ledgerNow.Add(-2 * time.Hour)
+	storeSavingsCommand(t, s, u.ID, savings.Command{Kind: savings.KindReconcile, Amount: 1, AnchoredAt: &anchor})
+	if err := s.CreateOverride(t.Context(), legacyOneKopeckOverride(u.ID)); err != nil {
+		t.Fatal(err)
+	}
+	purchase := newOperation(domain.EventKindExpense, domain.MaxMoney)
+	purchase.FundingAware = true
+	purchase.Fact = &domain.OperationFact{EffectiveAt: ledgerNow}
+	applyCmd(t, s, u, purchase)
+
+	// After a clock rollback, allocating the one remaining kopeck
+	// would put free funds at -MaxMoney when the expense takes effect.
+	earlier := ledgerNow.Add(-time.Hour)
+	before := legacySavingsRows(t, s)
+	state := storeSavingsState(t, s, u.ID, earlier)
+	_, err := s.ApplySavings(t.Context(), u.ID, savings.Command{
+		ID: uuid.New(), Kind: savings.KindAllocate, ExpectedVersion: state.Version,
+		Lines: []savings.Line{{GoalID: goal, Amount: 1}},
+	}, func() time.Time { return earlier })
+	requireLegacySavingsRollback(t, s, before, err)
+	midnight := domain.DateFromTime(ledgerNow).AddDays(1).Time()
+	next := storeSavingsState(t, s, u.ID, midnight)
+	if next.Free == nil || *next.Free != -domain.MaxMoney {
+		t.Fatalf("expected valid lower bound after rollback, got %+v", next)
+	}
+}
