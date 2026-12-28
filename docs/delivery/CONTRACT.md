@@ -150,3 +150,22 @@ NEXT_INCOME выбирает ближайшее неотменённое неп�
 
 - `GET` → 200 `{version,goals:[{goal_id,target_kopecks,remaining_kopecks,percent,reached,sequence}]}` для всех целей владельца, включая архив. `version` совпадает с версией `/savings/state` на том же снимке. `sequence` — десятичная строка версии порога цели, изначально `"0"`. Суммы — десятичные строки копеек, процент — целое 0–100, `reached` — boolean. Без порога обе суммы и процент равны `null`, `reached=false`.
 - `POST` принимает строго `{command_id,goal_id,expected_sequence,target_kopecks}`. Оба ID — UUID, ожидаемая версия порога — десятичная строка. Для активной цели передать целое число 1–9007199254740991 копеек либо явный `null` для снятия. Ответ 200 `{command_id,sequence}`. Точный повтор возвращает исходную квитанцию до проверки текущего состояния. Ошибки как у команд целей, включая 409 `STALE_VERSION`, `COMMAND_ID_REUSED` и `GOAL_ARCHIVED`.
+
+## Расчёты подушки
+
+[Оба расчёта](../../openspec/changes/add-cushion-runway/specs/cushion-runway/spec.md) требуют Bearer-сессию интерфейса и возвращают `Cache-Control: no-store`. Строгий JSON. На входе целые числа копеек до 9007199254740991, резерв от нуля, расходы и покупка от единицы. В ответе суммы передаются десятичными строками для точности. Расчёт ничего не сохраняет. Повтор без `command_id` заново считает результат.
+
+- `POST /api/v1/calculators/cushion` принимает `{reserve_kopecks,expenses_30d_kopecks}` и возвращает 200 `{full_days,current_milestone,next_milestone,remaining_kopecks}`. Здесь `full_days` тоже десятичная строка. Рубежи — числа 7, 30, 90, 180 или `null`. Без следующего рубежа `remaining_kopecks=null`.
+- `POST /api/v1/calculators/cushion/calendar` принимает ровно один источник — `reserve_kopecks` или `goal_id` (UUID). Необязательны целый `target_days` от 1 до 366 (по умолчанию 90) и `scenario` с заменой `reserve_kopecks`, покупкой `purchase:{date,amount_kopecks}` или обоими полями. Дата покупки — `YYYY-MM-DD` в пределах 366 дней с сегодняшнего дня по Москве.
+- Ответ календаря 200 `{today,through,target_days,base,scenario}` дополнен `reserve_kopecks` только при выборе цели. Без сравнения `scenario=null`. В обеих оценках `full_days` — число 0–366, `lower_bound=true` означает «не менее 366». Рубежи как выше. При полном покрытии окна `shortfall_date` и `deficit_kopecks` равны `null`.
+- Ошибки 400 `BAD_REQUEST` или `VALIDATION_ERROR`, 401 без действующей сессии, 404 для чужой или отсутствующей цели, 409 `GOAL_ARCHIVED` или `NEGATIVE_GOAL_BALANCE`.
+
+## Игровой режим
+
+[Игровые настройки и испытания](../../openspec/changes/add-optional-challenges/specs/optional-challenges/spec.md) требуют Bearer-сессию интерфейса. Ответы содержат `Cache-Control: no-store`.
+
+- `GET /api/v1/play` возвращает 200 `{version,financial_version,today,available,enabled,boss_goal_id,badges,challenges}`. Версии — строки, `available` содержит флаги `achievements,boss,challenges`, `enabled` — выбор профиля, `boss_goal_id` — UUID или `null`. Награды содержат `{kind,goal_id,earned_at}`. У испытаний всегда есть `{kind,goal_id}`, при показе результата — `status` и поля по виду испытания. Для `save` это `deadline` и `target_kopecks` (строка копеек), для `runway` — `initial_days,extra_days,current_days` (целые дни, `current_days` может быть `null`). При частичной недоступности возможны флаги `finance_unavailable` и `badge_error`.
+- `POST /api/v1/play` принимает строго `{command_id,action,expected_version}` (UUID команды, действие и `version` из GET). Для `enable`, `disable`, `stop_boss`, `stop_save`, `stop_runway` этого достаточно. Для `boss`, `save` и `runway` добавь `goal_id` (UUID) и `expected_financial_version` из `financial_version`.
+- Для `boss` и `save` передай также `expected_target_sequence` — десятичную строку `sequence` из `/savings/progress`. Для `save` нужен `deadline` (`YYYY-MM-DD`, сегодня или позже по Москве). Для `runway` нужно целое `extra_days` от 1 до `366 − initial_days`. На профиль допускается по одному активному `save` и `runway`.
+- Ответ 200 `{command_id,version}`. При потере ответа повтори то же тело в том же профиле. Сервер возвращает исходную квитанцию до проверки версий. Другие параметры с тем же ключом дают 409 `COMMAND_ID_REUSED`. После успеха перечитай состояние.
+- Ошибки 400, 401 и 404 как у расчётов. Конфликты 409 включают `STALE_VERSION`, `PLAY_UNAVAILABLE`, `GOAL_ARCHIVED`, `TARGET_REQUIRED`, `CHALLENGE_ACTIVE` и `RUNWAY_UNAVAILABLE`.
