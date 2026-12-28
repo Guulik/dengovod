@@ -31,7 +31,7 @@ type Request = {
 const messages: Record<string, string> = {
   GOAL_NAME_TAKEN: 'Название занято. Выберите другое или восстановите цель из архива.',
   GOAL_ARCHIVED: 'Цель уже в архиве. Проверьте выбор.',
-  GOAL_NOT_EMPTY: 'Чтобы отправить цель в архив, доведите остаток до нуля.',
+  GOAL_NOT_EMPTY: 'Для архива нужен нулевой остаток. Если уже показано 0 ₽, в истории цели могут быть операции позже текущего времени. Проверьте время и обновите данные.',
   GOAL_HAS_PLANS: 'У цели остались запланированные расходы.',
   STALE_VERSION: 'Данные изменились. Проверьте новые суммы и подтвердите действие заново.',
   CALCULATION_OVERFLOW: 'Сумма выходит за допустимый диапазон. Изменения не сохранены.',
@@ -105,7 +105,7 @@ export function hasOpenDraft() {
 
 export function selectDay(date: string | null) {
   const ui = useUIStore.getState()
-  if (date !== ui.selectedDate && document.querySelector('[data-day-draft]:enabled')
+  if (date !== ui.selectedDate && document.querySelector('[data-day-draft]')
     && !window.confirm('Закрыть день и отказаться от ввода? Отправленные операции не отменятся.')) return false
   ui.setSelectedDate(date)
   return true

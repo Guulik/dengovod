@@ -126,6 +126,39 @@ describe('calendar remains available during financial loading', () => {
     expect(confirm).toHaveBeenCalledTimes(3)
   })
 
+  it('keeps the exact retry across attempted navigation with no edits and with disabled fields', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-11-15T10:00:00Z'))
+    const date = '2026-11-15'
+    state.calendar.data = { summary: null, days: [{ date, day_cost: occurrenceFixture.amount, events: [occurrenceFixture] }] }
+    const response = deferred<Response>()
+    const request = vi.fn().mockReturnValueOnce(response.promise).mockResolvedValueOnce(Response.json(receipt))
+    const discard = vi.fn(() => false)
+    vi.stubGlobal('confirm', discard)
+    vi.stubGlobal('fetch', request)
+    const view = showDashboard()
+    const navigate = (day: string) => fireEvent.click(view.container.querySelector(`td[data-date="${day}"] button`)!)
+    navigate(date)
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить исполнение' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить факт' }))
+    await waitFor(() => expect(screen.getByLabelText(/Фактические дата/)).toBeDisabled())
+    navigate('2026-11-16')
+    expect(discard).toHaveBeenCalledOnce()
+    expect(useUIStore.getState().selectedDate).toBe(date)
+    await act(async () => response.reject(new TypeError('Lost receipt')))
+    const repeat = await screen.findByRole('button', { name: 'Повторить подтверждение' })
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
+    navigate('2026-11-16')
+    expect(discard).toHaveBeenCalledTimes(3)
+    expect(useUIStore.getState().selectedDate).toBe(date)
+    fireEvent.click(repeat)
+    await waitFor(() => expect(screen.queryByLabelText(/Фактические дата/)).toBeNull())
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][1].body).toBe(request.mock.calls[0][1].body)
+    navigate('2026-11-16')
+    expect(discard).toHaveBeenCalledTimes(3)
+    expect(useUIStore.getState().selectedDate).toBe('2026-11-16')
+  })
+
   it('preserves confirmation inputs when a refresh removes the scheduled operation from the day', () => {
     vi.useFakeTimers().setSystemTime(new Date('2026-11-15T10:00:00Z'))
     const money = occurrenceFixture.amount
@@ -148,6 +181,7 @@ describe('calendar remains available during financial loading', () => {
     const fetchMock = vi.fn().mockReturnValue(response.promise)
     if (scenario === 'retry unconfirm') fetchMock.mockRejectedValueOnce(new TypeError('Response lost'))
     vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('confirm', () => true) // explicitly abandon the in-flight command before navigating
     const first = '2026-11-10'
     const second = '2026-11-11'
     const unconfirm = scenario.includes('unconfirm')

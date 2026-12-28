@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { queryKeys, useCategories, useSession } from '../../api/hooks'
-import type { useForecastForPlan, SavingsGoal, SavingsPlan } from '../../api/savings'
+import { isPlanForecastOverflow, type useForecastForPlan, type SavingsGoal, type SavingsPlan } from '../../api/savings'
 import { Button } from '../../components/ui'
 import { formatDate } from '../../lib/dates'
 import { formatMoney } from '../../lib/money'
@@ -29,7 +29,7 @@ export function PlanForecast({ forecast, goal, draft, date }: {
         {!required && <p>Необязательный расход изменит остаток только после оплаты.</p>}
         {deficit && <p className="font-semibold text-amber-900">К дате платежа не хватает {formatMoney({ ...data.forecast, amount: -data.forecast.amount })} в цели «{goal.name}». Свободные деньги автоматически не спишутся.</p>}
         {forecast.isLoading && <p>Получаем прогноз…</p>}
-        {forecast.error && <p>Прогноз недоступен. <Button type="button" variant="secondary" onClick={() => void client.invalidateQueries({ queryKey: queryKeys.session(session.sessionId) })}>Обновить данные</Button></p>}
+        {forecast.error && <p>Прогноз недоступен. {isPlanForecastOverflow(forecast.error) && 'Сумма выходит за пределы расчёта. '}<Button type="button" variant="secondary" onClick={() => void client.invalidateQueries({ queryKey: queryKeys.session(session.sessionId) })}>Обновить данные</Button></p>}
       </div>
       {deficit && <details>
         <summary className="cursor-pointer py-2 font-semibold text-teal-800">Какие платежи учтены</summary>

@@ -10,6 +10,7 @@ import { isCurrentSession } from '../../api/session'
 import { useDraftGuard, useSavingsCommand } from '../savings/useSavingsCommand'
 import { CommandFeedback } from '../savings/CommandFeedback'
 import { FreeBalance } from './FreeBalance'
+import { confirmClose } from './confirmClose'
 import { freeAmount } from './freeAmount'
 import type { HorizonPolicy } from '../../lib/horizon'
 import { errorMessage } from '../../api/client'
@@ -55,10 +56,7 @@ function Setup({ onClose }: { onClose?: () => void }) {
   const pending = isSubmitting || command.pending
   useDraftGuard(isDirty || command.locked)
   const close = () => {
-    if (command.repeat) {
-      if (!window.confirm('Результат неизвестен. Закрыть без повтора и сверить остатки?')) return
-      void command.refresh()
-    }
+    if (!confirmClose(isDirty, command)) return
     onClose?.()
   }
 

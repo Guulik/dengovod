@@ -34,6 +34,7 @@ function SessionScreen() {
 const show = () => render(<QueryClientProvider client={client}><SessionScreen /></QueryClientProvider>)
 
 beforeEach(() => {
+  vi.stubGlobal('confirm', vi.fn(() => true))
   vi.useFakeTimers().setSystemTime(new Date('2026-11-30T20:59:59.000Z'))
   useAuthStore.getState().setAuth('A', userA)
   useUIStore.getState().setBalanceOpen(true)
@@ -50,6 +51,39 @@ afterEach(() => {
 })
 
 describe('balance reconciliation draft', () => {
+  it.each([true, false])('asks before discarding a changed field on Escape, close or cancel (initial setup: %s)', async initial => {
+    const close = vi.fn()
+    client.setQueryData(queryKeys.savings(currentSession().sessionId), balanceData(10000))
+    if (initial) render(<QueryClientProvider client={client}><OnboardingModal open onClose={close} /></QueryClientProvider>)
+    else show()
+    const field = initial ? screen.getByRole('textbox', { name: /Базовая стоимость/ }) : input()
+    fireEvent.change(field, { target: { value: '456,78' } })
+    await tick()
+    const confirm = vi.mocked(window.confirm).mockReturnValueOnce(false).mockReturnValueOnce(false)
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(field).toHaveValue('456,78')
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(field).toHaveValue('456,78')
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: initial ? /Позже/ : 'Отмена' }))
+    expect(confirm).toHaveBeenCalledTimes(3)
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('несохранённые изменения'))
+    if (initial) expect(close).toHaveBeenCalledOnce()
+    else expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('closes without asking if the original balance was restored', () => {
+    client.setQueryData(queryKeys.savings(currentSession().sessionId), balanceData(10000))
+    show()
+    fireEvent.change(input(), { target: { value: '50' } })
+    fireEvent.change(input(), { target: { value: '100' } })
+    fireEvent.keyDown(input(), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(window.confirm).not.toHaveBeenCalled()
+  })
+
+
   it.each(['focus', 'midnight'])('preserves entered money during a real %s refetch and initializes a reopened modal from the latest balance', async (trigger) => {
     let reads = 0
     const latestAmount = trigger === 'focus' ? 2000000 : 1860000
@@ -143,7 +177,10 @@ describe('balance reconciliation draft', () => {
 
 
 describe('free-only reconciliation', () => {
-  it.each([true, false])('previews the total and sends only free money with the latest version (initial setup: %s)', async initial => {
+  it.each([
+    { initial: true, abandon: false }, { initial: false, abandon: false },
+    { initial: true, abandon: true }, { initial: false, abandon: true },
+  ])('sends only free money and asks once after a lost response (initial setup: $initial, discard: $abandon)', async ({ initial, abandon }) => {
     vi.useRealTimers()
     const state = {
       ...balanceData(5000000), version: 'v1', in_goals: { amount: 3000000, currency: 'RUB' },
@@ -179,11 +216,19 @@ describe('free-only reconciliation', () => {
     expect(screen.getByText(/Всего денег после сверки/)).toHaveTextContent('100 000 ₽')
     fireEvent.click(screen.getByRole('button', { name: initial ? 'Начать планировать' : 'Сохранить' }))
     const retry = await screen.findByRole('button', { name: 'Повторить действие' })
-    expect(field).toHaveValue('70000')
     expect(JSON.parse(writes[0])).toEqual({ amount: 7000000, expected_version: initial ? 'v2' : 'v1', command_id: expect.any(String) })
-    fireEvent.click(retry)
+    const confirm = vi.mocked(window.confirm).mockReturnValueOnce(abandon)
+    fireEvent.keyDown(retry, { key: 'Escape' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('Результат неизвестен. Закрыть без повтора и сверить остатки?')
+    if (!abandon) {
+      expect(close).not.toHaveBeenCalled()
+      expect(retry).toBeVisible()
+      expect(field).toHaveValue('70000')
+      fireEvent.click(retry)
+    }
     await waitFor(() => initial ? expect(close).toHaveBeenCalledOnce() : expect(screen.queryByRole('dialog')).toBeNull())
-    expect(writes).toEqual([writes[0], writes[0]])
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(writes).toEqual(abandon ? [writes[0]] : [writes[0], writes[0]])
     expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/settings'))).toHaveLength(initial ? 1 : 0)
   })
 
