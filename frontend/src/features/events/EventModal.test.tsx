@@ -16,6 +16,9 @@ beforeEach(() => {
   useAuthStore.getState().setAuth('token-A', userA)
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } })
   stop = installSessionIsolation(client)
+  client.setQueryDefaults(queryKeys.savings(currentSession().sessionId), { staleTime: 'static' })
+  client.setQueryDefaults(queryKeys.categories(currentSession().sessionId), { staleTime: 'static' })
+  client.setQueryData(queryKeys.savings(currentSession().sessionId), { goals: [], in_goals: occurrenceFixture.amount })
   client.setQueryData(queryKeys.categories(currentSession().sessionId), { categories: [{ id: occurrenceFixture.event_id, name: 'Зарплата', kind: 'INCOME', is_default: true, system_code: 'SALARY' }] })
   client.setQueryData(queryKeys.productionCalendarYears(currentSession().sessionId), { available_years: [2024, 2025, 2026] })
   client.setQueryData(queryKeys.productionCalendar(currentSession().sessionId, 2026), productionCalendarFixture(2026))
@@ -108,8 +111,8 @@ describe('single operation editor', () => {
     const posts = fetchMock.mock.calls.filter(([, init]) => init.method === 'POST')
     expect(posts).toHaveLength(1)
     expect(JSON.parse(posts[0][1].body)).toEqual({
-      command_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
-      plan: { date, kind: 'EXPENSE', necessity: 'OPTIONAL', category_id: null, amount: { amount: 1, currency: 'RUB' }, comment: '' },
+      funding_aware: true, command_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      plan: { goal_id: null, date, kind: 'EXPENSE', necessity: 'OPTIONAL', category_id: null, amount: { amount: 1, currency: 'RUB' }, comment: '' },
     })
   })
 
@@ -166,7 +169,8 @@ describe('single operation editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Повторить сохранение' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(fetchMock.mock.calls[1][1].body).toBe(first[1].body)
-    expect(useUIStore.getState().selectedDate).toBe(scenario === 'save after midnight' ? '2026-12-01' : '2026-11-30')
+    expect(useUIStore.getState().selectedDate).toBe('2026-11-30')
+    expect(useUIStore.getState().notice).toContain('Исходная команда принята')
   })
 
   it('keeps the payment date and manual edits independent from the salary calculation', async () => {
@@ -216,7 +220,7 @@ describe('single operation editor', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/v1/operations/create', '/api/v1/operations/create'])
     expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body)
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).fact).toEqual({ counts_toward_day_budget: true, effective_at: expect.any(String) })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).fact).toEqual({ goal_id: null, counts_toward_day_budget: true, effective_at: expect.any(String) })
   })
 
   it('keeps the selected transport category as late options replace the placeholder and on save', async () => {
@@ -310,8 +314,8 @@ describe('single operation editor', () => {
     expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/operations/edit')
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-      command_id: expect.any(String), operation_id: selected.operation_id, expected_version: '17',
-      plan: { amount: { amount: 160001, currency: 'RUB' }, date: '2026-11-19', comment: 'Зарплата', category_id: null, kind: 'INCOME', necessity: 'REQUIRED' },
+      funding_aware: true, command_id: expect.any(String), operation_id: selected.operation_id, expected_version: '17',
+      plan: { goal_id: null, amount: { amount: 160001, currency: 'RUB' }, date: '2026-11-19', comment: 'Зарплата', category_id: null, kind: 'INCOME', necessity: 'REQUIRED' },
     })
   })
 

@@ -37,6 +37,8 @@ export const occurrenceSchema = z.object({
   counts_toward_day_budget: z.boolean(),
   series_deleted: z.boolean(),
   plan_available: z.boolean(),
+  planned_goal_id: z.uuid().nullable(),
+  funded_goal_id: z.uuid().nullable(),
   kind: z.enum(['INCOME', 'EXPENSE']),
   necessity: z.enum(['REQUIRED', 'OPTIONAL']),
   amount: moneySchema,

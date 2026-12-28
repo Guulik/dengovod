@@ -6,6 +6,7 @@ const eventId = '33333333-3333-4333-8333-333333333333'
 export const occurrenceFixture: Occurrence = {
   operation_id: `${eventId}:2026-11-15`, scheduled_date: '2026-11-15', version: '17',
   event_id: eventId, occurrence_date: '2026-11-15', status: 'PLANNED', effective_at: null,
+  planned_goal_id: null, funded_goal_id: null,
   counts_toward_day_budget: false, series_deleted: false, plan_available: true, kind: 'INCOME', necessity: 'REQUIRED',
   amount: { amount: 870000, currency: 'RUB' }, category_id: null, comment: 'Зарплата',
 }
