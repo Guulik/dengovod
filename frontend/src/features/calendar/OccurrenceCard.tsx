@@ -61,14 +61,14 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const source = activeSource(state, goalId)
   const showForecast = item.status === 'PLANNED' && !draft && !!planned && state?.revision === item.version
   const forecast = useForecastForPlan(state, planned, showForecast ? item : null)
-  const categories = useCategories(!!item.category_id && (expense || !item.comment.trim()))
+  const categories = useCategories(!!item.category_id && (linked || !item.comment.trim()))
   const category = categories.data?.categories.find(category => category.id === item.category_id)
   const title = expense ? item.comment.trim() || category?.name || 'Расход без описания' : eventTitle(item, categories.data?.categories)
   const description = `${title}, ${formatMoney(item.amount)}`
   const future = item.scheduled_date > today()
   const unavailable = !item.plan_available
   const error = validationError || message
-  useEffect(() => { if (error) alert.current?.focus() }, [error])
+  useEffect(() => { if (error && !document.querySelector('[aria-modal="true"]')) alert.current?.focus() }, [error])
   useEffect(() => { if (confirming) fields.current?.querySelector('input')?.focus() }, [confirming])
 
   const change = async (command: OperationCommand) => {

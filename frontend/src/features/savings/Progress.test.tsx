@@ -39,6 +39,7 @@ it('retries the exact target change without touching the financial journal', asy
     .mockResolvedValueOnce(snap({ ...row, sequence: '2', target_kopecks: '25', remaining_kopecks: '0', reached: true, percent: 100 }))
   await click('Повторить команду')
   expect(await screen.findByText('Цель достигнута')).toBeVisible()
+  expect(screen.getByText(/Осталось накопить/)).toHaveTextContent('0 ₽')
   expect(fetchMock.mock.calls[2][1]?.body).toBe(first)
   expect(fetchMock.mock.calls.every(([url]) => url === '/api/v1/savings/progress')).toBe(true)
 })

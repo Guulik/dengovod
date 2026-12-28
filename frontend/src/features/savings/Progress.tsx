@@ -7,6 +7,7 @@ import { isCurrentSession } from '../../api/session'
 import type { SavingsGoal } from '../../api/savings'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
 import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
+import { useDraftGuard } from './useSavingsCommand'
 import { commandId } from '../events/useOperationCommand'
 
 const path = '/savings/progress'
@@ -46,6 +47,7 @@ function TargetEditor({ goal, version }: Props) {
   const row = !progress.error && progress.data?.version === version
     ? progress.data.goals.find(item => item.goal_id === goal.id) : undefined
   const [draft, setDraft] = useState<Draft>()
+  useDraftGuard(!!draft)
   const [retry, setRetry] = useState<Change>()
   const [issue, setIssue] = useState('')
   const [sending, setSending] = useState(false)
@@ -104,7 +106,8 @@ function TargetEditor({ goal, version }: Props) {
         className="h-2 overflow-hidden rounded-full bg-stone-200">
         <div className="h-full rounded-full bg-teal-700" style={{ width: `${row.percent}%` }} />
       </div>
-      <p className="font-semibold text-teal-800">{row.reached ? 'Цель достигнута' : 'Осталось накопить ' + money(row.remaining_kopecks!)}</p>
+      {row.reached && <p className="font-semibold text-teal-800">Цель достигнута</p>}
+      {row.remaining_kopecks !== null && <p className="font-semibold text-teal-800">Осталось накопить {money(row.remaining_kopecks)}</p>}
     </div>}
     {!row && (progress.isFetching ? <p>Обновляем прогресс…</p> :
       <Button variant="secondary" type="button" onClick={() => void refresh()}>Обновить данные цели</Button>)}
