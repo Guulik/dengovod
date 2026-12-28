@@ -104,7 +104,7 @@ func (e *assistantRun) command(ctx context.Context, name string, args ...string)
 	return cmd
 }
 
-func (e *assistantRun) start(enabled bool) func() {
+func (e *assistantRun) start(enabled bool, extraEnv ...string) func() {
 	t := e.t
 	t.Helper()
 	listen := func() net.Listener {
@@ -121,6 +121,7 @@ func (e *assistantRun) start(enabled bool) func() {
 	e.ui, e.api = ui.Addr().String(), api.Addr().String()
 	cmd := e.command(t.Context(), "server")
 	cmd.Env = append(cmd.Env, "HTTP_ADDR="+e.ui)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	if enabled {
 		cmd.Env = append(cmd.Env, "ASSISTANT_ADDR="+e.api)
 	}

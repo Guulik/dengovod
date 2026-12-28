@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/repository/sqlite"
+	"github.com/alshatilov/dengovod/backend/internal/rules"
 	"github.com/alshatilov/dengovod/backend/internal/service"
 	httptransport "github.com/alshatilov/dengovod/backend/internal/transport/http"
 )
@@ -42,8 +43,9 @@ func run(ctx context.Context, addr, financePath string) error {
 		return errors.New("cannot open or migrate financial database")
 	}
 	defer store.Close()
+	app := service.New(store, service.WithRules(rules.New(os.Getenv("DENGOVOD_RULES_FILE"))))
 	server := &http.Server{
-		Handler:           httptransport.NewRouter(service.New(store)),
+		Handler:           httptransport.NewRouter(app),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("dengovod backend listening on %s", ui.Addr())

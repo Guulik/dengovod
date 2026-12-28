@@ -9,16 +9,22 @@ import (
 	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 	"github.com/alshatilov/dengovod/backend/internal/domain/repository"
 	"github.com/alshatilov/dengovod/backend/internal/productioncalendar"
+	"github.com/alshatilov/dengovod/backend/internal/rules"
 	"github.com/google/uuid"
 )
 
 type App struct {
+	rules     *rules.Source
 	store     repository.Store
 	Now       func() time.Time
 	calendars productioncalendar.Provider
 }
 
 type Option func(*App)
+
+func WithRules(source *rules.Source) Option {
+	return func(app *App) { app.rules = source }
+}
 
 func WithProductionCalendar(provider productioncalendar.Provider) Option {
 	return func(app *App) { app.calendars = provider }
