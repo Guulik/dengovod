@@ -52,11 +52,12 @@ type Settings struct {
 
 type State struct {
 	Settings
-	FinancialVersion string
-	Today            domain.CalendarDate
-	Badges           []achievements.Badge
-	BadgeError       bool
-	Challenges       []Challenge
+	FinancialVersion   string
+	FinanceUnavailable bool
+	Today              domain.CalendarDate
+	Badges             []achievements.Badge
+	BadgeError         bool
+	Challenges         []Challenge
 }
 
 type Challenge struct {

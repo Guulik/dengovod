@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/alshatilov/dengovod/backend/internal/repository/sqlite"
 	"github.com/alshatilov/dengovod/backend/internal/rules"
 	"github.com/alshatilov/dengovod/backend/internal/service"
@@ -209,5 +210,84 @@ func TestPlayStrictAuthAndIsolation(t *testing.T) {
 	call("POST", b.token, string(data), 404)
 	if !reflect.DeepEqual(state, get()) {
 		t.Fatal("invalid command changed settings")
+	}
+}
+
+func TestPlayOptOutDuringBalanceOverflow(t *testing.T) {
+	base := newOperationDaysAPI(t)
+	api := savingsAPI{base, base.login("overflow")}
+	api.settings(api.token, domain.MaxMoney, "END_OF_MONTH", "")
+	api.command("reconcile", savingsBody{"amount": 1}, 200)
+	goal := api.create("Резерв")
+	api.call("POST", "/savings/progress", api.token, savingsBody{
+		"command_id": uuid.NewString(), "goal_id": goal, "expected_sequence": "0", "target_kopecks": 1,
+	}, 200)
+	api.command("allocate", savingsBody{"lines": []savingsBody{{"goal_id": goal, "amount": 1}}}, 200)
+	finance := api.state()
+	get := func() savingsRow {
+		t.Helper()
+		return api.call("GET", "/play", api.token, nil, 200)
+	}
+	command := func(action string) savingsBody {
+		t.Helper()
+		c := savingsBody{"command_id": uuid.NewString(), "expected_version": businessField[string](t, get(), "version"), "action": action}
+		switch action {
+		case "save", "boss", "runway":
+			c["goal_id"], c["expected_financial_version"] = goal, businessField[string](t, finance, "version")
+			if action == "runway" {
+				c["extra_days"] = 1
+			} else {
+				c["expected_target_sequence"] = "1"
+			}
+			if action == "save" {
+				c["deadline"] = "2026-07-31"
+			}
+		}
+		return c
+	}
+	for _, action := range []string{"enable", "boss", "save"} {
+		api.call("POST", "/play", api.token, command(action), 200)
+	}
+	start := command("runway")
+	receipt := api.call("POST", "/play", api.token, start, 200)
+	before := get()
+	if len(businessField[[]savingsRow](t, before, "badges")) == 0 {
+		t.Fatal("expected a visible badge before overflow")
+	}
+
+	*api.now = api.now.Add(48 * time.Hour)
+	savingsError(t, api.call("GET", "/savings/state", api.token, nil, 409), "CALCULATION_OVERFLOW")
+	view := get()
+	if string(view["finance_unavailable"]) != "true" || string(view["financial_version"]) != `""` ||
+		string(view["version"]) != string(before["version"]) || string(view["badges"]) != "[]" ||
+		string(view["enabled"]) != "true" || businessField[string](t, view, "boss_goal_id") != goal {
+		t.Fatal("missing settings or misleading metrics during overflow")
+	}
+	rows := businessField[[]savingsRow](t, view, "challenges")
+	if len(rows) != 2 {
+		t.Fatal("both opt-outs must remain available")
+	}
+	for _, row := range rows {
+		if len(row) != 2 || row["kind"] == nil || businessField[string](t, row, "goal_id") != goal {
+			t.Fatal("expected only challenge identity")
+		}
+	}
+	if !reflect.DeepEqual(receipt, api.call("POST", "/play", api.token, start, 200)) {
+		t.Fatal("replay lost its receipt")
+	}
+	for _, action := range []string{"stop_boss", "stop_save", "stop_runway"} {
+		api.call("POST", "/play", api.token, command(action), 200)
+	}
+	for _, action := range []string{"boss", "save", "runway"} {
+		savingsError(t, api.call("POST", "/play", api.token, command(action), 409), "CALCULATION_OVERFLOW")
+	}
+	api.call("POST", "/play", api.token, command("disable"), 200)
+	after := get()
+	if string(after["enabled"]) != "false" || string(after["boss_goal_id"]) != "null" || string(after["challenges"]) != "[]" {
+		t.Fatal("could not clear settings during overflow")
+	}
+	*api.now = api.now.Add(-48 * time.Hour)
+	if !reflect.DeepEqual(finance, api.state()) {
+		t.Fatal("play opt-outs changed finances")
 	}
 }

@@ -22,7 +22,7 @@ func (h *handler) getPlay(w http.ResponseWriter, r *http.Request) {
 	challenges := make([]any, 0, len(state.Challenges))
 	for _, c := range state.Challenges {
 		row := map[string]any{"kind": c.Kind, "goal_id": c.GoalID}
-		if state.Enabled && flags.Challenges {
+		if state.Enabled && flags.Challenges && !state.FinanceUnavailable {
 			row["deadline"], row["target_kopecks"] = c.Deadline, progressAmount(c.Target)
 			row["initial_days"], row["extra_days"] = c.InitialDays, c.ExtraDays
 			row["current_days"], row["status"] = c.CurrentDays, c.Status
@@ -33,6 +33,9 @@ func (h *handler) getPlay(w http.ResponseWriter, r *http.Request) {
 		"version": state.Version, "financial_version": state.FinancialVersion, "today": state.Today.String(),
 		"available": flags, "enabled": state.Enabled, "boss_goal_id": state.BossGoalID,
 		"badges": badges, "challenges": challenges,
+	}
+	if state.FinanceUnavailable {
+		response["finance_unavailable"] = true
 	}
 	if state.BadgeError {
 		response["badge_error"] = true

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -193,5 +194,22 @@ func TestPlayGoalGuardAndBrokenBadgeHistory(t *testing.T) {
 	state, err = s.PlayState(ctx, u.ID, rules.Flags{}, clock)
 	if err != nil || state.BadgeError {
 		t.Fatal("read hidden badge history", err)
+	}
+}
+
+func TestPlayFallbackDoesNotHideCancellationOrSettingsFailure(t *testing.T) {
+	s, user := ledgerStore(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	flags := rules.Flags{Challenges: true}
+	if _, err := s.PlayState(ctx, user.ID, flags, func() time.Time {
+		cancel() // Settings read successfully, financial projection cancelled.
+		return ledgerNow
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context cancellation, got %v", err)
+	}
+	execSQL(t, s.db, "DROP TABLE play_settings")
+	if _, err := s.PlayState(t.Context(), user.ID, flags, func() time.Time { return ledgerNow }); err == nil {
+		t.Fatal("broken personal settings interpreted as a finance failure")
 	}
 }

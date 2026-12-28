@@ -50,10 +50,20 @@ func (s *Store) PlayState(ctx context.Context, owner uuid.UUID, flags rules.Flag
 	state.Today = domain.DateFromTime(now)
 	finance, err := playFinances(ctx, tx, owner, now)
 	if err != nil {
-		return state, err
+		if ctx.Err() != nil {
+			return state, ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, domain.ErrNotFound) {
+			return state, err
+		}
+		// Only reads can fall back to settings. New starts still require
+		// a valid financial snapshot under the write lock.
+		state.FinanceUnavailable = true
+	} else {
+		state.FinancialVersion = finance.Version
 	}
-	state.FinancialVersion = finance.Version
-	if state.Enabled && flags.Achievements {
+	showMetrics := state.Enabled && !state.FinanceUnavailable
+	if showMetrics && flags.Achievements {
 		state.Badges, err = earnedBadges(ctx, tx, owner)
 		if err != nil {
 			state.Badges = nil
@@ -66,7 +76,7 @@ func (s *Store) PlayState(ctx context.Context, owner uuid.UUID, flags rules.Flag
 		if err := rows.Scan(&c.Kind, &c.GoalID, &c.Deadline, &c.Target, &c.InitialDays, &c.ExtraDays); err != nil {
 			return err
 		}
-		if !state.Enabled || !flags.Challenges {
+		if !showMetrics || !flags.Challenges {
 			c = play.Challenge{Kind: c.Kind, GoalID: c.GoalID}
 		}
 		state.Challenges = append(state.Challenges, c)
@@ -75,7 +85,7 @@ func (s *Store) PlayState(ctx context.Context, owner uuid.UUID, flags rules.Flag
 	if err != nil {
 		return state, err
 	}
-	if state.Enabled && flags.Challenges {
+	if showMetrics && flags.Challenges {
 		for i := range state.Challenges {
 			c := &state.Challenges[i]
 			goal, found := finance.Goals[c.GoalID]
