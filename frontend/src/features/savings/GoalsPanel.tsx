@@ -57,6 +57,7 @@ export function GoalsPanel() {
 function SavingsContent() {
   const { data, error, refetch, isFetching } = useSavings()
   const [selection, setSelection] = useState<GoalAction>()
+  const [uncertain, setUncertain] = useState(false)
   const [notice, setNotice] = useState('')
   const [showArchive, setShowArchive] = useState(false)
   const active = data?.goals.filter(goal => !goal.archived_at) ?? []
@@ -69,44 +70,48 @@ function SavingsContent() {
   return (
     <section aria-label="Деньги и цели" className="mt-5 grid min-w-0 grid-cols-1 gap-3 rounded-3xl bg-[#fcfbf8] p-4 shadow-sm wrap-anywhere sm:p-5">
       {notice && <p role="status" className="rounded-xl bg-teal-50 p-3 text-sm text-teal-900">{notice}</p>}
+      {uncertain && <div role="alert" className="grid gap-2 rounded-xl bg-amber-50 p-3 text-sm">
+        <p>Результат пока неизвестен. Сверьте обновлённые суммы перед новой отправкой.</p>
+        <Button variant="secondary" disabled={!!error || isFetching} onClick={() => setUncertain(false)}>Суммы проверены</Button>
+      </div>}
       {error && <ErrorNotice>Не удалось получить остатки по целям. Показанные суммы могли измениться. <Button variant="secondary" onClick={() => void refetch()}>Повторить чтение</Button></ErrorNotice>}
       {!data && !error && <p role="status">Получаем баланс…</p>}
-      {data && <fieldset disabled={!!error || isFetching} className="min-w-0 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="flex items-center gap-2 text-lg font-bold"><WalletCards className="text-teal-800" size={20} />Деньги и цели</h2>
-            <div className="flex flex-wrap gap-2">
-              {data.free && <Button variant="ghost" onClick={() => useUIStore.getState().setBalanceOpen(true)}>Сверить свободные</Button>}
-              <Button variant="secondary" onClick={() => open({ action: 'create' })}><Plus size={16} />Создать цель</Button>
-              <Button onClick={() => open({ action: 'allocate' })} disabled={!data.free || data.free.amount <= 0}>
-                <ArrowDownToLine size={16} />Распределить деньги
-              </Button>
-            </div>
+      {data && <fieldset disabled={!!error || uncertain} className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-lg font-bold"><WalletCards className="text-teal-800" size={20} />Деньги и цели</h2>
+          <div className="flex flex-wrap gap-2">
+            {data.free && <Button variant="ghost" onClick={() => useUIStore.getState().setBalanceOpen(true)}>Сверить свободные</Button>}
+            <Button variant="secondary" onClick={() => open({ action: 'create' })}><Plus size={16} />Создать цель</Button>
+            <Button onClick={() => open({ action: 'allocate' })} disabled={!data.free || data.free.amount <= 0}>
+              <ArrowDownToLine size={16} />Распределить деньги
+            </Button>
           </div>
-          <dl className="grid gap-2 rounded-2xl bg-teal-50 px-4 py-3 text-sm text-teal-950 sm:grid-cols-3">
-            {([['Свободно сейчас', data.free], ['В целях', data.in_goals], ['Всего денег', data.total]] as const).map(([title, value]) =>
-              <div key={title} className="flex flex-wrap items-baseline justify-between gap-x-2 sm:block">
-                <dt>{title}</dt><dd className="text-lg font-bold tabular-nums"><SignedAmount value={value} /></dd>
-              </div>)}
-          </dl>
-          <p className="text-sm text-stone-600">{!data.free ? 'Для распределения сначала укажите свободный остаток.'
-            : data.free.amount <= 0 ? 'Для распределения нужен положительный свободный остаток.' : 'Будущая зарплата сюда не входит.'}</p>
-          {!!active.length && <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {active.map(goal => <GoalCard key={goal.id} state={data} goal={goal} open={open} />)}
-          </div>}
-          {!!archived.length && <>
-            <Button variant="ghost" aria-expanded={showArchive} className="justify-self-start" onClick={() => setShowArchive(!showArchive)}>Архив целей · {archived.length}</Button>
-            {showArchive && archived.map(goal => <div key={goal.id} className="flex flex-wrap items-center justify-between gap-2">
-              <span>{goalLabel(goal, data.goals)}</span>
-              <Button variant="secondary" onClick={() => open({ action: 'restore', id: goal.id })}>Восстановить цель</Button>
+        </div>
+        <dl className="grid gap-2 rounded-2xl bg-teal-50 px-4 py-3 text-sm text-teal-950 sm:grid-cols-3">
+          {([['Свободно сейчас', data.free], ['В целях', data.in_goals], ['Всего денег', data.total]] as const).map(([title, value]) =>
+            <div key={title} className="flex flex-wrap items-baseline justify-between gap-x-2 sm:block">
+              <dt>{title}</dt><dd className="text-lg font-bold tabular-nums"><SignedAmount value={value} /></dd>
             </div>)}
-          </>}
-        </fieldset>}
+        </dl>
+        <p className="text-sm text-stone-600">{!data.free ? 'Для распределения сначала укажите свободный остаток.'
+          : data.free.amount <= 0 ? 'Для распределения нужен положительный свободный остаток.' : 'Будущая зарплата сюда не входит.'}</p>
+        {!!active.length && <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {active.map(goal => <GoalCard key={goal.id} state={data} goal={goal} open={open} />)}
+        </div>}
+        {!!archived.length && <>
+          <Button variant="ghost" aria-expanded={showArchive} className="justify-self-start" onClick={() => setShowArchive(!showArchive)}>Архив целей · {archived.length}</Button>
+          {showArchive && archived.map(goal => <div key={goal.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span>{goalLabel(goal, data.goals)}</span>
+            <Button variant="secondary" onClick={() => open({ action: 'restore', id: goal.id })}>Восстановить цель</Button>
+          </div>)}
+        </>}
+      </fieldset>}
       {selection && data && <GoalDialog selection={selection} state={data} readFailed={!!error}
-        onUncertain={() => setNotice('Результат пока неизвестен. Сверьте обновлённые суммы перед новой отправкой.')}
+        onUncertain={() => setUncertain(true)}
         close={receipt => {
-        setSelection(undefined)
-        if (receipt) setNotice(`Действие принято · ${moscowDateTime(new Date(receipt.executed_at)).replace('T', ' ')} (Москва). Сверьте текущие суммы.`)
-      }} />}
+          setSelection(undefined)
+          if (receipt) setNotice(`Действие принято · ${moscowDateTime(new Date(receipt.executed_at)).replace('T', ' ')} (Москва). Сверьте текущие суммы.`)
+        }} />}
     </section>
   )
 }

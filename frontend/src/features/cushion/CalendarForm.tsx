@@ -28,6 +28,8 @@ export function CalendarForm({ financialDate, calendarVersion, dayCost, goals = 
   const { pending, result, error, run, reset } = useCalculation<CalendarEstimate>()
   const form = useRef<HTMLFormElement>(null)
   const original = useRef<CalendarEstimate | undefined>(undefined)
+  // Once the server rejects a source, further edits must not revive the old baseline.
+  useLayoutEffect(() => { if (error) original.current = undefined }, [error])
   const start = financialDate ?? today()
   const previousDate = useRef({ start, calendarVersion })
   const [notice, setNotice] = useState('')

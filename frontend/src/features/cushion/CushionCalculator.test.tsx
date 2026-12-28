@@ -366,3 +366,19 @@ it('uses exactly one goal, even with duplicate names, rejects a negative reserve
   expect(screen.queryByText(/На момент расчёта в цели/)).toBeNull()
   expect(screen.queryByLabelText(reserve)).toBeNull()
 })
+
+it('does not resurrect a previously valid goal after the server rejects the source', async () => {
+  const goal = { id: userA.id, name: 'Цель', balance: { amount: 1000000, currency: 'RUB' as const }, forecast: null, archived_at: null }
+  mounted.rerender(<StrictMode><CushionCalculator goals={[goal]} /></StrictMode>)
+  fill(/^Срок/, '7')
+  fill(/^Источник подушки/, goal.id)
+  await respond({ ...calendar, reserve_kopecks: '1000000' })
+  fireEvent.click(button('Что если'))
+  fill(/^Другая сумма/, '5000')
+  fetchMock.mockResolvedValueOnce(Response.json({ error: { code: 'NEGATIVE_GOAL_BALANCE', message: 'negative' } }, { status: 409 }))
+  await act(async () => { fireEvent.click(calculate()) })
+  expect(screen.getByRole('alert')).toHaveTextContent(/Проверьте/)
+  fireEvent.click(button('Сбросить сценарий'))
+  expect(status()).toBeEmptyDOMElement()
+  expect(screen.queryByText(/На момент расчёта в цели/)).toBeNull()
+})
