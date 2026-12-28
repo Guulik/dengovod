@@ -135,7 +135,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   }
 
   return (
-    <article ref={card} tabIndex={-1} aria-label={description}
+    <article ref={card} tabIndex={-1} aria-label={description} data-day-draft={pending || retry ? '' : undefined}
       onKeyDown={event => {
         if (event.key === 'Escape' && (confirming || retry)) {
           event.stopPropagation()
@@ -173,7 +173,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
           }} />
         </>}
         <FactFields effectiveTime={effectiveTime} onTimeChange={setEffectiveTime} expense={expense && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />
-        {expense && state && (!goalId || source) &&
+        {!pending && !retry && expense && state && (!goalId || source) &&
           <PurchaseSummary state={state} amount={item.amount.amount} source={source} planned={planned} effectiveTime={effectiveTime} />}
       </fieldset>}
       {error && <div tabIndex={-1} ref={alert}><ErrorNotice>{error} {retry && 'Результат неизвестен. Повтор отправит те же данные.'}</ErrorNotice></div>}

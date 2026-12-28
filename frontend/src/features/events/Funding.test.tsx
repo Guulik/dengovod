@@ -421,3 +421,47 @@ it('refreshes a conflicting preview before saving and keeps the draft', async ()
   expect(screen.getByLabelText('Сумма, ₽')).toHaveValue('100')
   expect(previews.at(-1)).toMatchObject({ expected_version: 'state:18' })
 })
+
+it.each(['confirm', 'create'])('never subtracts the payment twice when a new snapshot precedes a lost %s response', async action => {
+  const response = deferred<Response>()
+  post = () => response.promise
+  state = { ...snapshot, goals: [{ ...reserve, balance: money(100000) }], in_goals: money(100000), total: money(10100000) }
+  if (action === 'create') {
+    useUIStore.getState().openEvent(null, reserve.id)
+    show()
+    input('Сумма, ₽', '600')
+  } else {
+    show({ ...expense, planned_goal_id: reserve.id, amount: money(60000) })
+    fireEvent.click(button(/^Подтвердить исполнение/))
+  }
+  expect(screen.getByText(/^В цели «Резерв»/)).toHaveTextContent('1 000 ₽ → 400 ₽')
+  fireEvent.click(button(action === 'create' ? 'Сохранить' : 'Подтвердить факт'))
+  await command(action)
+  state = { ...state, version: 'state:18', revision: '18', goals: [{ ...reserve, balance: money(40000) }], in_goals: money(40000), total: money(10040000) }
+  await act(async () => client.setQueryData(queryKeys.savings(currentSession().sessionId), state))
+  await screen.findByRole('option', { name: /Резерв · 400/ })
+  expect(screen.queryByText(/^После покупки на/)).toBeNull()
+  await act(async () => response.reject(new TypeError('Lost receipt')))
+  const repeat = await screen.findByRole('button', { name: action === 'create' ? 'Повторить сохранение' : 'Повторить подтверждение' })
+  expect(screen.queryByText(/^В цели «Резерв»/)).toBeNull()
+  post = async () => Response.json(receipt)
+  fireEvent.click(repeat)
+  await waitFor(() => expect(commands).toHaveLength(2))
+  expect(commands[1]).toEqual(commands[0])
+})
+
+it('allows correcting a separate optional plan even when the goal forecast is below the supported limit', async () => {
+  state = { ...snapshot, goals: [{ ...vacation, balance: money(-1), forecast: null }], plans: [{ ...previous, amount: money(Number.MAX_SAFE_INTEGER) }] }
+  preview = async () => Response.json({ error: { code: 'CALCULATION_OVERFLOW', message: 'overflow' } }, { status: 409 })
+  useUIStore.getState().openEvent({ ...expense, necessity: 'OPTIONAL' })
+  show()
+  await screen.findByText(/Сумма выходит за пределы расчёта/)
+  expect(screen.queryByText(/Прогноз на/)).toBeNull()
+  input('Комментарий', 'Другая поездка')
+  expect(button('Сохранить')).toBeEnabled()
+  fireEvent.click(button('Сохранить'))
+  expect(await command('edit')).toMatchObject({
+    operation_id: expense.operation_id, expected_version: expense.version,
+    plan: { goal_id: vacation.id, comment: 'Другая поездка', necessity: 'OPTIONAL' },
+  })
+})

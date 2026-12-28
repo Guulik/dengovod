@@ -8,7 +8,7 @@ import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { queryKeys, useCategories, type OperationCommand, type OperationPlan } from '../../api/hooks'
 import { useDraftGuard } from '../savings/useSavingsCommand'
-import { useSavings, activeSource, useForecastForPlan } from '../../api/savings'
+import { useSavings, activeSource, isPlanForecastOverflow, useForecastForPlan } from '../../api/savings'
 import { FundingSelect, PurchaseSummary } from './Funding'
 import { PlanForecast } from './PlanForecast'
 import type { Occurrence } from '../../api/schemas'
@@ -82,12 +82,16 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
   const source = activeSource(state, selectedGoalId)
   const amount = parseRubles(watch('amount'))
   const purchase = !existing && asFact && !future
-  const draft = !purchase && source && amount > 0 && schema.shape.date.safeParse(date).success ? {
+  // Updated balances may already include an operation whose receipt is still missing.
+  const showEffects = !pending && !retry
+  const draft = showEffects && !purchase && source && amount > 0 && schema.shape.date.safeParse(date).success ? {
     scheduled_date: date, amount: { amount, currency: 'RUB' as const }, necessity: watch('necessity'),
     operation_id: existing?.operation_id, category_id: categoryId || null, comment: watch('comment'),
   } : null
   const preview = useForecastForPlan(state, source, draft)
-  const waitingForSource = Boolean(selectedGoalId && (!source || savings.isFetching || (draft && (preview.isFetching || preview.isLoading || !!preview.error))))
+  // An unrepresentable projection must not prevent repairing an existing plan.
+  const blockedPreview = preview.error && !(existing && isPlanForecastOverflow(preview.error))
+  const waitingForSource = Boolean(selectedGoalId && (!source || savings.isFetching || (draft && (preview.isFetching || blockedPreview))))
   const categories = categoryQuery.data?.categories.filter((category) => category.kind === kind) ?? []
   const category = categories.find(item => item.id === categoryId)
   const unavailable = Boolean(categoryId && categoryQuery.data && !category)
@@ -213,7 +217,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
             {!future && asFact && <FactFields effectiveTime={effectiveTime} onTimeChange={setEffectiveTime} expense={kind === 'EXPENSE' && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />}
           </div>}
           {draft && source && state && <PlanForecast forecast={preview} goal={source} draft={draft} date={state.financial_date} />}
-          {purchase && state && amount > 0 && kind === 'EXPENSE' && (!selectedGoalId || source) &&
+          {showEffects && purchase && state && amount > 0 && kind === 'EXPENSE' && (!selectedGoalId || source) &&
             <PurchaseSummary state={state} source={source} amount={amount} effectiveTime={effectiveTime} />}
         </fieldset>
         {error && <div ref={alert} tabIndex={-1}><ErrorNotice>{error} {retry && 'Результат неизвестен. Повтор отправит те же данные.'}</ErrorNotice></div>}

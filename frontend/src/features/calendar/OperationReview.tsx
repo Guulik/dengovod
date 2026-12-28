@@ -118,7 +118,7 @@ export function OperationReview({ snapshot, onClose, onResolved }: {
 
   return (
     <Modal open title={reviewTitles[action]} onClose={pending ? undefined : onClose}>
-      <div ref={panel} className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere text-stone-700">
+      <div ref={panel} data-day-draft={pending || retry ? '' : undefined} className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere text-stone-700">
         <p className="font-bold">{title} · {operation.kind === 'EXPENSE' ? 'Расход' : 'Доход'} {amount} · {formatDate(date)}</p>
         {operation.kind === 'EXPENSE' && <p>Источник {fact ? 'оплаты' : 'плана'} · {(fact ? paymentName : planName) ?? 'Свободные деньги'}</p>}
         {fact ? <>

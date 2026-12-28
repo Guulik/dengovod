@@ -8,6 +8,7 @@ import { useUIStore } from '../../stores/uiStore'
 import { CommandFeedback } from '../savings/CommandFeedback'
 import { useDraftGuard, useSavingsCommand } from '../savings/useSavingsCommand'
 import { FreeBalance } from './FreeBalance'
+import { confirmClose } from './confirmClose'
 import { freeAmount } from './freeAmount'
 
 type Props = { anchor?: { amount: Money; anchored_at: string } }
@@ -22,16 +23,15 @@ function Reconcile({ anchor, savings }: Props & { savings: ReturnType<typeof use
   const { data, error, refetch } = savings
   const command = useSavingsCommand()
   const [draft, setDraft] = useState<{ value: string; version?: string }>()
-  const input = draft?.value ?? (data?.free ? kopecksToInput(data.free.amount) : '')
+  const current = data?.free ? kopecksToInput(data.free.amount) : ''
+  const input = draft?.value ?? current
+  const dirty = input !== current
   const parsed = freeAmount(input, data)
   const stale = !!draft?.version && draft.version !== data?.version
-  useDraftGuard(!!draft || command.locked)
+  useDraftGuard(dirty || command.locked)
   const close = () => useUIStore.getState().setBalanceOpen(false)
   const cancel = () => {
-    if (command.repeat) {
-      if (!window.confirm('Результат неизвестен. Закрыть без повтора и сверить остатки?')) return
-      void command.refresh()
-    }
+    if (!confirmClose(dirty, command)) return
     close()
   }
 

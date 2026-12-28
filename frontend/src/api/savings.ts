@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
-import { apiRequest } from './client'
+import { ApiError, apiRequest } from './client'
 import { queryKeys, useSession } from './hooks'
 import { moneySchema } from './schemas'
 
@@ -69,6 +69,10 @@ function usePlanPreview(input: Preview | null) {
 
 export function activeSource(state: SavingsState | undefined, id: string | null) {
   return state?.goals.find(goal => goal.id === id && !goal.archived_at)
+}
+
+export function isPlanForecastOverflow(error: unknown) {
+  return error instanceof ApiError && error.code === 'CALCULATION_OVERFLOW'
 }
 
 export function useForecastForPlan(state: SavingsState | undefined, goal: SavingsGoal | undefined, draft: (Pick<SavingsPlan, 'scheduled_date' | 'necessity' | 'amount'> & { operation_id?: string }) | null) {
