@@ -61,6 +61,7 @@ func NewRouter(app *service.App) http.Handler {
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/auth/login", h.login)
 		r.With(noStore, h.auth).Post("/calculators/cushion", calculateCushion)
+		r.With(noStore, h.auth).Post("/calculators/cushion/calendar", h.calculateCalendarCushion)
 		r.Group(func(r chi.Router) {
 			r.Use(h.auth)
 			r.Get("/settings", h.getSettings)

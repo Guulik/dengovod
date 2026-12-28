@@ -1,0 +1,237 @@
+package forecast
+
+import (
+	"context"
+	"math/big"
+	"strings"
+	"time"
+
+	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/google/uuid"
+)
+
+const cushionWindow = 366
+
+type CalendarCushionRequest struct {
+	ReserveKopecks int64
+	TargetDays     int
+	Scenario       *CushionScenario
+}
+
+type CushionScenario struct {
+	ReserveKopecks *int64
+	Purchase       *CushionPurchase
+}
+
+type CushionPurchase struct {
+	Date          domain.CalendarDate
+	AmountKopecks int64
+}
+
+type CalendarCushionResult struct {
+	Today      string         `json:"today"`
+	Through    string         `json:"through"`
+	TargetDays int            `json:"target_days"`
+	Base       CushionRunway  `json:"base"`
+	Scenario   *CushionRunway `json:"scenario"`
+}
+
+type CushionRunway struct {
+	FullDays               int              `json:"full_days"`
+	LowerBound             bool             `json:"lower_bound"`
+	NoExpenses             bool             `json:"no_expenses"`
+	ShortfallDate          *string          `json:"shortfall_date"`
+	DeficitKopecks         *string          `json:"deficit_kopecks"`
+	DailyKopecks           string           `json:"daily_kopecks"`
+	RequiredKopecks        string           `json:"required_kopecks"`
+	PurchaseKopecks        string           `json:"purchase_kopecks"`
+	Payments               []CushionPayment `json:"payments"`
+	CurrentMilestone       *int64           `json:"current_milestone"`
+	NextMilestone          *int64           `json:"next_milestone"`
+	RemainingKopecks       *string          `json:"remaining_kopecks"`
+	TargetKopecks          string           `json:"target_kopecks"`
+	TargetRemainingKopecks string           `json:"target_remaining_kopecks"`
+}
+
+type CushionPayment struct {
+	Name          string `json:"name"`
+	AmountKopecks int64  `json:"amount_kopecks,string"`
+}
+
+func (q CalendarCushionRequest) validate(today, through domain.CalendarDate) error {
+	if today.Year < 1 || through.Year > 9999 {
+		return domain.Validation("range", "calendar window is outside the supported range")
+	}
+	if q.ReserveKopecks < 0 || q.ReserveKopecks > domain.MaxMoney {
+		return domain.Validation("reserve_kopecks", "must be a non-negative amount within the supported range")
+	}
+	if q.TargetDays < 1 || q.TargetDays > cushionWindow {
+		return domain.Validation("target_days", "must be between 1 and 366")
+	}
+	s := q.Scenario
+	if s == nil {
+		return nil
+	}
+	if s.ReserveKopecks == nil && s.Purchase == nil {
+		return domain.Validation("scenario", "provide a reserve or a purchase")
+	}
+	if r := s.ReserveKopecks; r != nil && (*r < 0 || *r > domain.MaxMoney) {
+		return domain.Validation("scenario.reserve_kopecks", "must be a non-negative amount within the supported range")
+	}
+	if p := s.Purchase; p != nil {
+		if p.AmountKopecks <= 0 || p.AmountKopecks > domain.MaxMoney {
+			return domain.Validation("amount_kopecks", "must be a positive amount within the supported range")
+		}
+		if p.Date.Before(today) || p.Date.After(through) {
+			return domain.Validation("date", "purchase date must be inside the calendar window")
+		}
+	}
+	return nil
+}
+
+// CalculateCalendarCushion uses the operations view so neither an anchor nor a
+// forecast horizon is needed. Both scenarios see the same effective calendar.
+func CalculateCalendarCushion(ctx context.Context, snapshot domain.FinancialSnapshot, now time.Time, q CalendarCushionRequest) (CalendarCushionResult, error) {
+	input := FromSnapshot(snapshot, now)
+	input.RangeFrom = domain.DateFromTime(now)
+	input.RangeTo = input.RangeFrom.AddDays(cushionWindow - 1)
+	if err := q.validate(input.RangeFrom, input.RangeTo); err != nil {
+		return CalendarCushionResult{}, err
+	}
+	calendar, err := OperationDays(ctx, input)
+	if err != nil {
+		return CalendarCushionResult{}, err
+	}
+	costs, err := cushionCosts(ctx, calendar.Days)
+	if err != nil {
+		return CalendarCushionResult{}, err
+	}
+	names := make(map[uuid.UUID]string, len(snapshot.Categories))
+	for _, category := range snapshot.Categories {
+		names[category.ID] = strings.TrimSpace(category.Name)
+	}
+	result := CalendarCushionResult{
+		Today: input.RangeFrom.String(), Through: input.RangeTo.String(), TargetDays: q.TargetDays,
+		Base: cushionRunway(costs, names, q.TargetDays, q.ReserveKopecks, nil),
+	}
+	if s := q.Scenario; s != nil {
+		reserve := q.ReserveKopecks
+		if s.ReserveKopecks != nil {
+			reserve = *s.ReserveKopecks
+		}
+		result.Scenario = new(cushionRunway(costs, names, q.TargetDays, reserve, s.Purchase))
+	}
+	if err := ctx.Err(); err != nil {
+		return CalendarCushionResult{}, err
+	}
+	return result, nil
+}
+
+// Prefix sums include the entire requested day. A legacy calendar can
+// contain enough valid payments for their sum to exceed even int64.
+type cushionCost struct {
+	day             *domain.DayProjection
+	daily, required big.Int
+}
+
+func cushionCosts(ctx context.Context, days []domain.DayProjection) ([]cushionCost, error) {
+	costs := make([]cushionCost, len(days))
+	for i := range days {
+		c := &costs[i]
+		c.day = &days[i]
+		if i > 0 {
+			c.daily.Set(&costs[i-1].daily)
+			c.required.Set(&costs[i-1].required)
+		}
+		cost := c.day.DayCost
+		if cost.Currency != "RUB" || cost.Amount < 0 || cost.Amount > domain.MaxMoney {
+			return nil, domain.CalculationOverflow()
+		}
+		var totals dayTotals
+		for _, o := range c.day.Events {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if o.Amount.Currency != "RUB" || o.Amount.Amount <= 0 || o.Amount.Amount > domain.MaxMoney {
+				return nil, domain.CalculationOverflow()
+			}
+			totals.add(o)
+			if cushionPayment(o) {
+				c.required.Add(&c.required, big.NewInt(o.Amount.Amount))
+			}
+		}
+		c.daily.Add(&c.daily, big.NewInt(totals.marked.reserve(cost)))
+	}
+	return costs, nil
+}
+
+func cushionPayment(o domain.EventOccurrence) bool {
+	return o.Status == domain.OccurrencePlanned && o.Kind == domain.EventKindExpense && o.Necessity == domain.NecessityRequired
+}
+
+func (c *cushionCost) purchase(p *CushionPurchase) *big.Int {
+	if p != nil && !c.day.Date.Before(p.Date) {
+		return big.NewInt(p.AmountKopecks)
+	}
+	return new(big.Int)
+}
+
+func (c *cushionCost) total(p *CushionPurchase) *big.Int {
+	total := new(big.Int).Add(&c.daily, &c.required)
+	return total.Add(total, c.purchase(p))
+}
+
+func cushionRunway(costs []cushionCost, names map[uuid.UUID]string, target int, reserve int64, purchase *CushionPurchase) CushionRunway {
+	funds := big.NewInt(reserve)
+	out := CushionRunway{Payments: []CushionPayment{}}
+	var last *cushionCost
+	for i := range costs {
+		last = &costs[i]
+		total := last.total(purchase)
+		if total.Cmp(funds) > 0 {
+			out.ShortfallDate = new(last.day.Date.String())
+			out.DeficitKopecks = new(total.Sub(total, funds).String())
+			for _, o := range last.day.Events {
+				if cushionPayment(o) {
+					out.Payments = append(out.Payments, CushionPayment{paymentName(o, names), o.Amount.Amount})
+				}
+			}
+			break
+		}
+		out.FullDays++
+	}
+	out.LowerBound = out.FullDays == len(costs)
+	out.NoExpenses = out.LowerBound && last.total(purchase).Sign() == 0
+	out.DailyKopecks = last.daily.String()
+	out.RequiredKopecks = last.required.String()
+	out.PurchaseKopecks = last.purchase(purchase).String()
+
+	// A purchase after the first shortfall still affects later targets.
+	needed := costs[target-1].total(purchase)
+	out.TargetKopecks = needed.String()
+	out.TargetRemainingKopecks = "0"
+	if needed.Cmp(funds) > 0 {
+		out.TargetRemainingKopecks = needed.Sub(needed, funds).String()
+	}
+	for _, days := range domain.CushionMilestones() {
+		if days <= int64(out.FullDays) {
+			out.CurrentMilestone = &days
+			continue
+		}
+		out.NextMilestone = &days
+		amount := costs[days-1].total(purchase)
+		out.RemainingKopecks = new(amount.Sub(amount, funds).String())
+		break
+	}
+	return out
+}
+
+func paymentName(o domain.EventOccurrence, categories map[uuid.UUID]string) string {
+	if name := strings.TrimSpace(o.Comment); name != "" {
+		return name
+	}
+	if o.CategoryID != nil && categories[*o.CategoryID] != "" {
+		return categories[*o.CategoryID]
+	}
+	return "Обязательный расход"
+}
