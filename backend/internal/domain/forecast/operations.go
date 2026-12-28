@@ -97,6 +97,7 @@ func projectOperations(ctx context.Context, input Input, index domain.OperationI
 				}
 				o.Status = status
 			}
+			o.PlannedGoalID = input.PlanGoalIDs[key]
 			filtered = append(filtered, o)
 		}
 		plan[day] = filtered
@@ -139,6 +140,9 @@ func projectOperations(ctx context.Context, input Input, index domain.OperationI
 				}
 			}
 			o := index.ProjectSaved(saved)
+			if !o.PlanMissing {
+				o.PlannedGoalID = input.PlanGoalIDs[o.OperationKey()]
+			}
 			if o.Status == domain.OccurrenceCancelled && !o.PlanMissing {
 				continue
 			}

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"iter"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -65,12 +66,14 @@ type OperationException struct {
 }
 
 type OperationCommand struct {
-	CommandID       uuid.UUID
-	Action          string
-	Key             OperationKey
-	ExpectedVersion string
-	Plan            *OperationPlan
-	Fact            *OperationFact
+	CommandID              uuid.UUID
+	Action                 string
+	Key                    OperationKey
+	ExpectedVersion        string
+	Plan                   *OperationPlan
+	Fact                   *OperationFact
+	FundingAware           bool        `json:",omitempty"`
+	RestoreArchivedGoalIDs []uuid.UUID `json:",omitempty"`
 }
 
 type OperationPlan struct {
@@ -80,11 +83,13 @@ type OperationPlan struct {
 	Amount     Money
 	CategoryID *uuid.UUID
 	Comment    string
+	GoalID     uuid.UUID `json:",omitzero"`
 }
 
 type OperationFact struct {
 	EffectiveAt           time.Time
 	CountsTowardDayBudget bool
+	GoalID                uuid.UUID `json:",omitzero"`
 }
 
 type OperationReceipt struct {
@@ -160,13 +165,14 @@ func (idx OperationIndex) replacement(key OperationKey) (EventOccurrence, bool) 
 
 // ProjectSaved preserves posted fields even when the plan has changed.
 func (idx OperationIndex) ProjectSaved(o EventOccurrence) EventOccurrence {
-	plan, ok := idx.plan(o.OperationKey())
+	plan, ok := idx.Plan(o.OperationKey())
 	o.PlanMissing = o.SeriesDeleted || !ok
 	o.ScheduledDate = plan.ScheduledDate
 	return o
 }
 
-func (idx OperationIndex) plan(key OperationKey) (EventOccurrence, bool) {
+// Plan resolves one of the keys used to build the index.
+func (idx OperationIndex) Plan(key OperationKey) (EventOccurrence, bool) {
 	if key.Legacy {
 		return EventOccurrence{}, false
 	}
@@ -184,5 +190,39 @@ func (idx OperationIndex) plan(key OperationKey) (EventOccurrence, bool) {
 // cancellation. Status changes do not create a plan for a detached fact.
 func (s FinancialSnapshot) OperationPlan(key OperationKey) (EventOccurrence, bool) {
 	idx := NewOperationIndex(s.Events, s.OperationExceptions, slices.Values([]OperationKey{key}))
-	return idx.plan(key)
+	plan, ok := idx.Plan(key)
+	if ok {
+		plan.PlannedGoalID = s.PlanGoalIDs[key]
+	}
+	return plan, ok
+}
+
+// OpenGoalPlans includes overdue and distant plans without expanding rules
+// for every day. Only individual occurrences can have a goal source.
+func (s FinancialSnapshot) OpenGoalPlans() []EventOccurrence {
+	if len(s.PlanGoalIDs) == 0 {
+		return nil
+	}
+	index := NewOperationIndex(s.Events, s.OperationExceptions, maps.Keys(s.PlanGoalIDs))
+	closed := make(map[OperationKey]bool)
+	for _, saved := range s.Occurrences {
+		closed[saved.OperationKey()] = true
+	}
+	var plans []EventOccurrence
+	for key, id := range s.PlanGoalIDs {
+		if plan, ok := index.Plan(key); ok && !closed[key] {
+			plan.PlannedGoalID = id
+			plans = append(plans, plan)
+		}
+	}
+	slices.SortFunc(plans, func(a, b EventOccurrence) int {
+		if a.PlanDate() != b.PlanDate() {
+			if a.PlanDate().Before(b.PlanDate()) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.OperationKey().String(), b.OperationKey().String())
+	})
+	return plans
 }

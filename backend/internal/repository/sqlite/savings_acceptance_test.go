@@ -78,7 +78,7 @@ func (q *ledgerQA) apply(c savings.Command) savings.Receipt {
 	r, err := q.store.ApplySavings(q.t.Context(), q.owner, c, func() time.Time { calls++; return q.now })
 	ledgerOK(q.t, err)
 	if calls != 1 || r.CommandID != c.ID || r.Kind != c.Kind || r.State.Version == before.Version ||
-		!reflect.DeepEqual(r.Before, before.Result) || !reflect.DeepEqual(r.State, q.read()) {
+		!reflect.DeepEqual(r.Before, before.Result) || !reflect.DeepEqual(r.State, q.read().ReceiptState()) {
 		q.t.Fatalf("%s: receipt differs from the before/after snapshots or wrong clock count (%d)", c.Kind, calls)
 	}
 	return r
@@ -210,7 +210,7 @@ func TestSavingsAcceptanceTwoWriters(t *testing.T) {
 			}
 			peerState, err := peer.SavingsState(t.Context(), q.owner, q.clock)
 			ledgerOK(t, err)
-			if !reflect.DeepEqual(peerState, first.r.State) {
+			if !reflect.DeepEqual(peerState.ReceiptState(), first.r.State) {
 				t.Fatal("other store does not see winning receipt")
 			}
 			before.clock++

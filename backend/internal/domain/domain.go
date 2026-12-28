@@ -175,6 +175,7 @@ type EventOccurrence struct {
 	EffectiveAt           *time.Time
 	Sequence              int64
 	CountsTowardDayBudget bool
+	PlannedGoalID         uuid.UUID `json:"-"` // Original plan source, independent of actual funding.
 	FundingGoalID         uuid.UUID `json:"-"` // Actual expense source only. uuid.Nil means free funds.
 	SeriesDeleted         bool
 	LegacyFact            bool `json:"-"`
@@ -216,6 +217,7 @@ type SavingsTransfer struct {
 type FinancialSnapshot struct {
 	Revision            int64
 	OperationExceptions []OperationException
+	PlanGoalIDs         map[OperationKey]uuid.UUID `json:"-"`
 	HasSavingsGoals     bool
 	Categories          []Category
 	Settings            UserSettings

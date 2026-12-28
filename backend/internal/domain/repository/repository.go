@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/alshatilov/dengovod/backend/internal/domain/savings"
 	"github.com/google/uuid"
 )
 
@@ -38,7 +39,14 @@ type CategoryRepository interface {
 	ListCategories(context.Context, uuid.UUID) ([]domain.Category, error)
 }
 
+type SavingsRepository interface {
+	SavingsState(context.Context, uuid.UUID, func() time.Time) (savings.State, error)
+	ApplySavings(context.Context, uuid.UUID, savings.Command, func() time.Time) (savings.Receipt, error)
+}
+
 type Store interface {
+	ProgressRepository
+	SavingsRepository
 	UserRepository
 	SettingsRepository
 	BalanceRepository

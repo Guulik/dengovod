@@ -167,11 +167,11 @@ func (s *Store) CreateAnchor(ctx context.Context, value domain.BalanceAnchor) er
 		return err
 	}
 	defer tx.Rollback()
-	_, moved, err := savingsPresence(ctx, tx, value.UserID, uuid.Nil)
+	goals, moved, err := savingsPresence(ctx, tx, value.UserID, uuid.Nil)
 	if err != nil {
 		return err
 	}
-	if moved {
+	if goals || moved {
 		return &domain.DomainError{Code: "SCOPE_REQUIRED", Message: "reconcile free funds explicitly", Err: domain.ErrConflict}
 	}
 	if err = insertAnchorTx(ctx, tx, value); err != nil {
