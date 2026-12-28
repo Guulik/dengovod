@@ -2,8 +2,17 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { queryKeys, useOperation, type OperationCommand } from '../../api/hooks'
+import { useUIStore } from '../../stores/uiStore'
 import type { Occurrence } from '../../api/schemas'
 import { currentSession, isCurrentSession } from '../../api/session'
+
+// Automatic navigation must not discard a different payment's time, source or retry key.
+export function selectOperationDay(date: string, completed: HTMLElement) {
+  const ui = useUIStore.getState()
+  const otherDraft = [...document.querySelectorAll('[data-day-draft]')].some(node => !completed.contains(node))
+  if (date !== ui.selectedDate && otherDraft) return
+  ui.setSelectedDate(date)
+}
 
 export function commandId(): string {
   if (crypto.randomUUID) return crypto.randomUUID()

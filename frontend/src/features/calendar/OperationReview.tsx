@@ -7,7 +7,7 @@ import { Button, ErrorNotice, Modal } from '../../components/ui'
 import { formatDate, moscowDate, today } from '../../lib/dates'
 import { formatMoney } from '../../lib/money'
 import { useUIStore } from '../../stores/uiStore'
-import { target, useOperationCommand } from '../events/useOperationCommand'
+import { selectOperationDay, target, useOperationCommand } from '../events/useOperationCommand'
 
 export type Review = {
   action: 'delete' | 'unconfirm' | 'restore'
@@ -107,7 +107,7 @@ export function OperationReview({ snapshot, onClose, onResolved }: {
     }
     const returned = paymentName ? `${amount} вернулись в цель «${paymentName}». ` : ''
     if (action === 'unconfirm') {
-      if (result.plan_restored) ui.setSelectedDate(operation.scheduled_date)
+      if (result.plan_restored) selectOperationDay(operation.scheduled_date, panel.current)
       ui.setNotice(returned + (result.plan_restored ? 'Подтверждение снято. План восстановлен.' : 'Подтверждение снято. Исходного плана больше нет.'))
     } else if (action === 'restore') {
       ui.setNotice(`Цель «${planName}» снова активна. План восстановлен.`)

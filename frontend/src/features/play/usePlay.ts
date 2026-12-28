@@ -35,6 +35,7 @@ const snapshot = z.object({
 })
 const receipt = z.object({ command_id: z.uuid(), version: z.string().min(1) })
 export type PlayState = z.infer<typeof snapshot>
+type CachedPlay = PlayState & { needsRead?: true }
 export type Challenge = z.infer<typeof challenge>
 type Goal = { goal_id: string; expected_financial_version: string }
 export type PlayAction =
@@ -57,7 +58,7 @@ export function usePlay(open: boolean) {
   const session = useSession()
   const client = useQueryClient()
   const queryKey = [...queryKeys.session(session.sessionId), 'play']
-  const query = useQuery({
+  const query = useQuery<CachedPlay>({
     queryKey, gcTime: 0, staleTime: 0, retry: false, networkMode: 'always', enabled: open && !!session.token,
     refetchOnMount: 'always', refetchOnWindowFocus: 'always',
     queryFn: ({ signal }) => apiRequest('/play', snapshot, { session, signal }),
@@ -82,8 +83,15 @@ export function usePlay(open: boolean) {
         // A failed refresh must not bring back results from before the receipt.
         await client.cancelQueries({ queryKey })
         if (!isCurrentSession(session)) return
-        client.setQueryData<PlayState>(queryKey, previous =>
-          previous && { ...previous, enabled: false, version: result.version })
+        client.setQueryData<CachedPlay>(queryKey, previous => {
+          if (!previous) return
+          // A replay can acknowledge an older disable after another device
+          // re-enabled play. Only a fresh GET can settle conflicting versions.
+          if (previous.version !== body.expected_version && previous.version !== result.version) {
+            return { ...previous, needsRead: true }
+          }
+          return { ...previous, enabled: false, version: result.version }
+        })
       }
       await client.invalidateQueries({ queryKey })
     } catch (cause) {
@@ -103,7 +111,7 @@ export function usePlay(open: boolean) {
 
   // Keep the last form mounted if a background refresh fails. It cannot submit
   // a new action until a fresh settings version has been read.
-  const state = query.data
+  const state = query.data?.needsRead ? undefined : query.data
   return {
     state, readFailed: !!query.error, loading: query.isFetching, refresh, pending, error,
     repeat: retry ? () => send(retry) : undefined,

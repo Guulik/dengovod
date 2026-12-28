@@ -1,6 +1,7 @@
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { queryKeys } from '../../api/hooks'
 import { installSessionIsolation } from '../../api/session'
 import { isUpdateBlocked } from '../../pwa/updateGuard'
 import { useAuthStore } from '../../stores/authStore'
@@ -512,6 +513,33 @@ describe('confirmed preferences and temporary outages', () => {
     click('Повторить чтение')
     await waitFor(() => expect(button('Включить игру')).toBeEnabled())
     expect(writes).toHaveLength(1)
+  })
+
+  it('does not replace a newer read with an old disable receipt after a lost response', async () => {
+    post = async () => { throw new TypeError('Lost disable receipt') }
+    mount()
+    await screen.findByText('Выключить игру')
+    click('Выключить игру')
+    await screen.findByText('Повторить действие')
+    // Another device already enabled the game after the first command.
+    state = { ...settings, enabled: true, version: 'newer', badges }
+    await refresh()
+    await screen.findByText('Пять разных целей')
+    post = async body => Response.json({ command_id: body.command_id, version: 'older' })
+    readPlay = () => Response.json({ error: { code: 'UNAVAILABLE', message: 'Temporary' } }, { status: 503 })
+    click('Повторить действие')
+    await screen.findByText('Повторить чтение')
+    expect(writes).toEqual([writes[0], writes[0]])
+    const key = [...queryKeys.session(useAuthStore.getState().sessionId), 'play']
+    expect(client.getQueryData<PlayState>(key)?.version).toBe('newer')
+    expect(screen.queryByText('Пять разных целей')).toBeNull()
+    expect(screen.queryByText('Включить игру')).toBeNull()
+    expect(screen.queryByText('Выключить игру')).toBeNull()
+    readPlay = () => Response.json(state)
+    click('Повторить чтение')
+    await screen.findByText('Пять разных целей')
+    expect(button('Выключить игру')).toBeEnabled()
+    expect(writes).toHaveLength(2)
   })
 
   it('keeps goal and date across unavailable finances without showing results or losing stop controls', async () => {

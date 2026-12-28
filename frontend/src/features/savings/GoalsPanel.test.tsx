@@ -282,3 +282,52 @@ it('clears an in-flight form at account change and ignores its late receipt', as
   expect(screen.queryByText(/Действие принято/)).toBeNull()
   expect(screen.queryByRole('article')).toBeNull()
 })
+
+function openPlanForPayment() {
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date(asOf))
+  const plan = {
+    operation_id: occurrenceFixture.operation_id, goal_id: rent.id, scheduled_date: initial.financial_date,
+    amount: money(1000), category_id: null, necessity: 'REQUIRED' as const, comment: 'Билеты',
+  }
+  const item = { ...occurrenceFixture, ...plan, planned_goal_id: rent.id, kind: 'EXPENSE' }
+  client.setQueryData(queryKeys.calendar(currentSession().sessionId, plan.scheduled_date, plan.scheduled_date),
+    { days: [{ date: plan.scheduled_date, events: [item] }] })
+  show({ plans: [plan] })
+  fireEvent.click(card().getByRole('button', { name: 'Потратить' }))
+  click(/Билеты/)
+}
+
+it('discards an unsent payment from the goal without requiring a balance check', () => {
+  openPlanForPayment()
+  expect(dialog().getByRole('button', { name: 'Подтвердить факт' })).toBeEnabled()
+  click('Закрыть')
+  click('Закрыть без сохранения')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Суммы проверены' })).toBeNull()
+  expect(card().getByRole('button', { name: 'Потратить' })).toBeEnabled()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it.each(['card', 'dialog'])('requires verification after abandoning a lost goal payment via %s', async exit => {
+  openPlanForPayment()
+  const response = deferred<Response>()
+  post.mockReturnValueOnce(response.promise)
+  click('Подтвердить факт')
+  await waitFor(() => expect(dialog().queryByRole('button', { name: 'Закрыть' })).toBeNull())
+  await act(async () => response.reject(new TypeError('Lost receipt')))
+  await dialog().findByRole('button', { name: 'Повторить подтверждение' })
+  if (exit === 'card') {
+    click('Закрыть форму')
+    click('Отказаться от ввода')
+  } else {
+    click('Закрыть')
+    click('Закрыть без сохранения')
+  }
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(card().getByRole('button', { name: 'Потратить' })).toBeDisabled()
+  const checked = screen.getByRole('button', { name: 'Суммы проверены' })
+  await waitFor(() => expect(checked).toBeEnabled())
+  fireEvent.click(checked)
+  expect(card().getByRole('button', { name: 'Потратить' })).toBeEnabled()
+  expect(post).toHaveBeenCalledTimes(1)
+})

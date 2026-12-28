@@ -202,3 +202,50 @@ describe('first unconfirm response after a concurrent payment', () => {
     }
   })
 })
+
+it('keeps a lost confirmation retry when another operation is added for tomorrow', async () => {
+  const date = today()
+  const next = toApiDate(addDays(parseISO(date), 1))
+  const attempts: string[] = []
+  let version = '17'
+  const money = { amount: 0, currency: 'RUB' }
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith('/operations/confirm')) {
+      attempts.push(options.body as string)
+      if (attempts.length === 1) throw new TypeError('Lost receipt')
+      return Response.json(receipt)
+    }
+    if (url.endsWith('/operations/create')) {
+      expect(JSON.parse(options.body as string).plan.date).toBe(next)
+      version = '19'
+      return Response.json({ ...receipt, version, operation_id: 'another' })
+    }
+    if (url.includes('/calendar?')) return Response.json({
+      version, summary: null, days: [{ date, day_cost: cost, ...totals, events: [
+        { ...occurrenceFixture, version, status: version === '17' ? 'PLANNED' : 'CONFIRMED' },
+      ] }],
+    })
+    if (url.endsWith('/savings/state')) return Response.json({
+      version: 'v' + version, revision: version, financial_date: date, horizon_date: next, as_of: new Date().toISOString(),
+      status: 'ANCHOR_REQUIRED', needs_balance_review: false, free: null, total: null, in_goals: money, goals: [], plans: [],
+    })
+    if (url.endsWith('/categories')) return Response.json({ categories: [] })
+    return failure('ANCHOR_REQUIRED')
+  }))
+  useUIStore.getState().setSelectedDate(date)
+  render(<Dashboard />, { wrapper })
+  fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить исполнение' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить факт' }))
+  const repeat = await screen.findByRole('button', { name: 'Повторить подтверждение' })
+  fireEvent.click(screen.getByRole('button', { name: 'Добавить' }))
+  fireEvent.change(screen.getByLabelText('Сумма, ₽'), { target: { value: '25' } })
+  fireEvent.change(screen.getByLabelText('Дата операции'), { target: { value: next } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(version).toBe('19')
+  expect(useUIStore.getState().selectedDate).toBe(date)
+  expect(repeat).toBeVisible()
+  fireEvent.click(repeat)
+  await waitFor(() => expect(attempts).toHaveLength(2))
+  expect(attempts[1]).toBe(attempts[0])
+})

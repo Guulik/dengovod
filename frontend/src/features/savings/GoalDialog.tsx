@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { PaymentStatus } from '../calendar/OccurrenceCard'
 import type { Occurrence } from '../../api/schemas'
 import type { SavingsState } from '../../api/savings'
 import { Button, ErrorNotice, Modal } from '../../components/ui'
@@ -45,9 +46,9 @@ export function GoalDialog({ state, selection: { id, action }, readFailed, close
   }, [discard])
   const [version, setVersion] = useState(state.version)
   const eventOpen = useUIStore(store => store.eventOpen)
-  const [pinned, setPinned] = useState<Occurrence>()
-  const keepDraft = useCallback((item: Occurrence) => {
-    setPinned(item)
+  const [pinned, setPinned] = useState<{ item: Occurrence; status: PaymentStatus }>()
+  const keepDraft = useCallback((item: Occurrence, status: PaymentStatus) => {
+    setPinned({ item, status })
     return () => setPinned(undefined)
   }, [])
   const current = state.goals.find(item => item.id === id)
@@ -60,15 +61,23 @@ export function GoalDialog({ state, selection: { id, action }, readFailed, close
   const protectedDraft = dirty || command.locked || !!pinned
   useDraftGuard(protectedDraft)
 
+  const sending = command.pending || pinned?.status === 'pending'
+  function finish(unknown = false) {
+    if (unknown) {
+      onUncertain()
+      void command.refresh()
+    }
+    close()
+  }
+
   function dismiss() {
-    if (command.pending) return
+    if (sending) return
     if (protectedDraft && !discard) {
       const focus = document.activeElement
       returnFocus.current = focus instanceof HTMLElement && editor.current?.contains(focus) ? focus : editor.current
       return setDiscard(true)
     }
-    if (command.repeat || pinned) { onUncertain(); void command.refresh() }
-    close()
+    finish(!!command.repeat || pinned?.status === 'unknown')
   }
 
   function content() {
@@ -86,9 +95,9 @@ export function GoalDialog({ state, selection: { id, action }, readFailed, close
     if (action === 'rename') return <GoalNameForm state={state} command={command} goal={goal} done={close} cancel={dismiss} />
     if (action === 'return' || action === 'move') return <TransferForm goal={goal} state={state}
       move={action === 'move'} command={command} done={close} />
-    const list = <GoalPlans state={state} pinned={pinned} keepDraft={keepDraft}
+    const list = <GoalPlans state={state} pinned={pinned?.item} keepDraft={keepDraft}
       plans={action === 'forecast' ? plans.filter(p => p.necessity === 'REQUIRED' && p.scheduled_date <= state.horizon_date) : plans}
-      refresh={command.refresh} onConfirm={action === 'spend' ? () => close() : undefined} />
+      refresh={command.refresh} confirm={action === 'spend'} finish={finish} />
     if (action === 'spend') return <>
       <p>Покупка уже есть в календаре? Откройте план и подтвердите исполнение. Для новой покупки создайте факт.</p>
       <Button disabled={!!pinned} onClick={() => {
@@ -120,7 +129,7 @@ export function GoalDialog({ state, selection: { id, action }, readFailed, close
   }
 
   return (
-    <Modal open={!eventOpen} title={titles[action]} onClose={command.pending ? undefined : discard ? () => setDiscard(false) : dismiss}>
+    <Modal open={!eventOpen} title={titles[action]} onClose={sending ? undefined : discard ? () => setDiscard(false) : dismiss}>
       {discard && <div className="grid gap-3">
         <p>Закрыть без сохранения черновика? Уже отправленные действия не отменятся.</p>
         <Button autoFocus onClick={() => setDiscard(false)}>Продолжить ввод</Button>
