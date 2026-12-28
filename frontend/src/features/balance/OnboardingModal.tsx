@@ -9,7 +9,8 @@ import { useSavings, type SavingsState } from '../../api/savings'
 import { isCurrentSession } from '../../api/session'
 import { useDraftGuard, useSavingsCommand } from '../savings/useSavingsCommand'
 import { CommandFeedback } from '../savings/CommandFeedback'
-import { FreeBalance, freeAmount } from './FreeBalance'
+import { FreeBalance } from './FreeBalance'
+import { freeAmount } from './freeAmount'
 import type { HorizonPolicy } from '../../lib/horizon'
 import { errorMessage } from '../../api/client'
 import { Button, ErrorNotice, Field, Input, Modal, Select } from '../../components/ui'
@@ -89,29 +90,28 @@ function Setup({ onClose }: { onClose?: () => void }) {
       </div>
       <form autoComplete="off" className="grid grid-cols-1 gap-4" onSubmit={handleSubmit((data) => submit(data).catch(() => undefined))}>
         <fieldset disabled={pending || command.locked} className="grid min-w-0 grid-cols-1 gap-4">
-        <Field label="Текущий баланс, ₽ · Свободные деньги без целей" error={errors.balance?.message ?? (balance && preview.error)} hint="Не включайте деньги, уже отложенные в целях.">
-          <Input inputMode="decimal" placeholder="85 000" autoFocus {...register('balance')} />
-        </Field>
-        <FreeBalance state={state} input={balance} failed={!!error} reload={() => void refetch()} />
-        <Field label="Базовая стоимость дня, ₽" error={errors.dayCost?.message} hint="Оценка повседневных расходов. После окончания дня её неиспользованная часть уменьшит расчётный остаток. Ноль — без ежедневных расходов.">
-          <Input inputMode="decimal" placeholder="1 500" {...register('dayCost')} />
-        </Field>
-        <Field label="Горизонт планирования" error={errors.horizonPolicy?.message} hint="До какой даты считать обязательные расходы и дневные траты">
-          <Select {...register('horizonPolicy')}>
-            {(Object.entries(horizonPolicyLabels) as [HorizonPolicy, string][]).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        {horizonPolicy === 'CUSTOM_DATE' && (
-          <Field label="Дата горизонта" error={errors.horizonCustomDate?.message}>
-            <Input type="date" {...register('horizonCustomDate')} />
+          <Field label="Текущий баланс, ₽ · Свободные деньги без целей" error={errors.balance?.message ?? (balance && preview.error)} hint="Не включайте деньги, уже отложенные в целях.">
+            <Input inputMode="decimal" placeholder="85 000" autoFocus {...register('balance')} />
           </Field>
-        )}
+          <FreeBalance state={state} input={balance} failed={!!error} reload={() => void refetch()} />
+          <Field label="Базовая стоимость дня, ₽" error={errors.dayCost?.message} hint="Оценка повседневных расходов. После окончания дня её неиспользованная часть уменьшит расчётный остаток. Ноль — без ежедневных расходов.">
+            <Input inputMode="decimal" placeholder="1 500" {...register('dayCost')} />
+          </Field>
+          <Field label="Горизонт планирования" error={errors.horizonPolicy?.message} hint="До какой даты считать обязательные расходы и дневные траты">
+            <Select {...register('horizonPolicy')}>
+              {(Object.entries(horizonPolicyLabels) as [HorizonPolicy, string][]).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {horizonPolicy === 'CUSTOM_DATE' && (
+            <Field label="Дата горизонта" error={errors.horizonCustomDate?.message}>
+              <Input type="date" {...register('horizonCustomDate')} />
+            </Field>
+          )}
         </fieldset>
-        {error && <Button type="button" variant="secondary" onClick={() => void refetch()}>Обновить остатки</Button>}
         {saveSettings.error && <ErrorNotice>{errorMessage(saveSettings.error)}</ErrorNotice>}
         {issue && <ErrorNotice>{issue}</ErrorNotice>}
         <CommandFeedback command={command} />

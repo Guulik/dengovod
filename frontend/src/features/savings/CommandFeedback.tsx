@@ -4,8 +4,9 @@ import type { SavingsCommand } from './useSavingsCommand'
 
 export function CommandFeedback({ command }: { command: SavingsCommand }) {
   const { pending, error, repeat } = command
+  const canRepeat = !!repeat
   const alert = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (!pending) alert.current?.focus() }, [pending, error, !!repeat])
+  useEffect(() => { if (!pending) alert.current?.focus() }, [pending, error, canRepeat])
   if (pending) return <p role="status">Сохраняем…</p>
   if (!error && !repeat) return null
   return (
