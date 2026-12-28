@@ -12,7 +12,7 @@ import { useSavings, activeSource, isPlanForecastOverflow, useForecastForPlan } 
 import { FundingSelect, PurchaseSummary } from './Funding'
 import { PlanForecast } from './PlanForecast'
 import type { Occurrence } from '../../api/schemas'
-import { commandId, target, useOperationCommand } from './useOperationCommand'
+import { commandId, selectOperationDay, target, useOperationCommand } from './useOperationCommand'
 import { errorMessage } from '../../api/client'
 import { Button, ErrorNotice, Field, Input, Modal, Select } from '../../components/ui'
 import { moscowDate, today } from '../../lib/dates'
@@ -51,7 +51,7 @@ export function EventModal() {
 }
 
 function OperationForm({ existing, abandon }: { existing: Occurrence | null; abandon: (date: string) => void }) {
-  const { selectedDate, setSelectedDate, closeEvent, spendingGoalId, setNotice } = useUIStore()
+  const { selectedDate, closeEvent, spendingGoalId, setNotice } = useUIStore()
   const categoryQuery = useCategories()
   const { send, pending, retry, message, stale } = useOperationCommand()
   const [asFact, setAsFact] = useState(!!spendingGoalId)
@@ -118,7 +118,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
       return
     }
     const fact = command.action === 'create' && command.fact
-    setSelectedDate(fact ? moscowDate(new Date(fact.effective_at)) : command.plan.date)
+    selectOperationDay(fact ? moscowDate(new Date(fact.effective_at)) : command.plan.date, formRef.current)
     closeEvent()
   }
 

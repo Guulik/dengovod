@@ -5,12 +5,12 @@ import type { SavingsPlan, SavingsState } from '../../api/savings'
 import { Button, ErrorNotice } from '../../components/ui'
 import { formatDate } from '../../lib/dates'
 import { formatMoney } from '../../lib/money'
-import { OccurrenceCard } from '../calendar/OccurrenceCard'
+import { OccurrenceCard, type KeepPayment } from '../calendar/OccurrenceCard'
 
-type Draft = { pinned?: Occurrence; keepDraft: (item: Occurrence) => () => void }
+type Draft = { pinned?: Occurrence; keepDraft: KeepPayment }
 
 function SelectedPlan({ plan, revision, confirm, resolved, pinned, keepDraft }: Draft & {
-  plan: SavingsPlan; revision: string; confirm: boolean; resolved: () => void
+  plan: SavingsPlan; revision: string; confirm: boolean; resolved: (abandonedRequest?: boolean) => void
 }) {
   const calendar = useCalendar(plan.scheduled_date, plan.scheduled_date)
   const day = calendar.data?.days.find(day => day.date === plan.scheduled_date)
@@ -23,8 +23,8 @@ function SelectedPlan({ plan, revision, confirm, resolved, pinned, keepDraft }: 
   return <OccurrenceCard occurrence={item} day={day} keepDraft={keepDraft} confirmInitially={confirm} onResolved={resolved} />
 }
 
-export function GoalPlans({ plans, state, refresh, onConfirm, pinned, keepDraft }: Draft & {
-  plans: SavingsPlan[]; state: SavingsState; refresh: () => void; onConfirm?: () => void
+export function GoalPlans({ plans, state, refresh, confirm, finish, pinned, keepDraft }: Draft & {
+  plans: SavingsPlan[]; state: SavingsState; refresh: () => void; confirm: boolean; finish: (unknown?: boolean) => void
 }) {
   const [selected, setSelected] = useState<SavingsPlan>()
   const categories = useCategories(plans.some(item => item.category_id))
@@ -55,7 +55,11 @@ export function GoalPlans({ plans, state, refresh, onConfirm, pinned, keepDraft 
               <span>{formatDate(plan.scheduled_date)} · {plan.necessity === 'REQUIRED' ? 'Обязательный' : 'Необязательный'}</span>
               {plan.scheduled_date < state.financial_date && <strong className="text-amber-900">Просрочено</strong>}
             </button>
-            {expanded && <SelectedPlan plan={plan} pinned={pinned} keepDraft={keepDraft} revision={state.revision} confirm={!!onConfirm} resolved={onConfirm ?? (() => { setSelected(undefined); list.current?.focus() })} />}
+            {expanded && <SelectedPlan plan={plan} pinned={pinned} keepDraft={keepDraft} revision={state.revision} confirm={confirm} resolved={abandoned => {
+              if (confirm || abandoned) return finish(abandoned)
+              setSelected(undefined)
+              list.current?.focus()
+            }} />}
           </div>
         )
       })}

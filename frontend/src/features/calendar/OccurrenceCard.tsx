@@ -13,20 +13,23 @@ import { formatMoney } from '../../lib/money'
 import { defaultEffectiveTime, effectiveTimeToApi, moscowDateTime } from '../../lib/occurrences'
 import { useUIStore } from '../../stores/uiStore'
 import { FactFields } from '../events/FactFields'
-import { target, useOperationCommand } from '../events/useOperationCommand'
+import { selectOperationDay, target, useOperationCommand } from '../events/useOperationCommand'
 import { eventTitle } from '../../lib/eventTitle'
 import { OperationReview, type Review } from './OperationReview'
 
 const statusLabels = { PLANNED: 'План', CONFIRMED: 'Факт', CANCELLED: 'Отменено' }
 
+export type PaymentStatus = 'draft' | 'pending' | 'unknown'
+export type KeepPayment = (item: Occurrence, status: PaymentStatus) => () => void
+
 type CardProps = {
   occurrence: Occurrence
   confirmInitially?: boolean
-  onResolved?: () => void
+  onResolved?: (abandonedRequest?: boolean) => void
   day?: CalendarDay
   anchor?: string
   interaction?: RefObject<number>
-  keepDraft?: (item: Occurrence) => () => void
+  keepDraft?: KeepPayment
 }
 
 export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction, confirmInitially, onResolved }: CardProps) {
@@ -44,9 +47,10 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const fields = useRef<HTMLFieldSetElement>(null)
   const alert = useRef<HTMLDivElement>(null)
   const draft = confirming ?? review?.operation ?? submitted ?? (retry ? occurrence : undefined)
+  const paymentStatus = pending ? 'pending' : retry ? 'unknown' : 'draft'
   useEffect(() => {
-    if (draft) return keepDraft?.(draft)
-  }, [draft, keepDraft])
+    if (draft) return keepDraft?.(draft, paymentStatus)
+  }, [draft, keepDraft, paymentStatus])
   const item = draft ?? occurrence
   useUpdateBlocker(Boolean(draft))
   useDraftGuard(Boolean(draft))
@@ -90,9 +94,9 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
       ui.setNotice('Исходная команда принята. Проверьте текущее состояние в календаре.')
       return
     }
-    if (command.action === 'confirm') ui.setSelectedDate(moscowDate(new Date(command.fact.effective_at)))
+    if (command.action === 'confirm') selectOperationDay(moscowDate(new Date(command.fact.effective_at)), card.current)
     if (command.action === 'unconfirm') {
-      if (result.plan_restored) ui.setSelectedDate(item.scheduled_date)
+      if (result.plan_restored) selectOperationDay(item.scheduled_date, card.current)
       ui.setNotice(result.plan_restored ? 'Подтверждение снято. План восстановлен.' : 'Подтверждение снято. Исходного плана больше нет.')
     }
   }
@@ -113,7 +117,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
     setConfirming(undefined)
     setValidationError('')
     reset()
-    if (onResolved) return onResolved()
+    if (onResolved) return onResolved(!!retry)
     card.current?.focus()
   }
 
