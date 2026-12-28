@@ -82,6 +82,8 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 ## Где искать решения
 
+- Действующие спецификации — [деньги и цели](../openspec/specs/savings-goals/spec.md), [прогресс накоплений](../openspec/specs/goal-progress/spec.md), [подушка](../openspec/specs/cushion-runway/spec.md), [игровые механики](../openspec/specs/optional-challenges/spec.md).
+
 - Требования переносятся в [OpenSpec](../openspec/specs/) постепенно. До переноса конкретной возможности используй [SPEC](delivery/SPEC.md), [финансовый контракт](delivery/CONTRACT.md) и связанные документы отдельных поставок. Активные изменения ведутся в [changes](../openspec/changes/).
 - [Выбор Go и SQLite для самостоятельного размещения](architecture/ADR-self-hosted.md).
 - [Архитектура](architecture/README.md) описывает проектные решения.
