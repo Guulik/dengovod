@@ -273,12 +273,17 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 	if expected != nil && !reflect.DeepEqual(*expected, receipt.State.Result) {
 		return savings.Receipt{}, errors.New("stored savings disagree with calculated balances")
 	}
-	// Reconciliation can reduce capital. After a clock rollback an
-	// allocation can also precede an existing debit and exhaust free funds
-	// when today's remaining reserve is charged.
-	if cmd.Kind == savings.KindReconcile || cmd.Kind == savings.KindAllocate && latestPosting(afterLedger, now).After(now) {
-		if err := checkClosingCapitalChange(ctx, forecast.FromSnapshot(beforeLedger, now), forecast.FromSnapshot(afterLedger, now)); err != nil {
-			return savings.Receipt{}, err
+	// An allocation can precede a recorded debit after a clock rollback.
+	// A later reconciliation can also erase the free leg of a return,
+	// leaving less in goals when the remaining day budget is charged.
+	if cmd.Kind == savings.KindReconcile || cmd.Kind == savings.KindAllocate || cmd.Kind == savings.KindReturn {
+		// projectSavingsTx already checked every earlier day through the
+		// last posting. Check the close of its day even across a date rollback.
+		last := latestPosting(afterLedger, now)
+		if cmd.Kind == savings.KindReconcile || last.After(now) {
+			if err := checkClosingCapitalChange(ctx, forecast.FromSnapshot(beforeLedger, last), forecast.FromSnapshot(afterLedger, last)); err != nil {
+				return savings.Receipt{}, err
+			}
 		}
 	}
 	if cmd.Kind == savings.KindReconcile {
