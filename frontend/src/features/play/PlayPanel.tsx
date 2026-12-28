@@ -17,6 +17,10 @@ export function PlayPanel() {
 function Panel() {
   const [open, setOpen] = useState(false)
   const panelId = useId()
+  // The request and its idempotency key belong to this session, not the disclosure.
+  const play = usePlay(open)
+  useUpdateBlocker(open || play.pending || !!play.repeat)
+  useDraftGuard(play.pending || !!play.repeat)
   return (
     <section aria-label="Игровой режим" className="mt-3 min-w-0 rounded-2xl border border-stone-200 bg-[#fcfbf8] text-sm text-stone-800 wrap-anywhere">
       <button type="button" className="flex min-h-12 w-full items-center gap-2 rounded-2xl px-4 py-3 font-semibold text-teal-900 focus-visible:outline-2 focus-visible:outline-teal-700"
@@ -24,33 +28,54 @@ function Panel() {
         <Trophy size={17} aria-hidden="true" />Игровой режим
         <ChevronDown className={`ml-auto ${open ? 'rotate-180' : ''}`} size={18} aria-hidden="true" />
       </button>
-      <div id={panelId} hidden={!open}>{open && <Settings />}</div>
+      <div id={panelId} hidden={!open}>{open && <Settings play={play} />}</div>
     </section>
   )
 }
 
-function Settings() {
-  const { state, loading, refresh, pending, error, repeat, submit } = usePlay()
+function Settings({ play }: { play: ReturnType<typeof usePlay> }) {
+  const { state, readFailed, loading, refresh, pending, error, repeat, submit } = play
+  const settings = useRef<HTMLDivElement>(null)
   const alert = useRef<HTMLDivElement>(null)
-  useUpdateBlocker(true)
-  useDraftGuard(pending || !!repeat)
-  useEffect(() => { if (!pending && (repeat || error)) alert.current?.focus() }, [pending, !!repeat, error])
+  const focusAfter = useRef<string | null>(null)
+  function send(action?: PlayAction) {
+    const name = action?.action.replace(/^stop_/, '')
+    if (settings.current?.contains(document.activeElement)) {
+      focusAfter.current = name === 'boss' || name === 'save' || name === 'runway' ? name : 'switch'
+    }
+    if (action) void submit(action)
+    else void repeat?.()
+  }
+
+  useEffect(() => {
+    if (pending || loading || !focusAfter.current) return
+    const destination = focusAfter.current
+    focusAfter.current = null
+    const panel = settings.current
+    // Disabling the submitted fieldset can move focus to body. Only recover that
+    // focus if the user hasn't moved on to another control or a financial dialog.
+    if (!panel || document.querySelector('[role="dialog"][aria-modal="true"]')) return
+    if (document.activeElement !== document.body && !panel.contains(document.activeElement)) return
+    const section = panel.querySelector<HTMLElement>(`[data-play-focus="${destination}"]`)
+    const next = section?.matches('button') ? section : section?.querySelector<HTMLElement>('select:enabled, button:enabled')
+    ;(alert.current ?? next ?? panel).focus()
+  }, [pending, loading])
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-3 px-4 pb-4">
+    <div ref={settings} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 px-4 pb-4">
       {pending && <p role="status">Сохраняем настройки…</p>}
       {!pending && (repeat || error) && <div ref={alert} tabIndex={-1} className="scroll-mt-24">
         <ErrorNotice>
           {error}
           {repeat && <div className="grid gap-2">
-            <p>Ответ не получен. Можно повторить тот же запрос. Если свернёте раздел, сначала сверьте настройки при следующем открытии.</p>
-            <Button type="button" onClick={repeat}>Повторить действие</Button>
+            <p>Ответ не получен. Повтор отправит тот же запрос, даже если вы сворачивали раздел.</p>
+            <Button type="button" onClick={() => send()}>Повторить действие</Button>
           </div>}
         </ErrorNotice>
       </div>}
       {loading && !pending && <p role="status">Обновляем настройки…</p>}
-      {!state && !loading && <ErrorNotice>Не удалось получить настройки игры. <Button type="button" variant="secondary" onClick={refresh}>Повторить чтение</Button></ErrorNotice>}
-      {state && <fieldset disabled={loading || pending || !!repeat} className="grid min-w-0 grid-cols-1 gap-3">
-        <Preferences state={state} submit={submit} refresh={refresh} />
+      {readFailed && !loading && <ErrorNotice>Не удалось получить настройки игры. {state && 'Показаны прежние данные. Перед новым действием обновите их.'} <Button type="button" variant="secondary" onClick={refresh}>Повторить чтение</Button></ErrorNotice>}
+      {state && <fieldset disabled={readFailed || loading || pending || !!repeat} className="grid min-w-0 grid-cols-1 gap-3">
+        <Preferences state={state} submit={send} refresh={refresh} />
       </fieldset>}
     </div>
   )
@@ -61,24 +86,28 @@ function Preferences({ state, submit, refresh }: {
 }) {
   const { enabled, available, boss_goal_id, challenges } = state
   const offered = Object.values(available).some(Boolean)
-  const boss = enabled && available.boss
-  const tasks = enabled && available.challenges
-  const awards = enabled && available.achievements
-  const savings = useSavings(enabled && offered)
-  const matched = !savings.error && savings.data?.version === state.financial_version && savings.data.financial_date === state.today
+  const unavailable = state.finance_unavailable || !state.financial_version
+  const show = enabled && offered && !unavailable
+  const boss = show && available.boss
+  const tasks = show && available.challenges
+  const awards = show && available.achievements
+  const savings = useSavings(show)
+  const matched = show && !savings.error && savings.data?.version === state.financial_version && savings.data.financial_date === state.today
     ? savings.data : undefined
   const progress = useGoalProgress((boss || tasks) && matched ? matched.version : undefined)
   const rows = !progress.error && matched && progress.data?.version === matched.version ? progress.data.goals : undefined
-  const incomplete = enabled && offered && (!matched || ((boss || tasks) && !rows))
+  const incomplete = show && (!matched || ((boss || tasks) && !rows))
   const save = challenges.find(item => item.kind === 'save')
   const runway = challenges.find(item => item.kind === 'runway')
   const options = { state, goals: matched?.goals, rows, submit }
   return <>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <p className="max-w-2xl text-stone-600">{!offered ? 'Игровые возможности сейчас недоступны.'
+      <p className="max-w-2xl text-stone-600">{unavailable ? 'Финансовые данные недоступны. Результаты и запуск испытаний временно скрыты.'
+        : !offered ? 'Игровые возможности сейчас недоступны.'
         : enabled ? 'Выключение скроет игру. История и выбранные испытания сохранятся.'
           : 'Режим выключен. Его можно включить для личных целей. Игра не меняет баланс и планы.'}</p>
-      {(enabled || offered) && <Button type="button" variant="secondary" onClick={() => submit({ action: enabled ? 'disable' : 'enable' })}>
+      {unavailable && <Button type="button" variant="secondary" onClick={refresh}>Обновить данные</Button>}
+      {(enabled || (offered && !unavailable)) && <Button type="button" data-play-focus="switch" variant="secondary" onClick={() => submit({ action: enabled ? 'disable' : 'enable' })}>
         {enabled ? 'Выключить игру' : 'Включить игру'}
       </Button>}
     </div>

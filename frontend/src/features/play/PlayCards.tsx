@@ -1,5 +1,5 @@
 import { CalendarCheck, Medal, Shield, Umbrella } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { SavingsGoal } from '../../api/savings'
 import { Button, Field, Input, Select } from '../../components/ui'
 import { formatDate, moscowDate } from '../../lib/dates'
@@ -87,7 +87,7 @@ export function Boss(props: Options) {
   const row = rows?.find(item => item.goal_id === state.boss_goal_id)
   const known = goal && !goal.archived_at && row?.target_kopecks && row.remaining_kopecks !== null && row.percent !== null
   const won = known && row.reached && row.remaining_kopecks === '0' && row.percent === 100
-  return <article className={card}>
+  return <article className={card} data-play-focus="boss">
     <h3 className={heading}><Shield size={18} aria-hidden="true" />{titles.boss}</h3>
     <p>HP показывают, сколько осталось накопить. Победа действует, пока цель достигнута.</p>
     {state.boss_goal_id ? <>
@@ -138,7 +138,7 @@ export function ChallengeCard(props: Options & { kind: Challenge['kind']; curren
   const save = kind === 'save'
   const Icon = save ? CalendarCheck : Umbrella
   const goal = goals?.find(item => item.id === current?.goal_id)
-  return <article className={card}>
+  return <article className={card} data-play-focus={kind}>
     <h3 className={heading}><Icon size={18} aria-hidden="true" />{titles[kind]}</h3>
     <p>{save ? 'Сумма фиксируется на старте. Изменение суммы цели не изменит испытание.'
       : 'Сравним запас одной цели по календарю. Изменения расходов тоже влияют на результат.'}</p>
@@ -158,8 +158,23 @@ const awards = {
 }
 
 export function Collection({ state, goals }: Options) {
+  const count = !state.badge_error ? state.badges?.length : undefined
+  const lastCount = useRef(count)
+  const [added, setAdded] = useState(0)
+  useEffect(() => {
+    if (count === undefined) return
+    const previous = lastCount.current
+    lastCount.current = count
+    if (previous === undefined || count <= previous) return
+    setAdded(count - previous)
+    const timer = window.setTimeout(() => setAdded(0), 6000)
+    return () => window.clearTimeout(timer)
+  }, [count])
   return <div className={card}>
     <h3 className={heading}><Medal size={18} aria-hidden="true" />Достижения за пополнения</h3>
+    <div role="status">{!!added && count !== undefined && <p className="font-semibold text-teal-800">
+      {added === 1 ? 'Получено новое достижение' : `Новые достижения · ${added}`}
+    </p>}</div>
     <p>Каждый рубеж засчитывается один раз при пополнении из свободных денег. Последующие расходы и изменение суммы цели сохраняют награду.</p>
     {state.badge_error || !state.badges ? <p role="status">Историю достижений пока не удалось проверить.</p> :
       !state.badges.length ? <p>Здесь появятся первые рубежи 25, 50 и 100 % и отметки за первую и пятую собранные цели.</p> :

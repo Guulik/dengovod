@@ -24,6 +24,7 @@ const challenge = z.object({
 const snapshot = z.object({
   version: z.string().min(1),
   financial_version: z.string(),
+  finance_unavailable: z.boolean().optional(),
   today: z.iso.date(),
   available: z.object({ achievements: z.boolean(), boss: z.boolean(), challenges: z.boolean() }),
   enabled: z.boolean(),
@@ -52,12 +53,12 @@ function rejected(error: ApiError) {
   return 'Не удалось изменить настройки. Проверьте выбор и доступность игры.'
 }
 
-export function usePlay() {
+export function usePlay(open: boolean) {
   const session = useSession()
   const client = useQueryClient()
   const queryKey = [...queryKeys.session(session.sessionId), 'play']
   const query = useQuery({
-    queryKey, gcTime: 0, retry: false, networkMode: 'always', enabled: !!session.token,
+    queryKey, gcTime: 0, staleTime: 0, retry: false, networkMode: 'always', enabled: open && !!session.token,
     refetchOnMount: 'always', refetchOnWindowFocus: 'always',
     queryFn: ({ signal }) => apiRequest('/play', snapshot, { session, signal }),
   })
@@ -93,12 +94,14 @@ export function usePlay() {
     }
   }
 
-  const state = query.error ? undefined : query.data
+  // Keep the last form mounted if a background refresh fails. It cannot submit
+  // a new action until a fresh settings version has been read.
+  const state = query.data
   return {
-    state, loading: query.isFetching, refresh, pending, error,
+    state, readFailed: !!query.error, loading: query.isFetching, refresh, pending, error,
     repeat: retry ? () => send(retry) : undefined,
     submit: (action: PlayAction) => {
-      if (!state || query.isFetching || retry) return
+      if (!open || !state || query.error || query.isFetching || retry) return
       return send({ ...action, command_id: commandId(), expected_version: state.version })
     },
   }
