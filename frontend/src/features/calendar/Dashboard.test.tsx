@@ -21,6 +21,7 @@ vi.mock('../../api/hooks', async (importOriginal) => ({
   useBalance: () => state.balance,
   useCalendar: vi.fn(() => state.calendar),
 }))
+vi.mock('../../api/savings', () => ({ useSavings: () => ({ data: undefined, isLoading: true }) }))
 vi.mock('../events/EventModal', () => ({ EventModal: () => null }))
 vi.mock('../balance/OnboardingModal', () => ({ OnboardingModal: () => null }))
 vi.mock('../balance/BalanceModal', () => ({ BalanceModal: () => null }))

@@ -17,6 +17,7 @@ import { moscowDateTime } from '../../lib/occurrences'
 import { useUIStore } from '../../stores/uiStore'
 import { EventModal } from '../events/EventModal'
 import { OnboardingModal } from '../balance/OnboardingModal'
+import { GoalsPanel } from '../savings/GoalsPanel'
 import { BalanceModal } from '../balance/BalanceModal'
 import { HorizonModal } from '../settings/HorizonModal'
 import { SettingsModal } from '../settings/SettingsModal'
@@ -226,7 +227,7 @@ function Summary({
         tone="accent"
         hint={`Прогноз на ${formatDate(forecast.horizon_date)} с учётом доходов и расходов`}
       />
-      <StatCard label="Текущий баланс" value={formatMoney(balance)} icon={<Coins size={18} />} onClick={onEditBalance} hint="Расчётный остаток: сверка, подтверждённые операции и стоимость завершённых дней" />
+      <StatCard label="Текущий баланс" value={formatMoney(balance)} icon={<Coins size={18} />} onClick={onEditBalance} hint="Свободные деньги с учётом сверки, фактов и завершённых дней, без целей" />
       <StatCard
         label="До горизонта"
         value={`${forecast.days_until_horizon} дн.`}
@@ -293,14 +294,15 @@ export function Dashboard() {
               onEditBalance={() => setBalanceOpen(true)}
             />
         )}
+        <GoalsPanel />
         <div className={`mt-5 grid gap-5 ${selectedDate ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
           <CalendarView days={calendar.data?.days ?? []} onRange={onRange} currentDate={currentDate} />
           <DayDetail day={selectedDay} explanation={explanation} anchor={currentBalance?.anchor?.anchored_at} />
         </div>
       </main>
-      <OnboardingModal open={needsAnchor && onboardingOpen} onClose={() => setOnboardingOpen(false)} />
+      <OnboardingModal open={onboardingOpen} onClose={() => setOnboardingOpen(false)} />
       <EventModal />
-      <BalanceModal />
+      <BalanceModal anchor={currentBalance?.anchor} />
       <HorizonModal />
       <SettingsModal />
     </>

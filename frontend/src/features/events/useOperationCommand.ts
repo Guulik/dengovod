@@ -60,7 +60,10 @@ export function useOperationCommand() {
         predicate: ({ state }) => state.status === 'success' && !state.isInvalidated && state.fetchStatus === 'idle',
       })
       const matchesCalendar = calendars.length > 0 && calendars.every(([, data]) => data?.version === result.version)
-      return { ...result, matchesCalendar }
+      const hasCalendar = client.getQueryCache().findAll({
+        queryKey: [...queryKeys.session(session.sessionId), 'calendar'], type: 'active',
+      }).length > 0
+      return { ...result, matchesCalendar, hasCalendar }
     } catch (cause) {
       if (!isCurrentSession(session)) return
       // A lost or unreadable response may follow a successful commit. Keep the
@@ -74,5 +77,5 @@ export function useOperationCommand() {
       locked.current = false
     }
   }
-  return { send, pending: mutation.isPending, retry, message, stale, reset: mutation.reset }
+  return { send, pending: mutation.isPending, retry, message, stale, reset: () => { mutation.reset(); setRetry(undefined) } }
 }

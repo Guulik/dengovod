@@ -1,78 +1,66 @@
-import { useEffect, useRef, useState } from 'react'
-import { errorMessage } from '../../api/client'
-import { useBalance, useSetAnchor } from '../../api/hooks'
-import { Button, ErrorNotice, Field, Input, Modal } from '../../components/ui'
+import { useState } from 'react'
+import { useSavings } from '../../api/savings'
+import type { Money } from '../../api/schemas'
+import { Button, Field, Input, Modal } from '../../components/ui'
 import { formatDate, moscowDate } from '../../lib/dates'
-import { currentSession, isCurrentSession } from '../../api/session'
-import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
+import { formatMoney, kopecksToInput } from '../../lib/money'
 import { useUIStore } from '../../stores/uiStore'
+import { CommandFeedback } from '../savings/CommandFeedback'
+import { useDraftGuard, useSavingsCommand } from '../savings/useSavingsCommand'
+import { FreeBalance, freeAmount } from './FreeBalance'
 
-export function BalanceModal() {
-  const open = useUIStore((state) => state.balanceOpen)
-  const setBalanceOpen = useUIStore((state) => state.setBalanceOpen)
-  const { data: balance } = useBalance()
-  const setAnchor = useSetAnchor()
-  const [amount, setAmount] = useState('')
-  const draftInitialized = useRef(false)
+type Props = { anchor?: { amount: Money; anchored_at: string } }
 
-  useEffect(() => {
-    if (!open) {
-      draftInitialized.current = false
-      setAmount('')
-      return
+export function BalanceModal({ anchor }: Props) {
+  const open = useUIStore(state => state.balanceOpen)
+  return open ? <Reconcile anchor={anchor} /> : null
+}
+
+function Reconcile({ anchor }: Props) {
+  const { data, error, refetch } = useSavings()
+  const command = useSavingsCommand()
+  const [draft, setDraft] = useState<{ value: string; version?: string }>()
+  const input = draft?.value ?? (data?.free ? kopecksToInput(data.free.amount) : '')
+  const parsed = freeAmount(input, data)
+  const stale = !!draft?.version && draft.version !== data?.version
+  useDraftGuard(!!draft || command.locked)
+  const close = () => useUIStore.getState().setBalanceOpen(false)
+  const cancel = () => {
+    if (command.repeat) {
+      if (!window.confirm('Результат неизвестен. Закрыть без повтора и сверить остатки?')) return
+      void command.refresh()
     }
-    if (!balance || draftInitialized.current) return
-    draftInitialized.current = true
-    setAmount(kopecksToInput(balance.computed_balance.amount))
-  }, [balance, open])
-
-  const parsed = parseRubles(amount)
-  const invalid = !Number.isInteger(parsed) || parsed < 0
-
-  const save = async () => {
-    if (invalid) return
-    const session = currentSession()
-    await setAnchor.mutateAsync(parsed)
-    if (isCurrentSession(session)) setBalanceOpen(false)
+    close()
   }
 
-  const anchorDate = balance ? moscowDate(new Date(balance.anchor.anchored_at)) : null
-
   return (
-    <Modal open={open} onClose={() => setBalanceOpen(false)} title="Текущий баланс">
-      <div className="space-y-4">
-        <p className="text-sm text-stone-600">
-          Текущий баланс — расчётный остаток с учётом подтверждённых операций и стоимости завершённых дней. Сверьте его с деньгами на счетах и укажите реальную сумму сейчас: дальнейший расчёт начнётся от этой точки.
-        </p>
-        {balance && (
-          <div className="rounded-2xl bg-stone-100 p-4 text-sm">
-            <p>
-              Сейчас в расчёте: <strong>{formatMoney(balance.computed_balance)}</strong>
-            </p>
-            {anchorDate && (
-              <p className="mt-1 text-stone-500">
-                Последняя точка: {formatMoney(balance.anchor.amount)} · {formatDate(anchorDate)}
-              </p>
-            )}
-          </div>
-        )}
-        <Field label="Новый баланс, ₽" hint="Сумма на счетах прямо сейчас">
-          <Input inputMode="decimal" value={amount} onChange={(event) => {
-            // A user can start typing before the first balance response arrives.
-            draftInitialized.current = true
-            setAmount(event.target.value)
-          }} autoFocus />
+    <Modal open onClose={command.pending ? undefined : cancel} title="Текущий баланс">
+      <form autoComplete="off" className="space-y-4 wrap-anywhere" onSubmit={event => {
+        event.preventDefault()
+        if (!data || stale || error || parsed.amount === undefined) return
+        void command.send(data.version, { action: 'reconcile', amount: parsed.amount }, close)
+      }}>
+        <p className="text-sm text-stone-600">Укажите только свободные деньги. Если на счёте лежат и накопления, вычтите их из суммы на счёте.</p>
+        {data?.free && !error && <div className="rounded-2xl bg-stone-100 p-4 text-sm">
+          <p>Сейчас в расчёте: <strong>{formatMoney(data.free)}</strong></p>
+          {anchor && <p className="mt-1 text-stone-600">Последняя точка: {formatMoney(anchor.amount)} · {formatDate(moscowDate(new Date(anchor.anchored_at)))}</p>}
+        </div>}
+        <Field label="Новый баланс, ₽ · Свободные деньги без целей" error={draft && parsed.error}>
+          <Input inputMode="decimal" value={input} disabled={command.locked} autoFocus onChange={event => {
+            setDraft({ value: event.target.value, version: data?.version })
+            command.clear()
+          }} />
         </Field>
-        {setAnchor.error && <ErrorNotice>{errorMessage(setAnchor.error)}</ErrorNotice>}
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setBalanceOpen(false)}>
-            Отмена
-          </Button>
-          <Button onClick={() => void save().catch(() => undefined)} disabled={setAnchor.isPending || invalid}>
-            {setAnchor.isPending ? 'Сохраняем…' : 'Сохранить'}
-          </Button>
+        <FreeBalance state={data} input={input} failed={!!error} reload={() => void refetch()} />
+        {stale && !command.locked && <p role="alert">Данные изменились. Сверьте суммы перед сохранением.
+          <Button type="button" variant="secondary" onClick={() => setDraft({ value: input, version: data?.version })}>Суммы проверены</Button>
+        </p>}
+        <CommandFeedback command={command} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="ghost" disabled={command.pending} onClick={cancel}>Отмена</Button>
+          <Button type="submit" disabled={!!error || stale || command.locked || parsed.amount === undefined}>Сохранить</Button>
         </div>
-      </div>
+      </form>
     </Modal>
   )
 }

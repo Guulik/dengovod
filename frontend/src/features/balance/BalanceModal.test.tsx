@@ -11,7 +11,9 @@ import { deferred, userA, userB } from '../../test/fixtures'
 
 const balanceData = (amount: number, asOf = new Date().toISOString()) => ({
   needs_balance_review: false,
-  computed_balance: { amount, currency: 'RUB' },
+  free: { amount, currency: 'RUB' }, total: { amount, currency: 'RUB' }, in_goals: { amount: 0, currency: 'RUB' },
+  financial_date: '2026-11-30', horizon_date: '2026-11-30', version: String(amount), revision: '1',
+  status: 'AVAILABLE', goals: [], plans: [],
   anchor: { id: userA.id, amount: { amount: 2000000, currency: 'RUB' }, anchored_at: '2026-11-30T08:00:00Z' },
   as_of: asOf,
 })
@@ -57,7 +59,7 @@ describe('balance reconciliation draft', () => {
     show()
     await tick()
     expect(input()).toHaveValue('20000')
-    const key = queryKeys.balance(currentSession().sessionId)
+    const key = queryKeys.savings(currentSession().sessionId)
     const originalAsOf = client.getQueryData<{ as_of: string }>(key)?.as_of
     fireEvent.change(input(), { target: { value: '12345,67' } })
     if (trigger === 'focus') act(() => window.dispatchEvent(new Event('focus')))
@@ -65,7 +67,7 @@ describe('balance reconciliation draft', () => {
     await tick()
     expect(reads).toBe(2)
     expect(client.getQueryData<{ as_of: string }>(key)?.as_of).not.toBe(originalAsOf)
-    expect(client.getQueryData<{ computed_balance: { amount: number } }>(key)?.computed_balance.amount).toBe(latestAmount)
+    expect(client.getQueryData<{ free: { amount: number } }>(key)?.free.amount).toBe(latestAmount)
     expect(input()).toHaveValue('12345,67')
     fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

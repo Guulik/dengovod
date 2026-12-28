@@ -14,6 +14,7 @@ export const queryKeys = {
   session: (sessionId: number) => ['private', sessionId] as const,
   forecast: (sessionId: number) => ['private', sessionId, 'forecast'] as const,
   balance: (sessionId: number) => ['private', sessionId, 'balance'] as const,
+  savings: (sessionId: number) => ['private', sessionId, 'savings'] as const,
   categories: (sessionId: number) => ['private', sessionId, 'categories'] as const,
   settings: (sessionId: number) => ['private', sessionId, 'settings'] as const,
   overrides: (sessionId: number) => ['private', sessionId, 'day-cost-overrides'] as const,
@@ -21,7 +22,7 @@ export const queryKeys = {
   productionCalendar: (sessionId: number, year: number) => ['private', sessionId, 'production-calendar', year] as const,
   calendar: (sessionId: number, from: string, to: string) => ['private', sessionId, 'calendar', from, to] as const,
 }
-function useSession(): Session {
+export function useSession(): Session {
   const token = useAuthStore((state) => state.token)
   const sessionId = useAuthStore((state) => state.sessionId)
   return { token, sessionId }
@@ -91,14 +92,11 @@ export function useOverrides() {
   return useQuery({ networkMode: 'always', queryKey: queryKeys.overrides(session.sessionId), queryFn: ({ signal }) => apiRequest('/day-cost-overrides', overridesSchema, { session, signal }), enabled: !!session.token })
 }
 
-function useInvalidateFinancials(session: Session, projectionsOnly = false) {
+function useInvalidateFinancials(session: Session) {
   const client = useQueryClient()
   return async () => {
     assertCurrentSession(session)
-    await client.invalidateQueries({
-      queryKey: queryKeys.session(session.sessionId),
-      predicate: projectionsOnly ? query => ['calendar', 'forecast', 'balance'].includes(String(query.queryKey[2])) : undefined,
-    })
+    await client.invalidateQueries({ queryKey: queryKeys.session(session.sessionId) })
     // Stop chained mutations and modal callbacks if the login changed while refetching.
     assertCurrentSession(session)
   }
@@ -107,22 +105,24 @@ function useInvalidateFinancials(session: Session, projectionsOnly = false) {
 export type OperationPlan = Pick<Occurrence, 'kind' | 'necessity' | 'category_id' | 'comment'> & {
   date: string
   amount: Money
+  goal_id: string | null
 }
-type Fact = { effective_at: string; counts_toward_day_budget: boolean }
+type Fact = { goal_id: string | null; effective_at: string; counts_toward_day_budget: boolean }
 type Target = { operation_id: string; expected_version: string }
 export type OperationCommand = { command_id: string } & (
   | { action: 'create'; plan: OperationPlan; fact?: Fact }
   | Target & { action: 'edit'; plan: OperationPlan }
   | Target & { action: 'confirm'; fact: Fact }
-  | Target & { action: 'unconfirm' | 'cancel' | 'restore' | 'delete' }
+  | Target & { action: 'cancel' }
+  | Target & { action: 'unconfirm' | 'restore' | 'delete'; restore_archived_goal_ids?: string[] }
 )
 
 export function useOperation() {
   const session = useSession()
-  const invalidate = useInvalidateFinancials(session, true)
+  const invalidate = useInvalidateFinancials(session)
   return useMutation({ networkMode: 'always', retry: false,
     mutationFn: ({ action, ...body }: OperationCommand) => apiRequest(
-      `/operations/${action}`, operationReceiptSchema, { method: 'POST', body, session },
+      `/operations/${action}`, operationReceiptSchema, { method: 'POST', body: { ...body, funding_aware: true }, session },
     ),
     onSuccess: invalidate,
     onError: (error) => {
