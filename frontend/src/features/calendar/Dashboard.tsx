@@ -15,6 +15,7 @@ import { horizonPolicyLabels } from '../../lib/horizon'
 import { formatMoney } from '../../lib/money'
 import { moscowDateTime } from '../../lib/occurrences'
 import { useUIStore } from '../../stores/uiStore'
+import { CushionCalculator } from '../cushion/CushionCalculator'
 import { EventModal } from '../events/EventModal'
 import { OnboardingModal } from '../balance/OnboardingModal'
 import { BalanceModal } from '../balance/BalanceModal'
@@ -270,7 +271,10 @@ export function Dashboard() {
       <main className="mx-auto max-w-[1480px] px-4 py-5 sm:px-6 sm:py-7">
         <div className="mb-5">
           <p className="text-sm font-semibold text-teal-700">Финансовый календарь</p>
-          <h1 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">План на месяц</h1>
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-2xl font-black tracking-tight sm:text-3xl">План на месяц</h1>
+            <CushionCalculator />
+          </div>
           {currentForecast && (
             <button
               type="button"

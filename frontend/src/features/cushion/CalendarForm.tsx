@@ -1,0 +1,93 @@
+import { addDays, parseISO } from 'date-fns'
+import { Plus, RotateCcw } from 'lucide-react'
+import { useRef, useState, type FormEvent } from 'react'
+import { Button, Field, Input } from '../../components/ui'
+import { today, toApiDate } from '../../lib/dates'
+import { AmountField } from './AmountField'
+import { parseAmount } from './format'
+import { calculateCalendar, type CalendarEstimate, type Scenario } from './calculateCushion'
+import { CalendarResult } from './CalendarResult'
+import { CalculationOutput } from './CalculationOutput'
+import { useCalculation } from './useCalculation'
+
+const emptyScenario = { reserve: '', purchase: '', date: '' }
+
+export function CalendarForm() {
+  const [reserve, setReserve] = useState('')
+  const [target, setTarget] = useState('90')
+  const [draft, setDraft] = useState<typeof emptyScenario | null>(null)
+  const { pending, result, error, run, reset } = useCalculation<CalendarEstimate>()
+  const original = useRef<CalendarEstimate | undefined>(undefined)
+  const start = today()
+  const end = toApiDate(addDays(parseISO(start), 365))
+  const cushion = parseAmount(reserve, 0)
+  const days = target ? Number(target) : 90
+  const invalidTarget = !/^\d*$/.test(target) || days < 1 || days > 366
+  const replacement = draft?.reserve ? parseAmount(draft.reserve, 0) : undefined
+  const purchase = draft?.purchase || draft?.date ? parseAmount(draft.purchase, 1) : undefined
+  const dateError = purchase && draft && (draft.date < start || draft.date > end)
+    ? 'Выберите дату в пределах 366 дней с сегодняшнего дня' : undefined
+  const invalidScenario = draft && ((!replacement && !purchase) || replacement?.error || purchase?.error || dateError)
+  const disabled = !!cushion.error || invalidTarget || !!invalidScenario
+
+  function editBase() {
+    original.current = undefined
+    reset()
+  }
+
+  function toggleScenario() {
+    if (draft) {
+      setDraft(null)
+      reset(original.current)
+    } else {
+      setDraft(emptyScenario)
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const { amount } = cushion
+    if (disabled || amount === undefined) return
+    let scenario: Scenario | undefined
+    if (draft) {
+      scenario = {}
+      if (replacement) scenario.reserve_kopecks = replacement.amount
+      if (purchase && purchase.amount !== undefined) scenario.purchase = { date: draft.date, amount_kopecks: purchase.amount }
+    }
+    if (!draft) original.current = undefined
+    const snapshot = await run(signal => calculateCalendar(amount, days, scenario, signal))
+    if (snapshot) original.current = { ...snapshot, scenario: null }
+  }
+
+  return (
+    <form autoComplete="off" noValidate onSubmit={submit}>
+      <p className="text-sm text-stone-600">С сегодняшнего дня учитываем остаток стоимости каждого дня и неоплаченные обязательные расходы. Доходы и текущий баланс не прибавляем.</p>
+      <div className="my-4 grid grid-cols-1 gap-3" onChange={editBase}>
+        <AmountField label="Сумма подушки, ₽" value={reserve} onChange={setReserve} error={reserve && cushion.error} autoFocus />
+        <Field label="Срок, дней" error={invalidTarget ? 'Укажите от 1 до 366 дней' : undefined}>
+          <Input inputMode="numeric" className="min-w-0 text-base" autoComplete="off" value={target} placeholder="90 по умолчанию"
+            onChange={event => setTarget(event.target.value)} aria-invalid={invalidTarget} />
+        </Field>
+      </div>
+      <Button type="button" variant="secondary" aria-expanded={!!draft} onClick={toggleScenario}
+        className="mb-3 w-full text-teal-800">
+        {draft ? <><RotateCcw size={16} />Сбросить сценарий</> : <><Plus size={16} />Что если</>}
+      </Button>
+      {draft && <div className="mb-4 grid grid-cols-1 gap-3 rounded-2xl bg-stone-100 p-3" onChange={() => reset()}>
+        <p className="text-sm text-stone-600">Измените сумму подушки или добавьте разовую покупку. Можно указать и то и другое.</p>
+        <AmountField label="Другая сумма подушки, ₽" value={draft.reserve} error={replacement?.error}
+          onChange={reserve => setDraft({ ...draft, reserve })} />
+        <AmountField label="Сумма покупки, ₽" value={draft.purchase} error={purchase?.error}
+          onChange={purchase => setDraft({ ...draft, purchase })} />
+        <Field label="Дата покупки" error={dateError}>
+          <Input type="date" className="min-w-0 text-base" min={start} max={end} value={draft.date}
+            aria-invalid={!!dateError} onChange={event => setDraft({ ...draft, date: event.target.value })} />
+        </Field>
+      </div>}
+      <p className="mb-3 text-xs leading-relaxed text-stone-600">По нажатию «Рассчитать» ваш сервер сверит ввод с вашим календарём за 366 дней. Ввод и результат не сохраняются. Бюджет и календарь не изменятся.</p>
+      <CalculationOutput disabled={disabled} pending={pending} error={error}>
+        {result && <CalendarResult estimate={result} />}
+      </CalculationOutput>
+    </form>
+  )
+}

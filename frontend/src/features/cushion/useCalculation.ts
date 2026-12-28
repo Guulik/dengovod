@@ -1,0 +1,38 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ApiError } from '../../api/client'
+
+type Feedback<T> = { pending?: boolean; result?: T; error?: string }
+
+export function useCalculation<T>() {
+  const [feedback, setFeedback] = useState<Feedback<T>>({})
+  const request = useRef<AbortController | null>(null)
+  useLayoutEffect(() => () => request.current?.abort(), [])
+
+  function reset(result?: T) {
+    request.current?.abort()
+    request.current = null
+    setFeedback({ result })
+  }
+
+  async function run(load: (signal: AbortSignal) => Promise<T>) {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setFeedback({ pending: true })
+    try {
+      const result = await load(controller.signal)
+      if (controller.signal.aborted) return
+      setFeedback({ result })
+      return result
+    } catch (error) {
+      if (controller.signal.aborted) return
+      setFeedback({ error: error instanceof ApiError && error.status === 400
+        ? 'Проверьте введённые данные и повторите расчёт.'
+        : 'Не удалось рассчитать срок. Попробуйте ещё раз.' })
+    } finally {
+      if (request.current === controller) request.current = null
+    }
+  }
+
+  return { ...feedback, reset, run }
+}
