@@ -14,7 +14,7 @@ export function CalculationOutput({ disabled, pending, error, children }: Props)
   return (
     <>
       <Button type="submit" className="min-h-11 w-full" disabled={disabled} aria-disabled={!!pending}>Рассчитать</Button>
-      <div ref={output} tabIndex={-1} role="region" aria-label="Результат расчёта" className="scroll-mt-20 rounded-2xl focus-visible:outline-2 focus-visible:outline-teal-700">
+      <div ref={output} tabIndex={ready ? 0 : -1} role="region" aria-label="Результат расчёта" className="scroll-mt-20 rounded-2xl focus-visible:outline-2 focus-visible:outline-teal-700">
         <div role="status" aria-atomic="true">
           {pending && <p className="mt-3 text-center text-sm text-teal-800">Рассчитываем…</p>}
           {children}

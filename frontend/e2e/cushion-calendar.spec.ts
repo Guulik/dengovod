@@ -167,3 +167,14 @@ test('если расходов нет, показана нижняя грани
   await expect(reserve).toHaveValue('')
   await expect(result).toBeEmpty()
 })
+
+test('фокус после расчёта остаётся в диалоге и возвращается по Escape', async ({ page, request }) => {
+  const { login } = await dailyBudget(request)
+  const { dialog, reserve } = await openCalendar(page, login)
+  await reserve.press('Enter')
+  await expect(dialog.getByRole('region', { name: 'Результат расчёта' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: 'Закрыть' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: title })).toBeFocused()
+})
