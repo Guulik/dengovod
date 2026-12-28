@@ -35,11 +35,12 @@ async function respond(data: unknown) {
   await act(async () => { fireEvent.click(calculate()) })
 }
 
+let mounted: ReturnType<typeof render>
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime('2026-07-10T09:00:00Z')
   useAuthStore.getState().setAuth('test-a', userA)
   vi.stubGlobal('fetch', fetchMock)
-  render(<StrictMode><CushionCalculator /></StrictMode>)
+  mounted = render(<StrictMode><CushionCalculator /></StrictMode>)
   launch().focus()
   fireEvent.click(launch())
 })
@@ -309,4 +310,30 @@ describe('session, keyboard and stale results', () => {
     expect(input(expenses)).toHaveValue('')
     expect(status()).toBeEmptyDOMElement()
   })
+})
+
+it('clears the result and pending request at midnight while keeping the amount', async () => {
+  fill(reserve, '10000')
+  fill(/^Срок/, '7')
+  await respond(calendar)
+  expect(screen.getByRole('region', { name: 'Результат расчёта' })).toHaveFocus()
+  fireEvent.click(button('Что если'))
+  fill(/^Другая сумма/, '5000')
+  const response = deferred<Response>()
+  fetchMock.mockReturnValueOnce(response.promise)
+  fireEvent.click(calculate())
+  mounted.rerender(<StrictMode><CushionCalculator financialDate="2026-07-11" /></StrictMode>)
+  expect(fetchMock.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
+  await act(async () => response.resolve(Response.json(calendar)))
+  fireEvent.click(button('Сбросить сценарий'))
+  expect(input(reserve)).toHaveValue('10000')
+  expect(screen.getByText(/Начался новый день/)).toBeVisible()
+  expect(screen.queryByText(/Первая нехватка/)).toBeNull()
+})
+
+it('explains calendar limits separately from invalid input', async () => {
+  fill(reserve, '1000')
+  fetchMock.mockResolvedValueOnce(Response.json({ error: { code: 'VALIDATION_ERROR', message: 'limit', details: [{ field: 'range', message: 'range' }] } }, { status: 400 }))
+  await act(async () => { fireEvent.click(calculate()) })
+  expect(screen.getByRole('alert')).toHaveTextContent('Свои расходы')
 })

@@ -19,15 +19,15 @@ type cushionStore struct {
 	err   error
 }
 
-func (s *cushionStore) FinancialSnapshot(ctx context.Context, owner uuid.UUID) (domain.FinancialSnapshot, error) {
+func (s *cushionStore) CushionSnapshot(ctx context.Context, owner uuid.UUID, clock func() time.Time) (domain.FinancialSnapshot, time.Time, error) {
 	s.reads++
 	if owner != s.owner {
-		return domain.FinancialSnapshot{}, domain.ErrNotFound
+		return domain.FinancialSnapshot{}, time.Time{}, domain.ErrNotFound
 	}
 	if ctx.Err() != nil {
-		return domain.FinancialSnapshot{}, ctx.Err()
+		return domain.FinancialSnapshot{}, time.Time{}, ctx.Err()
 	}
-	return domain.FinancialSnapshot{Settings: domain.UserSettings{UserID: owner, BaseDayCost: domain.Rub(1)}}, s.err
+	return domain.FinancialSnapshot{Settings: domain.UserSettings{UserID: owner, BaseDayCost: domain.Rub(1)}}, clock(), s.err
 }
 
 func TestCalendarCushionUsesOneSnapshotAndClock(t *testing.T) {

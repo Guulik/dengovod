@@ -8,9 +8,9 @@ import (
 )
 
 func (a *App) CalendarCushion(ctx context.Context, userID uuid.UUID, request forecast.CalendarCushionRequest) (forecast.CalendarCushionResult, error) {
-	snapshot, err := a.store.FinancialSnapshot(ctx, userID)
+	snapshot, now, err := a.store.CushionSnapshot(ctx, userID, a.Now)
 	if err != nil {
 		return forecast.CalendarCushionResult{}, err
 	}
-	return forecast.CalculateCalendarCushion(ctx, snapshot, a.Now(), request)
+	return forecast.CalculateCalendarCushion(ctx, snapshot, now, request)
 }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 
 type Feedback<T> = { pending?: boolean; result?: T; error?: string }
@@ -8,11 +8,11 @@ export function useCalculation<T>() {
   const request = useRef<AbortController | null>(null)
   useLayoutEffect(() => () => request.current?.abort(), [])
 
-  function reset(result?: T) {
+  const reset = useCallback((result?: T) => {
     request.current?.abort()
     request.current = null
     setFeedback({ result })
-  }
+  }, [])
 
   async function run(load: (signal: AbortSignal) => Promise<T>) {
     if (request.current) return
@@ -26,6 +26,10 @@ export function useCalculation<T>() {
       return result
     } catch (error) {
       if (controller.signal.aborted) return
+      if (error instanceof ApiError && error.details.some(detail => detail.field === 'range')) {
+        setFeedback({ error: 'Для календарного расчёта слишком много операций. Выберите «Свои расходы» для ручной оценки.' })
+        return
+      }
       setFeedback({ error: error instanceof ApiError && error.status === 400
         ? 'Проверьте введённые данные и повторите расчёт.'
         : 'Не удалось рассчитать срок. Попробуйте ещё раз.' })

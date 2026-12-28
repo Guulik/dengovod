@@ -47,5 +47,6 @@ type Store interface {
 	CategoryRepository
 	ExecuteOperation(context.Context, uuid.UUID, domain.OperationCommand, func() time.Time) (domain.OperationReceipt, error)
 	ChangeOccurrence(context.Context, uuid.UUID, uuid.UUID, domain.CalendarDate, domain.OccurrenceChange) (domain.OccurrenceResult, error)
+	CushionSnapshot(context.Context, uuid.UUID, func() time.Time) (domain.FinancialSnapshot, time.Time, error)
 	FinancialSnapshot(context.Context, uuid.UUID) (domain.FinancialSnapshot, error)
 }

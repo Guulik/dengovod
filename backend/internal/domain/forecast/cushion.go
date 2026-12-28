@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/google/uuid"
@@ -227,11 +228,14 @@ func cushionRunway(costs []cushionCost, names map[uuid.UUID]string, target int, 
 }
 
 func paymentName(o domain.EventOccurrence, categories map[uuid.UUID]string) string {
-	if name := strings.TrimSpace(o.Comment); name != "" {
+	trim := func(s string) string {
+		return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == 0xfeff })
+	}
+	if name := trim(o.Comment); name != "" {
 		return name
 	}
-	if o.CategoryID != nil && categories[*o.CategoryID] != "" {
-		return categories[*o.CategoryID]
+	if o.CategoryID != nil && trim(categories[*o.CategoryID]) != "" {
+		return trim(categories[*o.CategoryID])
 	}
 	return "Обязательный расход"
 }

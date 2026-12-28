@@ -7,12 +7,14 @@ export function CalculationOutput({ disabled, pending, error, children }: Props)
   const output = useRef<HTMLDivElement>(null)
   const ready = !!children || !!error
   useLayoutEffect(() => {
-    if (ready) output.current?.scrollIntoView?.({ block: 'nearest' })
+    if (!ready) return
+    output.current?.focus({ preventScroll: true })
+    output.current?.scrollIntoView?.({ block: 'start' })
   }, [ready])
   return (
     <>
       <Button type="submit" className="min-h-11 w-full" disabled={disabled} aria-disabled={!!pending}>Рассчитать</Button>
-      <div ref={output} className="scroll-mt-20">
+      <div ref={output} tabIndex={-1} role="region" aria-label="Результат расчёта" className="scroll-mt-20 rounded-2xl focus-visible:outline-2 focus-visible:outline-teal-700">
         <div role="status" aria-atomic="true">
           {pending && <p className="mt-3 text-center text-sm text-teal-800">Рассчитываем…</p>}
           {children}

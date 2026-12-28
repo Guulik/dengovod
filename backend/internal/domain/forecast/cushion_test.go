@@ -180,3 +180,14 @@ func TestCalendarCushionNoPartialResult(t *testing.T) {
 		t.Fatalf("too many operations: %+v, %v", got, err)
 	}
 }
+
+func TestCushionPaymentInvisibleName(t *testing.T) {
+	id := uuid.New()
+	o := domain.EventOccurrence{Comment: " \ufeff ", CategoryID: &id}
+	if got := paymentName(o, map[uuid.UUID]string{id: "Rent"}); got != "Rent" {
+		t.Fatal(got)
+	}
+	if got := paymentName(o, map[uuid.UUID]string{id: "\ufeff"}); got != "Обязательный расход" {
+		t.Fatal(got)
+	}
+}

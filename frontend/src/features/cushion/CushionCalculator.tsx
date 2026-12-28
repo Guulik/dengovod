@@ -5,9 +5,13 @@ import { useAuthStore } from '../../stores/authStore'
 import { CalendarForm } from './CalendarForm'
 import { ManualForm } from './ManualForm'
 
+import type { Money } from '../../api/schemas'
+
+type Props = { financialDate?: string; dayCost?: Money }
+
 const title = 'На сколько хватит подушки?'
 
-function CalculatorModes() {
+function CalculatorModes(props: Props) {
   const [manual, setManual] = useState(false)
   return (
     <>
@@ -18,12 +22,12 @@ function CalculatorModes() {
             onClick={() => setManual(index === 1)}>{label}</Button>
         ))}
       </div>
-      {manual ? <ManualForm /> : <CalendarForm />}
+      {manual ? <ManualForm /> : <CalendarForm {...props} />}
     </>
   )
 }
 
-export function CushionCalculator() {
+export function CushionCalculator(props: Props) {
   const session = useAuthStore(state => state.sessionId)
   const [openFor, setOpenFor] = useState<number | null>(null)
   return (
@@ -33,7 +37,7 @@ export function CushionCalculator() {
         <ShieldCheck size={18} aria-hidden="true" />{title}
       </Button>
       <Modal open={openFor === session} title={title} onClose={() => setOpenFor(null)}>
-        <CalculatorModes />
+        <CalculatorModes {...props} />
       </Modal>
     </>
   )

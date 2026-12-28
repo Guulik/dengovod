@@ -1,6 +1,6 @@
 import { addDays, parseISO } from 'date-fns'
 import { Plus, RotateCcw } from 'lucide-react'
-import { useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, Field, Input } from '../../components/ui'
 import { today, toApiDate } from '../../lib/dates'
 import { AmountField } from './AmountField'
@@ -10,15 +10,27 @@ import { CalendarResult } from './CalendarResult'
 import { CalculationOutput } from './CalculationOutput'
 import { useCalculation } from './useCalculation'
 
+import type { Money } from '../../api/schemas'
+import { formatMoney } from '../../lib/money'
+
 const emptyScenario = { reserve: '', purchase: '', date: '' }
 
-export function CalendarForm() {
+export function CalendarForm({ financialDate, dayCost }: { financialDate?: string; dayCost?: Money }) {
   const [reserve, setReserve] = useState('')
   const [target, setTarget] = useState('90')
   const [draft, setDraft] = useState<typeof emptyScenario | null>(null)
   const { pending, result, error, run, reset } = useCalculation<CalendarEstimate>()
   const original = useRef<CalendarEstimate | undefined>(undefined)
-  const start = today()
+  const start = financialDate ?? today()
+  const previousDate = useRef(start)
+  const [newDay, setNewDay] = useState(false)
+  useLayoutEffect(() => {
+    if (previousDate.current === start) return
+    previousDate.current = start
+    original.current = undefined
+    reset()
+    setNewDay(true)
+  }, [start, reset])
   const end = toApiDate(addDays(parseISO(start), 365))
   const cushion = parseAmount(reserve, 0)
   const days = target ? Number(target) : 90
@@ -48,6 +60,7 @@ export function CalendarForm() {
     event.preventDefault()
     const { amount } = cushion
     if (disabled || amount === undefined) return
+    setNewDay(false)
     let scenario: Scenario | undefined
     if (draft) {
       scenario = {}
@@ -62,6 +75,8 @@ export function CalendarForm() {
   return (
     <form autoComplete="off" noValidate onSubmit={submit}>
       <p className="text-sm text-stone-600">С сегодняшнего дня учитываем остаток стоимости каждого дня и неоплаченные обязательные расходы. Доходы и текущий баланс не прибавляем.</p>
+      {dayCost && <p className="mt-2 text-sm text-stone-700">Стоимость дня сегодня — {formatMoney(dayCost)} до вычета покупок.</p>}
+      {newDay && <p role="status" className="mt-2 text-sm text-amber-800">Начался новый день. Повторите расчёт.</p>}
       <div className="my-4 grid grid-cols-1 gap-3" onChange={editBase}>
         <AmountField label="Сумма подушки, ₽" value={reserve} onChange={setReserve} error={reserve && cushion.error} autoFocus />
         <Field label="Срок, дней" error={invalidTarget ? 'Укажите от 1 до 366 дней' : undefined}>

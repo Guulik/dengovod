@@ -43,7 +43,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const future = item.scheduled_date > today()
   const unavailable = !item.plan_available
   const error = validationError || message
-  useEffect(() => { if (error) alert.current?.focus() }, [error])
+  useEffect(() => { if (error && !document.querySelector('[aria-modal="true"]')) alert.current?.focus() }, [error])
   useEffect(() => { if (confirming) fields.current?.querySelector('input')?.focus() }, [confirming])
 
   const change = async (command: OperationCommand) => {
