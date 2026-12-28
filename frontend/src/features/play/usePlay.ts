@@ -78,6 +78,13 @@ export function usePlay(open: boolean) {
       if (!isCurrentSession(session)) return
       if (result.command_id !== body.command_id) throw new Error('Mismatched receipt')
       setRetry(undefined)
+      if (body.action === 'disable') {
+        // A failed refresh must not bring back results from before the receipt.
+        await client.cancelQueries({ queryKey })
+        if (!isCurrentSession(session)) return
+        client.setQueryData<PlayState>(queryKey, previous =>
+          previous && { ...previous, enabled: false, version: result.version })
+      }
       await client.invalidateQueries({ queryKey })
     } catch (cause) {
       if (!isCurrentSession(session)) return

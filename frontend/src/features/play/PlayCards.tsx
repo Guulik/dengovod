@@ -25,12 +25,19 @@ const titles = { boss: 'Босс цели', save: 'Накопить к дате'
 const labels = { boss: 'Цель для босса', save: 'Цель для накопления', runway: 'Цель для подушки' }
 const start = { boss: 'Выбрать босса', save: 'Начать испытание на сумму', runway: 'Начать испытание на дни' }
 
-function ChooseGoal({ kind, state, goals, rows, submit }: Options & { kind: keyof typeof start }) {
+function useGoalDraft() {
   const [selected, setSelected] = useState('')
   const [date, setDate] = useState('')
   const [extra, setExtra] = useState('')
-  const errorId = useId()
   useDraftGuard(!!(selected || date || extra))
+  return { selected, setSelected, date, setDate, extra, setExtra }
+}
+
+function ChooseGoal({ kind, state, goals, rows, submit, draft }: Options & {
+  kind: keyof typeof start; draft: ReturnType<typeof useGoalDraft>
+}) {
+  const { selected, setSelected, date, setDate, extra, setExtra } = draft
+  const errorId = useId()
   const runway = kind === 'runway'
   const options = goals?.filter(goal => !goal.archived_at && (runway
     ? goal.balance.amount >= 0 : !!rows?.find(row => row.goal_id === goal.id)?.target_kopecks))
@@ -81,7 +88,9 @@ function ChooseGoal({ kind, state, goals, rows, submit }: Options & { kind: keyo
   </form>
 }
 
-export function Boss(props: Options) {
+export function Boss(props: Options & { visible: boolean }) {
+  const draft = useGoalDraft()
+  if (!props.visible) return null
   const { state, goals, rows, submit } = props
   const goal = goals?.find(goal => goal.id === state.boss_goal_id)
   const row = rows?.find(item => item.goal_id === state.boss_goal_id)
@@ -100,7 +109,7 @@ export function Boss(props: Options) {
         <p>Собрано {row.percent}% от {rubles(BigInt(row.target_kopecks!))}</p>
       </div> : <p>Нет актуального прогресса. Проверьте цель и её сумму или отключите босса и выберите другую цель.</p>}
       <Button type="button" variant="secondary" onClick={() => submit({ action: 'stop_boss' })}>Отключить босса</Button>
-    </> : <ChooseGoal {...props} kind="boss" />}
+    </> : <ChooseGoal {...props} draft={draft} kind="boss" />}
   </article>
 }
 
@@ -133,7 +142,9 @@ function RunwayResult({ current, goal }: { current: Challenge; goal?: SavingsGoa
   </div>
 }
 
-export function ChallengeCard(props: Options & { kind: Challenge['kind']; current?: Challenge }) {
+export function ChallengeCard(props: Options & { visible: boolean; kind: Challenge['kind']; current?: Challenge }) {
+  const draft = useGoalDraft()
+  if (!props.visible) return null
   const { kind, current, goals, submit, state } = props
   const save = kind === 'save'
   const Icon = save ? CalendarCheck : Umbrella
@@ -148,7 +159,7 @@ export function ChallengeCard(props: Options & { kind: Challenge['kind']; curren
       <Button variant="secondary" type="button" onClick={() => submit({ action: save ? 'stop_save' : 'stop_runway' })}>
         {save ? 'Отказаться от испытания на сумму' : 'Отказаться от испытания на дни'}
       </Button>
-    </> : <ChooseGoal {...props} kind={kind} />}
+    </> : <ChooseGoal {...props} draft={draft} kind={kind} />}
   </article>
 }
 
@@ -162,10 +173,12 @@ export function Collection({ state, goals }: Options) {
   const lastCount = useRef(count)
   const [added, setAdded] = useState(0)
   useEffect(() => {
-    if (count === undefined) return
     const previous = lastCount.current
     lastCount.current = count
-    if (previous === undefined || count <= previous) return
+    if (count === undefined || previous === undefined || count <= previous) {
+      setAdded(0)
+      return
+    }
     setAdded(count - previous)
     const timer = window.setTimeout(() => setAdded(0), 6000)
     return () => window.clearTimeout(timer)

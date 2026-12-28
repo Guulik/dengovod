@@ -113,11 +113,12 @@ function Preferences({ state, submit, refresh }: {
     </div>
     {incomplete && (savings.isFetching || progress.isFetching ? <p role="status">Сверяем данные целей…</p> :
       <ErrorNotice>Не удалось сверить все данные целей. <Button variant="secondary" type="button" onClick={refresh}>Обновить данные</Button></ErrorNotice>)}
-    {(boss || tasks) && <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-3">
-      {boss && <Boss {...options} />}
-      {tasks && <>
-        <ChallengeCard {...options} kind="save" current={save} />
-        <ChallengeCard {...options} kind="runway" current={runway} />
+    {/* Keep drafts mounted across finance outages. Starting or stopping a choice resets only its own form. */}
+    {enabled && (available.boss || available.challenges) && <div hidden={unavailable} className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-3">
+      {available.boss && <Boss key={boss_goal_id ?? 'boss'} {...options} visible={show} />}
+      {available.challenges && <>
+        <ChallengeCard key={save ? 'active-save' : 'save'} {...options} visible={show} kind="save" current={save} />
+        <ChallengeCard key={runway ? 'active-runway' : 'runway'} {...options} visible={show} kind="runway" current={runway} />
       </>}
     </div>}
     {awards && <Collection {...options} />}

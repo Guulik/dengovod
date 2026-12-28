@@ -491,3 +491,87 @@ describe('keyboard feedback', () => {
     await screen.findByText('Новые достижения · 3')
   })
 })
+
+describe('confirmed preferences and temporary outages', () => {
+  it('hides results as soon as disabling succeeds even if the following GET fails', async () => {
+    state = { ...settings, badges, boss_goal_id: goalId, challenges: [runway] }
+    mount()
+    await screen.findByText(/HP · 250/)
+    expect(screen.getByText('Пять разных целей')).toBeVisible()
+    expect(screen.getByText('Осталось добавить 1 день')).toBeVisible()
+    readPlay = () => Response.json({ error: { code: 'UNAVAILABLE', message: 'Temporary' } }, { status: 503 })
+    click('Выключить игру')
+    expect(await submitted()).toMatchObject({ action: 'disable' })
+    await screen.findByText('Повторить чтение')
+    expect(screen.queryByText(/Пять разных целей|HP ·|Осталось добавить|Начать испытание|Выключить игру/)).toBeNull()
+    click('Игровой режим')
+    click('Игровой режим')
+    await screen.findByText('Повторить чтение')
+    expect(screen.queryByText(/Пять разных целей|HP ·|Осталось добавить|Начать испытание|Выключить игру/)).toBeNull()
+    readPlay = () => Response.json({ ...state, enabled: false, version: 'updated' })
+    click('Повторить чтение')
+    await waitFor(() => expect(button('Включить игру')).toBeEnabled())
+    expect(writes).toHaveLength(1)
+  })
+
+  it('keeps goal and date across unavailable finances without showing results or losing stop controls', async () => {
+    state = { ...settings, badges, challenges: [runway] }
+    mount()
+    await choose('Цель для накопления')
+    await choose('Цель для босса')
+    fireEvent.change(screen.getByLabelText(/Дата включительно/), { target: { value: day } })
+    state = { ...state, financial_version: '', finance_unavailable: true, challenges: [{ kind: 'runway', goal_id: reserve }] }
+    await refresh()
+    await screen.findByText(/Финансовые данные недоступны/)
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByText(/На старте|Осталось добавить|Пять разных целей|Начать испытание/)).toBeNull()
+    expect(button('Отказаться от испытания на дни')).toBeEnabled()
+    state = { ...settings, version: 'recovered', challenges: [runway] }
+    click('Обновить данные')
+    expect(await screen.findByLabelText('Цель для накопления')).toHaveValue(goalId)
+    expect(screen.getByLabelText('Цель для босса')).toHaveValue(goalId)
+    expect(screen.getByLabelText(/Дата включительно/)).toHaveValue(day)
+    expect(writes).toHaveLength(0)
+    click('Начать испытание на сумму')
+    expect(await submitted()).toMatchObject({ action: 'save', goal_id: goalId, deadline: day, expected_version: 'recovered' })
+  })
+
+  it('retains a runway draft during an outage only for the same session', async () => {
+    mount()
+    await choose('Цель для подушки', reserve)
+    await choose('На сколько дней увеличить запас', '14')
+    state = { ...settings, financial_version: '', finance_unavailable: true }
+    await refresh()
+    await screen.findByText(/Финансовые данные недоступны/)
+    state = settings
+    await refresh()
+    expect(await screen.findByLabelText('Цель для подушки')).toHaveValue(reserve)
+    expect(screen.getByLabelText('На сколько дней увеличить запас')).toHaveValue('14')
+
+    state = { ...settings, financial_version: '', finance_unavailable: true }
+    await refresh()
+    await screen.findByText(/Финансовые данные недоступны/)
+    act(() => useAuthStore.getState().setAuth('test-B', userB))
+    expect(button('Игровой режим')).toHaveAttribute('aria-expanded', 'false')
+    state = settings
+    click('Игровой режим')
+    expect(await screen.findByLabelText('Цель для подушки')).toHaveValue('')
+    expect(screen.getByLabelText('На сколько дней увеличить запас')).toHaveValue('')
+    expect(writes).toHaveLength(0)
+  })
+
+  it('discards an interrupted badge announcement on recovery with the same count', async () => {
+    mount()
+    await screen.findByText(/Здесь появятся первые рубежи/)
+    state = { ...settings, badges: badges.slice(0, 1) }
+    await refresh()
+    await screen.findByText('Получено новое достижение')
+    state = { ...state, badge_error: true }
+    await refresh()
+    await screen.findByText(/Историю достижений пока/)
+    state = { ...state, badge_error: false }
+    await refresh()
+    await screen.findByText('25 % цели')
+    expect(screen.queryByText('Получено новое достижение')).toBeNull()
+  })
+})
