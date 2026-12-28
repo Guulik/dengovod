@@ -130,7 +130,7 @@ export function OperationReview({ snapshot, onClose, onResolved }: {
           : <p>План исчезнет из календаря и прогноза. Текущий баланс не изменится.</p>)}
         <CorrectionEffects snapshot={snapshot} />
         <p>Остальные операции сохранятся.</p>
-        {message && <div ref={alert} tabIndex={-1}><ErrorNotice>{message} {retry && 'Результат неизвестен. Повтор безопасен. Закрытие не отменяет отправленную операцию.'}</ErrorNotice></div>}
+        {message && <div ref={alert} tabIndex={-1}><ErrorNotice>{message} {retry && <>{action === 'delete' ? 'Результат удаления неизвестен.' : 'Результат неизвестен.'} Повтор безопасен. Закрытие не отменяет отправленную операцию.</>}</ErrorNotice></div>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button autoFocus variant="secondary" onClick={onClose} disabled={pending}>{retry ? 'Закрыть' : 'Отмена'}</Button>
           <Button variant={action === 'delete' ? 'danger' : 'primary'} onClick={() => void submit()} disabled={pending || stale}>

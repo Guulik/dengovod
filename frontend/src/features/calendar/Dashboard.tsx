@@ -19,6 +19,7 @@ import { useSavings } from '../../api/savings'
 import { CushionCalculator } from '../cushion/CushionCalculator'
 import { EventModal } from '../events/EventModal'
 import { OnboardingModal } from '../balance/OnboardingModal'
+import { PlayPanel } from '../play/PlayPanel'
 import { GoalsPanel } from '../savings/GoalsPanel'
 import { BalanceModal } from '../balance/BalanceModal'
 import { HorizonModal } from '../settings/HorizonModal'
@@ -302,6 +303,7 @@ export function Dashboard() {
             />
         )}
         <GoalsPanel />
+        <PlayPanel />
         <div className={`mt-5 grid gap-5 ${selectedDate ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
           <CalendarView days={calendar.data?.days ?? []} onRange={onRange} currentDate={currentDate} />
           <DayDetail day={selectedDay} explanation={explanation} anchor={currentBalance?.anchor?.anchored_at} />

@@ -21,6 +21,7 @@ vi.mock('../../api/hooks', async (importOriginal) => ({
   useBalance: () => state.balance,
   useCalendar: vi.fn(() => state.calendar),
 }))
+vi.mock('../play/PlayPanel', () => ({ PlayPanel: () => null }))
 vi.mock('../../api/savings', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../api/savings')>(),
   useSavings: () => ({ data: undefined, isLoading: true }),

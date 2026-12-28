@@ -7,6 +7,7 @@ import { isCurrentSession } from '../../api/session'
 import type { SavingsGoal } from '../../api/savings'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
 import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
+import { useDraftGuard } from './useSavingsCommand'
 import { commandId } from '../events/useOperationCommand'
 
 const path = '/savings/progress'
@@ -35,17 +36,24 @@ export function Progress(props: Props) {
   return <TargetEditor key={`${session.sessionId}-${props.goal.id}`} {...props} />
 }
 
+// oxlint-disable-next-line react/only-export-components -- Share the same response schema and query key with the optional goal display.
+export function useGoalProgress(version?: string) {
+  const session = useSession()
+  const queryKey = [...queryKeys.session(session.sessionId), 'goal-progress', version]
+  return useQuery({
+    queryKey, networkMode: 'always', enabled: !!session.token && !!version, retry: false,
+    queryFn: ({ signal }) => apiRequest(path, response, { signal, session }),
+  })
+}
+
 function TargetEditor({ goal, version }: Props) {
   const session = useSession()
   const client = useQueryClient()
-  const queryKey = [...queryKeys.session(session.sessionId), 'goal-progress', version]
-  const progress = useQuery({
-    queryKey, networkMode: 'always', enabled: !!session.token, retry: false,
-    queryFn: ({ signal }) => apiRequest(path, response, { signal, session }),
-  })
+  const progress = useGoalProgress(version)
   const row = !progress.error && progress.data?.version === version
     ? progress.data.goals.find(item => item.goal_id === goal.id) : undefined
   const [draft, setDraft] = useState<Draft>()
+  useDraftGuard(!!draft)
   const [retry, setRetry] = useState<Change>()
   const [issue, setIssue] = useState('')
   const [sending, setSending] = useState(false)
@@ -104,7 +112,8 @@ function TargetEditor({ goal, version }: Props) {
         className="h-2 overflow-hidden rounded-full bg-stone-200">
         <div className="h-full rounded-full bg-teal-700" style={{ width: `${row.percent}%` }} />
       </div>
-      <p className="font-semibold text-teal-800">{row.reached ? 'Цель достигнута' : 'Осталось накопить ' + money(row.remaining_kopecks!)}</p>
+      {row.reached && <p className="font-semibold text-teal-800">Цель достигнута</p>}
+      {row.remaining_kopecks !== null && <p className="font-semibold text-teal-800">Осталось накопить {money(row.remaining_kopecks)}</p>}
     </div>}
     {!row && (progress.isFetching ? <p>Обновляем прогресс…</p> :
       <Button variant="secondary" type="button" onClick={() => void refresh()}>Обновить данные цели</Button>)}
