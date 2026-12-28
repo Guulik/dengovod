@@ -7,17 +7,19 @@ import { formatMoney, kopecksToInput } from '../../lib/money'
 import { useUIStore } from '../../stores/uiStore'
 import { CommandFeedback } from '../savings/CommandFeedback'
 import { useDraftGuard, useSavingsCommand } from '../savings/useSavingsCommand'
-import { FreeBalance, freeAmount } from './FreeBalance'
+import { FreeBalance } from './FreeBalance'
+import { freeAmount } from './freeAmount'
 
 type Props = { anchor?: { amount: Money; anchored_at: string } }
 
 export function BalanceModal({ anchor }: Props) {
   const open = useUIStore(state => state.balanceOpen)
-  return open ? <Reconcile anchor={anchor} /> : null
+  const savings = useSavings()
+  return open ? <Reconcile anchor={anchor} savings={savings} /> : null
 }
 
-function Reconcile({ anchor }: Props) {
-  const { data, error, refetch } = useSavings()
+function Reconcile({ anchor, savings }: Props & { savings: ReturnType<typeof useSavings> }) {
+  const { data, error, refetch } = savings
   const command = useSavingsCommand()
   const [draft, setDraft] = useState<{ value: string; version?: string }>()
   const input = draft?.value ?? (data?.free ? kopecksToInput(data.free.amount) : '')
@@ -47,7 +49,7 @@ function Reconcile({ anchor }: Props) {
         </div>}
         <Field label="Новый баланс, ₽ · Свободные деньги без целей" error={draft && parsed.error}>
           <Input inputMode="decimal" value={input} disabled={command.locked} autoFocus onChange={event => {
-            setDraft({ value: event.target.value, version: data?.version })
+            setDraft({ value: event.target.value, version: draft?.version ?? data?.version })
             command.clear()
           }} />
         </Field>
