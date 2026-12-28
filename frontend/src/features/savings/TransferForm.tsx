@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { SavingsGoal, SavingsState } from '../../api/savings'
 import { Button, ErrorNotice, Field, Input, Select } from '../../components/ui'
 import { formatMoney, parseRubles } from '../../lib/money'
+import { SignedAmount } from '../events/Funding'
 import { goalLabel } from './goalNames'
 import type { Receipt, SavingsCommand } from './useSavingsCommand'
 
@@ -16,10 +17,11 @@ type Props = {
 const money = (amount: number) => formatMoney({ amount, currency: 'RUB' })
 
 function Change({ label, before, delta }: { label: string; before?: number; delta: number }) {
+  const value = before === undefined ? null : { amount: before, currency: 'RUB' as const }
   return (
     <div className="border-b border-stone-200 py-2">
       <dt className="font-medium">{label}</dt>
-      <dd className="tabular-nums">{before === undefined ? 'Неизвестно' : <>{money(before)} → <strong>{money(before + delta)}</strong></>}</dd>
+      <dd className="tabular-nums">{before === undefined ? 'Неизвестно' : <><SignedAmount value={value} /> → <strong><SignedAmount value={value} delta={delta} /></strong></>}</dd>
     </div>
   )
 }
@@ -48,7 +50,7 @@ export function TransferForm({ state, move, goal, command, done }: Props) {
       if (move && target) void command.send(state.version, { action: 'move', from_goal_id: goal.id, to_goal_id: target.id, amount }, done)
       if (!move) void command.send(state.version, { action: 'return', goal_id: goal.id, amount }, done)
     }}>
-      <p>Из цели «{source}» · {money(available)}</p>
+      <p>Из цели «{source}» · <SignedAmount value={goal.balance} /></p>
       <p className="text-sm text-stone-600">Перемещение внутри Деньговода. Деньги в банке останутся на месте.</p>
       {move && <Field label="В какую цель">
         <Select autoFocus required className="min-w-0" value={target?.id ?? ''} onChange={event => setDestination(event.target.value)}>

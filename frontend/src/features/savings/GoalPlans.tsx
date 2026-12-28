@@ -1,30 +1,37 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useCalendar, useCategories } from '../../api/hooks'
+import type { Occurrence } from '../../api/schemas'
 import type { SavingsPlan, SavingsState } from '../../api/savings'
 import { Button, ErrorNotice } from '../../components/ui'
 import { formatDate } from '../../lib/dates'
 import { formatMoney } from '../../lib/money'
 import { OccurrenceCard } from '../calendar/OccurrenceCard'
 
-function SelectedPlan({ plan, revision, confirm, resolved }: { plan: SavingsPlan; revision: string; confirm: boolean; resolved: () => void }) {
+type Draft = { pinned?: Occurrence; keepDraft: (item: Occurrence) => () => void }
+
+function SelectedPlan({ plan, revision, confirm, resolved, pinned, keepDraft }: Draft & {
+  plan: SavingsPlan; revision: string; confirm: boolean; resolved: () => void
+}) {
   const calendar = useCalendar(plan.scheduled_date, plan.scheduled_date)
   const day = calendar.data?.days.find(day => day.date === plan.scheduled_date)
-  const item = day?.events.find(item => item.operation_id === plan.operation_id)
-  if (calendar.error) return <ErrorNotice>Не удалось загрузить платёж. Обновите данные.</ErrorNotice>
-  if (!calendar.data) return <p role="status">Получаем платёж…</p>
-  if (!item || item.status !== 'PLANNED' || item.version !== revision || item.planned_goal_id !== plan.goal_id) {
+  const item = pinned ?? day?.events.find(item => item.operation_id === plan.operation_id)
+  if (!pinned && calendar.error) return <ErrorNotice>Не удалось загрузить платёж. Обновите данные.</ErrorNotice>
+  if (!pinned && !calendar.data) return <p role="status">Получаем платёж…</p>
+  if (!item || item.status !== 'PLANNED' || (!pinned && item.version !== revision) || item.planned_goal_id !== plan.goal_id) {
     return <ErrorNotice>Платёж изменился. Обновите данные и выберите его заново.</ErrorNotice>
   }
-  return <OccurrenceCard occurrence={item} day={day} confirmInitially={confirm} onResolved={resolved} />
+  return <OccurrenceCard occurrence={item} day={day} keepDraft={keepDraft} confirmInitially={confirm} onResolved={resolved} />
 }
 
-export function GoalPlans({ plans, state, refresh, onConfirm }: {
+export function GoalPlans({ plans, state, refresh, onConfirm, pinned, keepDraft }: Draft & {
   plans: SavingsPlan[]; state: SavingsState; refresh: () => void; onConfirm?: () => void
 }) {
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState<SavingsPlan>()
   const categories = useCategories(plans.some(item => item.category_id))
   const list = useRef<HTMLDivElement>(null)
-  const active = plans.find(plan => plan.operation_id === selected)
+  // A successful payment can disappear from both reads before its response arrives.
+  const rows = pinned && selected ? [selected] : plans
+  const active = rows.find(plan => plan.operation_id === selected?.operation_id)
   useLayoutEffect(() => {
     if (selected && !active) {
       setSelected(undefined)
@@ -33,13 +40,13 @@ export function GoalPlans({ plans, state, refresh, onConfirm }: {
   }, [selected, active])
   return (
     <div ref={list} tabIndex={-1} className="grid min-w-0 scroll-mt-24 gap-2">
-      {plans.map(plan => {
+      {rows.map(plan => {
         const category = categories.data?.categories.find(item => item.id === plan.category_id)?.name
         const title = plan.comment.trim() || category || 'Расход без описания'
-        const expanded = selected === plan.operation_id
+        const expanded = selected?.operation_id === plan.operation_id
         return (
           <div key={plan.operation_id} className="grid min-w-0 gap-2">
-            <button type="button" aria-expanded={expanded} onClick={() => setSelected(expanded ? undefined : plan.operation_id)}
+            <button type="button" aria-expanded={expanded} disabled={!!pinned} onClick={() => setSelected(expanded ? undefined : plan)}
               className="grid min-w-0 gap-1 rounded-xl border border-stone-200 bg-white p-3 text-left text-sm hover:border-teal-600 focus-visible:outline-teal-700">
               <span className="flex flex-wrap justify-between gap-x-2 font-semibold text-teal-900">
                 <span>{title}</span><span>{formatMoney(plan.amount)}</span>
@@ -48,7 +55,7 @@ export function GoalPlans({ plans, state, refresh, onConfirm }: {
               <span>{formatDate(plan.scheduled_date)} · {plan.necessity === 'REQUIRED' ? 'Обязательный' : 'Необязательный'}</span>
               {plan.scheduled_date < state.financial_date && <strong className="text-amber-900">Просрочено</strong>}
             </button>
-            {expanded && <SelectedPlan plan={plan} revision={state.revision} confirm={!!onConfirm} resolved={onConfirm ?? (() => setSelected(undefined))} />}
+            {expanded && <SelectedPlan plan={plan} pinned={pinned} keepDraft={keepDraft} revision={state.revision} confirm={!!onConfirm} resolved={onConfirm ?? (() => setSelected(undefined))} />}
           </div>
         )
       })}

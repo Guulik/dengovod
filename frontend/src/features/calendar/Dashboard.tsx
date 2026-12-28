@@ -17,9 +17,10 @@ import { moscowDateTime } from '../../lib/occurrences'
 import { useUIStore } from '../../stores/uiStore'
 import { useSavings } from '../../api/savings'
 import { CushionCalculator } from '../cushion/CushionCalculator'
+import { PlayPanel } from '../play/PlayPanel'
 import { EventModal } from '../events/EventModal'
 import { OnboardingModal } from '../balance/OnboardingModal'
-import { PlayPanel } from '../play/PlayPanel'
+import { hasOpenDraft, selectDay } from '../savings/useSavingsCommand'
 import { GoalsPanel } from '../savings/GoalsPanel'
 import { BalanceModal } from '../balance/BalanceModal'
 import { HorizonModal } from '../settings/HorizonModal'
@@ -60,11 +61,10 @@ function StatCard({
 }
 
 function DayCell({ arg, day, currentDate }: { arg: DayCellContentArg; day?: CalendarDay; currentDate: string }) {
-  const setSelectedDate = useUIStore((state) => state.setSelectedDate)
   if (arg.date.getFullYear() > 9999) return null
   const isToday = toApiDate(arg.date) === currentDate
   return (
-    <button type="button" aria-label={`Открыть ${formatDate(toApiDate(arg.date))}`} onClick={() => setSelectedDate(toApiDate(arg.date))} className="flex min-h-[4.5rem] w-full flex-col p-1 text-left focus-visible:outline-2 focus-visible:outline-teal-700 sm:min-h-[5.25rem]">
+    <button type="button" aria-label={`Открыть ${formatDate(toApiDate(arg.date))}`} onClick={() => selectDay(toApiDate(arg.date))} className="flex min-h-[4.5rem] w-full flex-col p-1 text-left focus-visible:outline-2 focus-visible:outline-teal-700 sm:min-h-[5.25rem]">
       <span className={isToday ? 'grid size-6 place-items-center rounded-full bg-teal-800 text-xs font-bold text-white' : 'text-xs font-bold text-stone-500'}>{arg.dayNumberText}</span>
       {day ? (
         <span className="mt-1 grid w-full flex-1 gap-0.5">
@@ -155,7 +155,6 @@ function DayOperations({ day, anchor, interaction }: { day?: CalendarDay; anchor
 
 function DayDetail({ day, anchor, explanation }: { day?: CalendarDay; anchor?: string; explanation?: string }) {
   const selectedDate = useUIStore((state) => state.selectedDate)
-  const setSelectedDate = useUIStore((state) => state.setSelectedDate)
   const openEvent = useUIStore((state) => state.openEvent)
   const notice = useUIStore((state) => state.notice)
   const setNotice = useUIStore((state) => state.setNotice)
@@ -177,9 +176,12 @@ function DayDetail({ day, anchor, explanation }: { day?: CalendarDay; anchor?: s
   if (!selectedDate) return null
 
   return (
-    <aside ref={panel} onClickCapture={markInteraction} onChangeCapture={markInteraction} aria-label={`Детали дня, ${formatDate(selectedDate)}`}
+    <aside ref={panel} onClickCapture={markInteraction} onChangeCapture={event => {
+      markInteraction()
+      if (event.target instanceof HTMLElement) event.target.dataset.dayDraft = ''
+    }} aria-label={`Детали дня, ${formatDate(selectedDate)}`}
       onKeyDown={event => {
-        if (event.key === 'Escape') setSelectedDate(null)
+        if (event.key === 'Escape') selectDay(null)
         if (event.key === 'Tab' && window.matchMedia?.('(width < 64rem)').matches) containTab(event)
       }}
       className="fixed inset-x-0 bottom-0 z-40 max-h-[76svh] overflow-y-auto rounded-t-3xl border border-stone-200 bg-[#fcfbf8] p-5 shadow-2xl lg:sticky lg:top-20 lg:max-h-[calc(100svh-6rem)] lg:rounded-3xl lg:shadow-sm">
@@ -188,7 +190,7 @@ function DayDetail({ day, anchor, explanation }: { day?: CalendarDay; anchor?: s
           <p className="text-xs font-bold uppercase tracking-wider text-teal-700">Детали дня</p>
           <h2 className="mt-1 text-xl font-black">{formatDate(selectedDate)}</h2>
         </div>
-        <Button variant="ghost" className="size-9 p-0" aria-label="Закрыть" onClick={() => setSelectedDate(null)}><X size={18} /></Button>
+        <Button variant="ghost" className="size-9 p-0" aria-label="Закрыть" onClick={() => selectDay(null)}><X size={18} /></Button>
       </div>
       <div className="mt-5 grid grid-cols-2 gap-2">
         <div className="rounded-2xl bg-stone-100 p-3"><p className="text-xs text-stone-500">Баланс вечером</p><p className="mt-1 font-black">{day && 'expected_balance' in day && day.expected_balance ? formatMoney(day.expected_balance) : '—'}</p></div>
@@ -251,6 +253,19 @@ export function Dashboard() {
   })
   const onRange = useCallback((from: string, to: string) => setRange((old) => old.from === from && old.to === to ? old : { from, to }), [])
   const [onboardingOpen, setOnboardingOpen] = useState(false)
+  useEffect(() => {
+    // Only explicit logout can be cancelled. Session expiry still clears the UI immediately.
+    const guardLogout = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('button[aria-label="Выйти"]')) return
+      if ((hasOpenDraft() || document.querySelector('[data-day-draft]'))
+        && !window.confirm('Выйти и отказаться от ввода? Выход не отменяет отправленные операции.')) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    document.addEventListener('click', guardLogout, true)
+    return () => document.removeEventListener('click', guardLogout, true)
+  }, [])
   const forecast = useForecast()
   const balance = useBalance()
   const calendar = useCalendar(range.from, range.to)

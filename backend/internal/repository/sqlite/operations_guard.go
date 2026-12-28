@@ -75,11 +75,31 @@ func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after doma
 		if err := checkProjectionChange(old, next, closeDay); err != nil {
 			return err
 		}
+		if after.HasSavingsGoals || len(after.Transfers) != 0 {
+			if err := checkClosingCapitalChange(ctx, old, next); err != nil {
+				return err
+			}
+		}
 	}
 	return checkProjectionChange(old, next, func(in forecast.Input) error {
 		in.RangeFrom, in.RangeTo = today, today
 		_, err := forecast.CalculateContext(ctx, in)
 		return err
+	})
+}
+
+// A goal-funded purchase can leave free funds in range but make total
+// capital overflow when today's unused day budget is deducted. Check the
+// posted ledger through Moscow midnight, before a new anchor could reset it.
+func validateClosingCapital(ctx context.Context, input forecast.Input) error {
+	input.AsOf = domain.DateFromTime(input.AsOf).AddDays(1).Time()
+	_, err := forecast.SavingsBalances(ctx, input)
+	return err
+}
+
+func checkClosingCapitalChange(ctx context.Context, before, after forecast.Input) error {
+	return checkProjectionChange(before, after, func(in forecast.Input) error {
+		return validateClosingCapital(ctx, in)
 	})
 }
 

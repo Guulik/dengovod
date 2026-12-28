@@ -101,6 +101,32 @@ describe('calendar remains available during financial loading', () => {
     expect(selected()).toHaveFocus()
   })
 
+  it('keeps changed day input on rejected close, date switch and logout, without intercepting session expiry', () => {
+    vi.useFakeTimers().setSystemTime(new Date('2026-11-15T10:00:00Z'))
+    const date = '2026-11-15'
+    const money = occurrenceFixture.amount
+    const day = { date, expected_balance: money, money_for_life: money, day_cost: money, income_total: money, required_total: money, optional_total: money, events: [occurrenceFixture] }
+    state.calendar.data = { summary: null, days: [day] }
+    const logout = vi.fn()
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    render(<button aria-label="Выйти" onClick={logout} />)
+    const view = showDashboard()
+    fireEvent.click(view.container.querySelector('td[data-date="2026-11-15"] button')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить исполнение' }))
+    const time = screen.getByLabelText(/Фактические дата/)
+    fireEvent.change(time, { target: { value: '2026-11-15T09:15' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
+    fireEvent.click(view.container.querySelector('td[data-date="2026-11-16"] button')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Выйти' }))
+    expect(time).toBeVisible()
+    expect(time).toHaveValue('2026-11-15T09:15')
+    expect(logout).not.toHaveBeenCalled()
+    expect(confirm).toHaveBeenCalledTimes(3)
+    act(() => useAuthStore.getState().logout())
+    expect(confirm).toHaveBeenCalledTimes(3)
+  })
+
   it('preserves confirmation inputs when a refresh removes the scheduled operation from the day', () => {
     vi.useFakeTimers().setSystemTime(new Date('2026-11-15T10:00:00Z'))
     const money = occurrenceFixture.amount
