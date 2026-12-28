@@ -282,19 +282,22 @@ func TestSavingsIntegrationNoPublicCommands(t *testing.T) {
 	}
 	// Stage 3 exposes goals to UI sessions only. A previously issued
 	// finance:read key grants neither UI access nor new v1 routes.
-	for _, suffix := range []string{"state", "create", "rename", "archive", "restore", "allocate", "return", "move", "reconcile", "preview", "progress"} {
-		path := "/savings/" + suffix
-		for _, method := range []string{"GET", "POST"} {
-			if w := savingsRequest(h.v1, method, "/api/integration/v1"+path, key, ""); w.Code != 404 {
-				t.Fatalf("v1 exposed %s %s", method, path)
-			}
-			if suffix != "progress" && (method == "GET") != (suffix == "state") {
-				continue
-			}
-			w := savingsRequest(ui, method, "/api/v1"+path, key, "")
-			if w.Code != 401 || strings.Contains(w.Body.String(), "private-goal") || strings.Contains(w.Body.String(), g.String()) {
-				t.Fatalf("UI did not reject a legacy key for %s %s", method, path)
-			}
+	checkV1(t, h.snapshot(key), http.StatusServiceUnavailable)
+	checkV1(t, savingsRequest(h.v1, "POST", savingsURL, key, `{"amount":1}`), http.StatusMethodNotAllowed)
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/savings/state"}, {"GET", "/savings/progress"}, {"POST", "/savings/progress"},
+		{"POST", "/savings/create"}, {"POST", "/savings/rename"}, {"POST", "/savings/restore"},
+		{"POST", "/savings/archive"}, {"POST", "/savings/allocate"}, {"POST", "/savings/return"},
+		{"POST", "/savings/move"}, {"POST", "/savings/reconcile"}, {"POST", "/savings/preview"},
+		{"POST", "/operations/confirm"}, {"POST", "/operations/unconfirm"},
+	} {
+		for _, prefix := range []string{"/api/integration/v1", "/api/v1"} {
+			checkV1(t, savingsRequest(h.v1, route.method, prefix+route.path, key, ""), http.StatusNotFound)
+		}
+		w := savingsRequest(ui, route.method, "/api/v1"+route.path, key, "")
+		if w.Code != 401 || w.Header().Get("Cache-Control") != "no-store" ||
+			strings.Contains(w.Body.String(), "private-goal") || strings.Contains(w.Body.String(), g.String()) {
+			t.Fatalf("UI did not reject a legacy key for %s %s", route.method, route.path)
 		}
 	}
 	for _, suffix := range []string{"/savings", "/savings/spend", "/savings/goals", "/goals"} {
