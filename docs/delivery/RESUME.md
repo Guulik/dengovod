@@ -1,3 +1,13 @@
+# Локальная приёмка целей и прогресса
+
+Ветка `feature/goals-operations`, worktree `.`, режим high, критические изменения [#24](https://github.com/Guulik/dengovod/issues/24), [#9](https://github.com/Guulik/dengovod/issues/9), [#27](https://github.com/Guulik/dengovod/issues/27). Исходная точка локальной интеграции `6120d8c`. Изменения в Git только локальные. Не использовать настоящую базу. Не публиковать и не сливать без отдельной команды.
+
+На `9ae4805` проверены исправления расчёта капитала к закрытию дня и архива при откате часов. В backend прошли `go test -race -shuffle=on -count=1 ./...`, `go vet ./...`, `go build ./...`. На этом срезе прошли все 98 Playwright-сценариев на реальном тестовом API и временной SQLite в Chrome, включая 390 px. В одном нагруженном запуске не прошёл тест далёкого календаря, при отдельном прогоне прошли все 13 проверок этого файла.
+
+На `f40a084` изменились обработчики возврата в черновик. В frontend успешно выполнены `npm test -- --run --maxWorkers=2` (298), `npm run test:e2e:typecheck`, `npm run lint`, `npm run build`. Предупреждение Vite по размеру JS остаётся. Следующая проверка — повторное ревью и сквозная проверка затронутых сценариев перед архивированием. Полная сборка с калькулятором и дополнительными механиками проверяется в `feature/cushion-runway`.
+
+## История этапов до подключения маршрутов
+
 # Цели #24, #9, #27 · high · критическая задача
 
 Рабочая ветка `feature/goals-operations`, worktree `.`. База `925d168`, исходный расчёт B.2 на `dceb3ec`, исправление и приёмка B.3 на `537d6a7`. Владелец разрешил опубликовать ветки на GitHub без слияния. Для продолжения сверить HEAD с `origin/feature/goals-operations`. [План](../../openspec/changes/add-savings-goals/tasks.md) · [требования](../../openspec/changes/add-savings-goals/specs/savings-goals/spec.md) · [дизайн](../../openspec/changes/add-savings-goals/design.md) · [эскиз](../../openspec/changes/add-savings-goals/ux.md).
