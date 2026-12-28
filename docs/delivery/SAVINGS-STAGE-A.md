@@ -1,6 +1,6 @@
 # Цели · независимый этап A
 
-[Задачи](../../openspec/changes/add-savings-goals/tasks.md) · [Сценарии](../../openspec/changes/add-savings-goals/specs/savings-goals/spec.md) · [UX](../../openspec/changes/add-savings-goals/ux.md) · [#24](https://github.com/Guulik/dengovod/issues/24) · [#9](https://github.com/Guulik/dengovod/issues/9) · [#27](https://github.com/Guulik/dengovod/issues/27)
+[Задачи](../../openspec/changes/archive/2026-12-28-add-savings-goals/tasks.md) · [Сценарии](../../openspec/changes/archive/2026-12-28-add-savings-goals/specs/savings-goals/spec.md) · [UX](../../openspec/changes/archive/2026-12-28-add-savings-goals/ux.md) · [#24](https://github.com/Guulik/dengovod/issues/24) · [#9](https://github.com/Guulik/dengovod/issues/9) · [#27](https://github.com/Guulik/dengovod/issues/27)
 
 ## Результат
 
@@ -30,4 +30,4 @@
 
 ## Граница поставки
 
-Реальный эффект финансовых команд проверяется после подключения серверного хранилища и его транзакций. До этого не запускать миграцию на реальной БД. Дальнейшие вопросы о планах и сериях собраны в [проекте изменения](../../openspec/changes/add-savings-goals/proposal.md). Перед интеграцией сверить [PR #28](https://github.com/Guulik/dengovod/pull/28), актуальное состояние миграции 004 и решение о переходе от локального снимка к [MCP](../../openspec/changes/manage-finances-via-chatgpt/proposal.md).
+Реальный эффект финансовых команд проверяется после подключения серверного хранилища и его транзакций. До этого не запускать миграцию на реальной БД. Дальнейшие вопросы о планах и сериях собраны в [проекте изменения](../../openspec/changes/archive/2026-12-28-add-savings-goals/proposal.md). Перед интеграцией сверить [PR #28](https://github.com/Guulik/dengovod/pull/28), актуальное состояние миграции 004 и решение о переходе от локального снимка к [MCP](../../openspec/changes/manage-finances-via-chatgpt/proposal.md).

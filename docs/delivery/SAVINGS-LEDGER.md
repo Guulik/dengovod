@@ -1,6 +1,6 @@
 # Цели · локальная приёмка финансовой основы
 
-[Задачи](../../openspec/changes/add-savings-goals/tasks.md) · [Сценарии](../../openspec/changes/add-savings-goals/specs/savings-goals/spec.md) · [Проект](../../openspec/changes/add-savings-goals/design.md) · [#24](https://github.com/Guulik/dengovod/issues/24) · [#9](https://github.com/Guulik/dengovod/issues/9) · [#27](https://github.com/Guulik/dengovod/issues/27)
+[Задачи](../../openspec/changes/archive/2026-12-28-add-savings-goals/tasks.md) · [Сценарии](../../openspec/changes/archive/2026-12-28-add-savings-goals/specs/savings-goals/spec.md) · [Проект](../../openspec/changes/archive/2026-12-28-add-savings-goals/design.md) · [#24](https://github.com/Guulik/dengovod/issues/24) · [#9](https://github.com/Guulik/dengovod/issues/9) · [#27](https://github.com/Guulik/dengovod/issues/27)
 
 Приняты этапы 1.2a–1.4a и 2.1–2.3 на `045f19d`, ветка `feature/goals-ledger`, режим high, критическая задача. Основание [PR #28](https://github.com/Guulik/dengovod/pull/28) на `5cef9be`. Перенос расчётов и формы [этапа A](SAVINGS-STAGE-A.md) в `60174ff` проверен сравнением с `039c597`. Код целей локальный. На личной базе ничего не запускали.
 
