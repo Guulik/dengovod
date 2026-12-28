@@ -19,7 +19,7 @@ type cushionStore struct {
 	err   error
 }
 
-func (s *cushionStore) CushionSnapshot(ctx context.Context, owner uuid.UUID, clock func() time.Time) (domain.FinancialSnapshot, time.Time, error) {
+func (s *cushionStore) CushionSnapshot(ctx context.Context, owner, goalID uuid.UUID, clock func() time.Time) (domain.FinancialSnapshot, time.Time, error) {
 	s.reads++
 	if owner != s.owner {
 		return domain.FinancialSnapshot{}, time.Time{}, domain.ErrNotFound

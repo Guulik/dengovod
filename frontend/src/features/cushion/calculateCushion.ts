@@ -38,6 +38,7 @@ const coverage = z.strictObject({
 }).refine(consistentMarks)
 
 const calendar = z.strictObject({
+  reserve_kopecks: decimal.optional(),
   today: z.iso.date(), through: z.iso.date(), target_days: z.int().min(1).max(366),
   base: coverage, scenario: coverage.nullable(),
 }).refine(({ today, through, base, scenario }) => {
@@ -63,9 +64,10 @@ export async function calculateCushion(reserve: number, expenses: number, signal
   return estimate.refine(consistentMarks).parse(await post('/calculators/cushion', body, signal))
 }
 
-export async function calculateCalendar(reserve: number, target: number, scenario: Scenario | undefined, signal: AbortSignal) {
-  const body = { reserve_kopecks: reserve, target_days: target, scenario }
+export async function calculateCalendar(reserve: number | string, target: number, scenario: Scenario | undefined, signal: AbortSignal) {
+  const source = typeof reserve === 'string' ? { goal_id: reserve } : { reserve_kopecks: reserve }
+  const body = { ...source, target_days: target, scenario }
   const result = calendar.parse(await post('/calculators/cushion/calendar', body, signal))
-  if (target !== result.target_days || !!scenario !== !!result.scenario) throw new Error('Unexpected calculation')
+  if ((typeof reserve === 'string') !== (result.reserve_kopecks !== undefined) || target !== result.target_days || !!scenario !== !!result.scenario) throw new Error('Unexpected calculation')
   return result
 }

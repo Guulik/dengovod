@@ -45,7 +45,7 @@ type SavingsRepository interface {
 }
 
 type Store interface {
-	CushionSnapshot(context.Context, uuid.UUID, func() time.Time) (domain.FinancialSnapshot, time.Time, error)
+	CushionSnapshot(context.Context, uuid.UUID, uuid.UUID, func() time.Time) (domain.FinancialSnapshot, time.Time, error)
 	ProgressRepository
 	SavingsRepository
 	UserRepository

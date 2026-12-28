@@ -5,13 +5,14 @@ import { useAuthStore } from '../../stores/authStore'
 import { CalendarForm } from './CalendarForm'
 import { ManualForm } from './ManualForm'
 
+import type { SavingsGoal } from '../../api/savings'
 import type { Money } from '../../api/schemas'
 
-type Props = { financialDate?: string; calendarVersion?: string; dayCost?: Money }
+export type CushionProps = { goals?: SavingsGoal[]; financialDate?: string; calendarVersion?: string; dayCost?: Money }
 
 const title = 'На сколько хватит подушки?'
 
-function CalculatorModes(props: Props) {
+function CalculatorModes(props: CushionProps) {
   const [manual, setManual] = useState(false)
   return (
     <>
@@ -27,7 +28,7 @@ function CalculatorModes(props: Props) {
   )
 }
 
-export function CushionCalculator(props: Props) {
+export function CushionCalculator(props: CushionProps) {
   const session = useAuthStore(state => state.sessionId)
   const [openFor, setOpenFor] = useState<number | null>(null)
   return (

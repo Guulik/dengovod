@@ -15,6 +15,7 @@ import { horizonPolicyLabels } from '../../lib/horizon'
 import { formatMoney } from '../../lib/money'
 import { moscowDateTime } from '../../lib/occurrences'
 import { useUIStore } from '../../stores/uiStore'
+import { useSavings } from '../../api/savings'
 import { CushionCalculator } from '../cushion/CushionCalculator'
 import { EventModal } from '../events/EventModal'
 import { OnboardingModal } from '../balance/OnboardingModal'
@@ -242,6 +243,7 @@ function Summary({
 
 export function Dashboard() {
   const currentDate = useFinancialDateRefresh()
+  const savings = useSavings()
   const [range, setRange] = useState(() => {
     const now = parseISO(today())
     return { from: toApiDate(startOfMonth(now)), to: toApiDate(endOfMonth(now)) }
@@ -274,7 +276,8 @@ export function Dashboard() {
           <p className="text-sm font-semibold text-teal-700">Финансовый календарь</p>
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-2xl font-black tracking-tight sm:text-3xl">План на месяц</h1>
-            <CushionCalculator financialDate={currentDate} calendarVersion={calendar.data?.version} dayCost={calendar.data?.days.find(day => day.date === currentDate)?.day_cost} />
+            <CushionCalculator financialDate={currentDate} goals={savings.error ? undefined : savings.data?.goals}
+              calendarVersion={JSON.stringify([calendar.data?.version, savings.data?.version, !!savings.error])} dayCost={calendar.data?.days.find(day => day.date === currentDate)?.day_cost} />
           </div>
           {currentForecast && (
             <button

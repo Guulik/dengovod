@@ -69,6 +69,7 @@ export function CalendarResult({ estimate }: { estimate: CalendarEstimate }) {
   const [showBase, setShowBase] = useState(false)
   return (
     <div className="space-y-3 text-sm wrap-anywhere">
+      {estimate.reserve_kopecks !== undefined && <p className="mt-3">На момент расчёта в цели <strong>{rubles(estimate.reserve_kopecks)}</strong></p>}
       {scenario && <Comparison base={base} scenario={scenario} />}
       <Runway estimate={main} lowerBound={main.lower_bound} />
       <Details item={main} estimate={estimate} />

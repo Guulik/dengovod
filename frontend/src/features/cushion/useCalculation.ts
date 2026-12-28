@@ -26,6 +26,10 @@ export function useCalculation<T>() {
       return result
     } catch (error) {
       if (controller.signal.aborted) return
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+        setFeedback({ error: 'Проверьте, что цель активна и её остаток не отрицательный. Можно выбрать другой источник.' })
+        return
+      }
       if (error instanceof ApiError && error.details.some(detail => detail.field === 'range')) {
         setFeedback({ error: 'Для календарного расчёта слишком много операций. Выберите «Свои расходы» для ручной оценки.' })
         return

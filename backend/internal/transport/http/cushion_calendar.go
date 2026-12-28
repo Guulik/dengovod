@@ -8,6 +8,7 @@ import (
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
+	"github.com/google/uuid"
 )
 
 func (h *handler) calculateCalendarCushion(w http.ResponseWriter, r *http.Request) {
@@ -32,13 +33,28 @@ func (h *handler) calculateCalendarCushion(w http.ResponseWriter, r *http.Reques
 func parseCalendarCushion(data []byte) (forecast.CalendarCushionRequest, error) {
 	q := forecast.CalendarCushionRequest{TargetDays: 90}
 	var scenario, purchase json.RawMessage
-	err := operationObject(data, map[string]any{"reserve_kopecks": &q.ReserveKopecks},
-		map[string]any{"target_days": &q.TargetDays, "scenario": &scenario})
-	if err != nil || scenario == nil {
+	var reserve *int64
+	var goal *uuid.UUID
+	if err := operationObject(data, nil, map[string]any{
+		"reserve_kopecks": &reserve, "goal_id": &goal,
+		"target_days": &q.TargetDays, "scenario": &scenario,
+	}); err != nil {
 		return q, err
 	}
+	if (reserve == nil) == (goal == nil) || (goal != nil && *goal == uuid.Nil) {
+		return q, domain.Validation("goal_id", "provide exactly one of reserve_kopecks and goal_id")
+	}
+	if goal != nil {
+		q.GoalID = *goal
+	}
+	if reserve != nil {
+		q.ReserveKopecks = *reserve
+	}
+	if scenario == nil {
+		return q, nil
+	}
 	q.Scenario = &forecast.CushionScenario{}
-	err = operationObject(scenario, nil, map[string]any{
+	err := operationObject(scenario, nil, map[string]any{
 		"reserve_kopecks": &q.Scenario.ReserveKopecks, "purchase": &purchase,
 	})
 	if err != nil || purchase == nil {

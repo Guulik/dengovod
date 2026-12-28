@@ -1,7 +1,7 @@
 import { addDays, parseISO } from 'date-fns'
 import { Plus, RotateCcw } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { Button, Field, Input } from '../../components/ui'
+import { Button, Field, Input, Select } from '../../components/ui'
 import { today, toApiDate } from '../../lib/dates'
 import { AmountField } from './AmountField'
 import { parseAmount } from './format'
@@ -10,12 +10,18 @@ import { CalendarResult } from './CalendarResult'
 import { CalculationOutput } from './CalculationOutput'
 import { useCalculation } from './useCalculation'
 
-import type { Money } from '../../api/schemas'
+import type { CushionProps } from './CushionCalculator'
+import { goalLabel } from '../savings/goalNames'
 import { formatMoney } from '../../lib/money'
 
 const emptyScenario = { reserve: '', purchase: '', date: '' }
 
-export function CalendarForm({ financialDate, calendarVersion, dayCost }: { financialDate?: string; calendarVersion?: string; dayCost?: Money }) {
+export function CalendarForm({ financialDate, calendarVersion, dayCost, goals = [] }: CushionProps) {
+  const [goalId, setGoalId] = useState('')
+  const active = goals.filter(goal => !goal.archived_at)
+  const selected = active.find(goal => goal.id === goalId)
+  const sourceError = goalId && (!selected ? 'Цель недоступна. Выберите другой источник.' :
+    selected.balance.amount < 0 ? 'В этой цели отрицательный остаток. Выберите другой источник.' : '')
   const [reserve, setReserve] = useState('')
   const [target, setTarget] = useState('90')
   const [draft, setDraft] = useState<typeof emptyScenario | null>(null)
@@ -46,7 +52,7 @@ export function CalendarForm({ financialDate, calendarVersion, dayCost }: { fina
   const dateError = purchase && draft && (draft.date < start || draft.date > end)
     ? 'Выберите дату в пределах 366 дней с сегодняшнего дня' : undefined
   const invalidScenario = draft && ((!replacement && !purchase) || replacement?.error || purchase?.error || dateError)
-  const disabled = !!cushion.error || invalidTarget || !!invalidScenario
+  const disabled = (goalId ? !!sourceError : !!cushion.error) || invalidTarget || !!invalidScenario
 
   function editBase() {
     original.current = undefined
@@ -64,7 +70,7 @@ export function CalendarForm({ financialDate, calendarVersion, dayCost }: { fina
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const { amount } = cushion
+    const amount = goalId || cushion.amount
     if (disabled || amount === undefined) return
     setNotice('')
     let scenario: Scenario | undefined
@@ -84,7 +90,15 @@ export function CalendarForm({ financialDate, calendarVersion, dayCost }: { fina
       {dayCost && <p className="mt-2 text-sm text-stone-700">Стоимость дня сегодня — {formatMoney(dayCost)} до вычета покупок.</p>}
       {notice && <p role="status" className="mt-2 text-sm text-amber-800">{notice} Повторите расчёт.</p>}
       <div className="my-4 grid grid-cols-1 gap-3" onChange={editBase}>
-        <AmountField label="Сумма подушки, ₽" value={reserve} onChange={setReserve} error={reserve && cushion.error} autoFocus />
+        {(active.length > 0 || !!goalId) && <Field label="Источник подушки" error={sourceError}>
+          <Select aria-invalid={!!sourceError} value={goalId} onChange={event => setGoalId(event.target.value)}>
+            <option value="">Ввести сумму вручную</option>
+            {goalId && !selected && <option disabled value={goalId}>Цель недоступна</option>}
+            {active.map(goal => <option key={goal.id} value={goal.id}>{goalLabel(goal, goals)} · {formatMoney(goal.balance)}</option>)}
+          </Select>
+        </Field>}
+        {goalId ? <p className="text-sm text-teal-900">Учитываем расходы из свободных денег и выбранной цели. Остальные цели остаются отдельно.</p>
+          : <AmountField label="Сумма подушки, ₽" value={reserve} onChange={setReserve} error={reserve && cushion.error} autoFocus />}
         <Field label="Срок, дней" error={invalidTarget ? 'Укажите от 1 до 366 дней' : undefined}>
           <Input inputMode="numeric" className="min-w-0 text-base" autoComplete="off" value={target} placeholder="90 по умолчанию"
             onChange={event => setTarget(event.target.value)} aria-invalid={invalidTarget} />

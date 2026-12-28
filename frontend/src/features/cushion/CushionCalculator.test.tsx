@@ -348,3 +348,21 @@ it('removes an earlier estimate after the calendar revision changes in another t
   expect(input(reserve)).toHaveValue('10000')
   expect(screen.queryByText(/Первая нехватка/)).toBeNull()
 })
+
+it('uses exactly one goal, even with duplicate names, rejects a negative reserve and never silently switches to cash', async () => {
+  const goal = { id: userA.id, name: 'Запас', balance: { amount: 1000000, currency: 'RUB' as const }, forecast: null, archived_at: null }
+  const other = { ...goal, id: userB.id, balance: { ...goal.balance, amount: -1 } }
+  mounted.rerender(<StrictMode><CushionCalculator goals={[goal, other]} /></StrictMode>)
+  fill(/^Срок/, '7')
+  fill(/^Источник подушки/, other.id)
+  expect(calculate()).toBeDisabled()
+  fill(/^Источник подушки/, goal.id)
+  expect(screen.queryByLabelText(reserve)).toBeNull()
+  await respond({ ...calendar, reserve_kopecks: '1000000' })
+  expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ target_days: 7, goal_id: goal.id })
+  expect(status()).toHaveTextContent('10 000 ₽')
+  mounted.rerender(<StrictMode><CushionCalculator goals={[other]} calendarVersion="2" /></StrictMode>)
+  expect(calculate()).toBeDisabled()
+  expect(screen.queryByText(/На момент расчёта в цели/)).toBeNull()
+  expect(screen.queryByLabelText(reserve)).toBeNull()
+})

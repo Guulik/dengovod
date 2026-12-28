@@ -191,3 +191,85 @@ func TestCushionPaymentInvisibleName(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestGoalRunwayBoundedByWindowAndActivePlanDate(t *testing.T) {
+	now := at("2026-07-09T21:00:00Z")
+	goal, other := uuid.New(), uuid.New()
+	original := event(domain.EventKindExpense, domain.NecessityRequired, 1000, "2026-06-01")
+	moved := event(domain.EventKindExpense, domain.NecessityRequired, 6, "2026-07-11")
+	key := domain.OperationKey{EventID: original.ID, OriginalDate: original.Recurrence.StartDate}
+	snap := domain.FinancialSnapshot{
+		Settings:            domain.UserSettings{BaseDayCost: domain.Rub(1)},
+		Transfers:           []domain.SavingsTransfer{{ToGoalID: goal, Amount: 366, EffectiveAt: now, Sequence: 1}},
+		Events:              []domain.FinancialEvent{original, moved},
+		OperationExceptions: []domain.OperationException{{Key: key, ReplacementID: &moved.ID}},
+		PlanGoalIDs:         map[domain.OperationKey]uuid.UUID{key: goal},
+	}
+	check := func(want int) {
+		t.Helper()
+		days, err := GoalRunway(t.Context(), snap, now, goal)
+		if err != nil || days != want {
+			t.Fatalf("covered %d days, want %d: %v", days, want, err)
+		}
+	}
+	check(360)
+	snap.PlanGoalIDs[key] = other
+	check(366)
+	snap.PlanGoalIDs[key] = goal
+	snap.Occurrences = []domain.EventOccurrence{{EventID: key.EventID, Date: key.OriginalDate, Status: domain.OccurrenceCancelled}}
+	check(366)
+	snap.Transfers[0].Amount = domain.MaxMoney
+	check(366)
+	snap.Transfers = append(snap.Transfers, domain.SavingsTransfer{ToGoalID: goal, Amount: 1, EffectiveAt: now, Sequence: 2})
+	if _, err := GoalRunway(t.Context(), snap, now, goal); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("overflow disguised as coverage: %v", err)
+	}
+}
+
+func TestCalendarCushionSameGoalBeforeAndAfterPayment(t *testing.T) {
+	now := at("2026-07-10T11:00:00Z")
+	today := domain.DateFromTime(now)
+	goal, other := uuid.New(), uuid.New()
+	snap := domain.FinancialSnapshot{
+		Settings: domain.UserSettings{BaseDayCost: domain.Rub(100_000)},
+		Anchors:  []domain.BalanceAnchor{{Amount: domain.Rub(6_000_000), AnchoredAt: now, Sequence: 1}},
+		Transfers: []domain.SavingsTransfer{
+			{ToGoalID: goal, Amount: 1_000_000, EffectiveAt: now, Sequence: 2},
+			{ToGoalID: other, Amount: 2_000_000, EffectiveAt: now, Sequence: 3},
+		},
+		PlanGoalIDs: make(map[domain.OperationKey]uuid.UUID),
+	}
+	add := func(id uuid.UUID, amount int64, day domain.CalendarDate) {
+		e := event(domain.EventKindExpense, domain.NecessityRequired, amount, day.String())
+		snap.Events = append(snap.Events, e)
+		if id != uuid.Nil {
+			snap.PlanGoalIDs[domain.OperationKey{EventID: e.ID, OriginalDate: day}] = id
+		}
+	}
+	check := func(id uuid.UUID, reserve int64, days int, required string) {
+		t.Helper()
+		q := CalendarCushionRequest{GoalID: id, TargetDays: 7}
+		if id == uuid.Nil {
+			q.ReserveKopecks = reserve
+		}
+		out, err := CalculateCalendarCushion(t.Context(), snap, now, q)
+		if err != nil || out.Base.FullDays != days || out.Base.RequiredKopecks != required ||
+			id != uuid.Nil && (out.ReserveKopecks == nil || *out.ReserveKopecks != reserve) {
+			t.Fatalf("expected %d days, reserve %d, mandatory %s: %+v, %v", days, reserve, required, out, err)
+		}
+	}
+	add(goal, 200_000, today)
+	check(goal, 1_000_000, 8, "200000")
+	paid := domain.PlannedOccurrence(snap.Events[0], today)
+	paid.Status, paid.Sequence, paid.EffectiveAt, paid.FundingGoalID = domain.OccurrenceConfirmed, 4, &now, goal
+	snap.Occurrences = []domain.EventOccurrence{paid}
+	check(goal, 800_000, 8, "0")
+	snap.Occurrences = nil
+	snap.Events = nil
+	clear(snap.PlanGoalIDs)
+	add(goal, 200_000, today.AddDays(1))
+	add(uuid.Nil, 100_000, today.AddDays(1))
+	add(other, 500_000, today.AddDays(1))
+	check(goal, 1_000_000, 7, "300000")
+	check(uuid.Nil, 1_000_000, 9, "100000")
+}

@@ -11,7 +11,7 @@ import (
 
 // Pin the read transaction before sampling the calendar date. Reading
 // the ledger can take long enough to cross a Moscow day boundary.
-func (s *Store) CushionSnapshot(ctx context.Context, owner uuid.UUID, clock func() time.Time) (domain.FinancialSnapshot, time.Time, error) {
+func (s *Store) CushionSnapshot(ctx context.Context, owner, goalID uuid.UUID, clock func() time.Time) (domain.FinancialSnapshot, time.Time, error) {
 	var empty domain.FinancialSnapshot
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -22,6 +22,15 @@ func (s *Store) CushionSnapshot(ctx context.Context, owner uuid.UUID, clock func
 		return empty, time.Time{}, err
 	}
 	now := clock().UTC()
+	if goalID != uuid.Nil {
+		archived, err := sourceArchived(ctx, tx, owner, goalID)
+		if err != nil {
+			return empty, time.Time{}, err
+		}
+		if archived {
+			return empty, time.Time{}, operationConflict("GOAL_ARCHIVED", "select an active goal")
+		}
+	}
 	snapshot, err := financialSnapshotTx(ctx, tx, owner)
 	if err != nil {
 		return empty, time.Time{}, err

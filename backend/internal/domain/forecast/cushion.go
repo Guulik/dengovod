@@ -14,6 +14,7 @@ import (
 const cushionWindow = 366
 
 type CalendarCushionRequest struct {
+	GoalID         uuid.UUID
 	ReserveKopecks int64
 	TargetDays     int
 	Scenario       *CushionScenario
@@ -30,11 +31,12 @@ type CushionPurchase struct {
 }
 
 type CalendarCushionResult struct {
-	Today      string         `json:"today"`
-	Through    string         `json:"through"`
-	TargetDays int            `json:"target_days"`
-	Base       CushionRunway  `json:"base"`
-	Scenario   *CushionRunway `json:"scenario"`
+	ReserveKopecks *int64         `json:"reserve_kopecks,string,omitempty"`
+	Today          string         `json:"today"`
+	Through        string         `json:"through"`
+	TargetDays     int            `json:"target_days"`
+	Base           CushionRunway  `json:"base"`
+	Scenario       *CushionRunway `json:"scenario"`
 }
 
 type CushionRunway struct {
@@ -63,6 +65,9 @@ func (q CalendarCushionRequest) validate(today, through domain.CalendarDate) err
 	if today.Year < 1 || through.Year > 9999 {
 		return domain.Validation("range", "calendar window is outside the supported range")
 	}
+	if q.GoalID != uuid.Nil && q.ReserveKopecks != 0 {
+		return domain.Validation("goal_id", "provide only one reserve source")
+	}
 	if q.ReserveKopecks < 0 || q.ReserveKopecks > domain.MaxMoney {
 		return domain.Validation("reserve_kopecks", "must be a non-negative amount within the supported range")
 	}
@@ -90,6 +95,23 @@ func (q CalendarCushionRequest) validate(today, through domain.CalendarDate) err
 	return nil
 }
 
+var errNegativeCushion = &domain.DomainError{
+	Code: "NEGATIVE_GOAL_BALANCE", Message: "the selected goal has a negative balance", Err: domain.ErrConflict,
+}
+
+// GoalRunway uses a goal already checked by the challenge's transaction.
+// A negative balance covers no days, even when the first day is free.
+func GoalRunway(ctx context.Context, snapshot domain.FinancialSnapshot, now time.Time, goalID uuid.UUID) (int, error) {
+	if goalID == uuid.Nil {
+		return 0, domain.Validation("goal_id", "a goal is required")
+	}
+	result, err := CalculateCalendarCushion(ctx, snapshot, now, CalendarCushionRequest{GoalID: goalID, TargetDays: cushionWindow})
+	if err == errNegativeCushion {
+		return 0, nil
+	}
+	return result.Base.FullDays, err
+}
+
 // CalculateCalendarCushion uses the operations view so neither an anchor nor a
 // forecast horizon is needed. Both scenarios see the same effective calendar.
 func CalculateCalendarCushion(ctx context.Context, snapshot domain.FinancialSnapshot, now time.Time, q CalendarCushionRequest) (CalendarCushionResult, error) {
@@ -99,11 +121,21 @@ func CalculateCalendarCushion(ctx context.Context, snapshot domain.FinancialSnap
 	if err := q.validate(input.RangeFrom, input.RangeTo); err != nil {
 		return CalendarCushionResult{}, err
 	}
+	if q.GoalID != uuid.Nil {
+		balances, err := SavingsBalances(ctx, input)
+		if err != nil {
+			return CalendarCushionResult{}, err
+		}
+		q.ReserveKopecks = balances[q.GoalID]
+		if q.ReserveKopecks < 0 {
+			return CalendarCushionResult{}, errNegativeCushion
+		}
+	}
 	calendar, err := OperationDays(ctx, input)
 	if err != nil {
 		return CalendarCushionResult{}, err
 	}
-	costs, err := cushionCosts(ctx, calendar.Days)
+	costs, err := cushionCosts(ctx, calendar.Days, q.GoalID)
 	if err != nil {
 		return CalendarCushionResult{}, err
 	}
@@ -114,6 +146,9 @@ func CalculateCalendarCushion(ctx context.Context, snapshot domain.FinancialSnap
 	result := CalendarCushionResult{
 		Today: input.RangeFrom.String(), Through: input.RangeTo.String(), TargetDays: q.TargetDays,
 		Base: cushionRunway(costs, names, q.TargetDays, q.ReserveKopecks, nil),
+	}
+	if q.GoalID != uuid.Nil {
+		result.ReserveKopecks = new(q.ReserveKopecks)
 	}
 	if s := q.Scenario; s != nil {
 		reserve := q.ReserveKopecks
@@ -131,25 +166,27 @@ func CalculateCalendarCushion(ctx context.Context, snapshot domain.FinancialSnap
 // Prefix sums include the entire requested day. A legacy calendar can
 // contain enough valid payments for their sum to exceed even int64.
 type cushionCost struct {
-	day             *domain.DayProjection
+	date            domain.CalendarDate
+	payments        []*domain.EventOccurrence
 	daily, required big.Int
 }
 
-func cushionCosts(ctx context.Context, days []domain.DayProjection) ([]cushionCost, error) {
+func cushionCosts(ctx context.Context, days []domain.DayProjection, goalID uuid.UUID) ([]cushionCost, error) {
 	costs := make([]cushionCost, len(days))
 	for i := range days {
 		c := &costs[i]
-		c.day = &days[i]
+		day := &days[i]
+		c.date = day.Date
 		if i > 0 {
 			c.daily.Set(&costs[i-1].daily)
 			c.required.Set(&costs[i-1].required)
 		}
-		cost := c.day.DayCost
+		cost := day.DayCost
 		if cost.Currency != "RUB" || cost.Amount < 0 || cost.Amount > domain.MaxMoney {
 			return nil, domain.CalculationOverflow()
 		}
 		var totals dayTotals
-		for _, o := range c.day.Events {
+		for j, o := range day.Events {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -157,7 +194,8 @@ func cushionCosts(ctx context.Context, days []domain.DayProjection) ([]cushionCo
 				return nil, domain.CalculationOverflow()
 			}
 			totals.add(o)
-			if cushionPayment(o) {
+			if cushionPayment(o, goalID) {
+				c.payments = append(c.payments, &day.Events[j])
 				c.required.Add(&c.required, big.NewInt(o.Amount.Amount))
 			}
 		}
@@ -166,12 +204,13 @@ func cushionCosts(ctx context.Context, days []domain.DayProjection) ([]cushionCo
 	return costs, nil
 }
 
-func cushionPayment(o domain.EventOccurrence) bool {
-	return o.Status == domain.OccurrencePlanned && o.Kind == domain.EventKindExpense && o.Necessity == domain.NecessityRequired
+func cushionPayment(o domain.EventOccurrence, goalID uuid.UUID) bool {
+	return o.Status == domain.OccurrencePlanned && o.Kind == domain.EventKindExpense && o.Necessity == domain.NecessityRequired &&
+		(o.PlannedGoalID == uuid.Nil || o.PlannedGoalID == goalID)
 }
 
 func (c *cushionCost) purchase(p *CushionPurchase) *big.Int {
-	if p != nil && !c.day.Date.Before(p.Date) {
+	if p != nil && !c.date.Before(p.Date) {
 		return big.NewInt(p.AmountKopecks)
 	}
 	return new(big.Int)
@@ -190,12 +229,10 @@ func cushionRunway(costs []cushionCost, names map[uuid.UUID]string, target int, 
 		last = &costs[i]
 		total := last.total(purchase)
 		if total.Cmp(funds) > 0 {
-			out.ShortfallDate = new(last.day.Date.String())
+			out.ShortfallDate = new(last.date.String())
 			out.DeficitKopecks = new(total.Sub(total, funds).String())
-			for _, o := range last.day.Events {
-				if cushionPayment(o) {
-					out.Payments = append(out.Payments, CushionPayment{paymentName(o, names), o.Amount.Amount})
-				}
+			for _, o := range last.payments {
+				out.Payments = append(out.Payments, CushionPayment{paymentName(*o, names), o.Amount.Amount})
 			}
 			break
 		}
