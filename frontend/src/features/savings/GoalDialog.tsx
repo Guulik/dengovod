@@ -52,7 +52,8 @@ export function GoalDialog({ state, selection: { id, action }, readFailed, close
   }, [])
   const current = state.goals.find(item => item.id === id)
   const [initial] = useState(current)
-  const goal = pinned ? initial : current
+  const unavailable = !!id && (!current || !!current.archived_at !== (action === 'restore'))
+  const goal = unavailable ? initial : current
   const plans = state.plans.filter(plan => plan.goal_id === id)
   const name = goal && goalLabel(goal, state.goals)
   const stale = version !== state.version && !['allocate', 'archive', 'forecast', 'spend'].includes(action)
@@ -81,7 +82,7 @@ export function GoalDialog({ state, selection: { id, action }, readFailed, close
       renderCreate={finish => <GoalNameForm state={state} command={command} inline
         cancel={() => { command.clear(); finish() }} done={(_, created) => { setDirty(true); finish(created) }} />} />
     if (action === 'create') return <GoalNameForm state={state} command={command} done={close} cancel={dismiss} />
-    if (!goal || (!!goal.archived_at !== (action === 'restore'))) return <ErrorNotice>Цель недоступна. Проверьте список целей.</ErrorNotice>
+    if (!goal) return null
     if (action === 'rename') return <GoalNameForm state={state} command={command} goal={goal} done={close} cancel={dismiss} />
     if (action === 'return' || action === 'move') return <TransferForm goal={goal} state={state}
       move={action === 'move'} command={command} done={close} />
@@ -128,11 +129,12 @@ export function GoalDialog({ state, selection: { id, action }, readFailed, close
       <div ref={editor} hidden={discard} inert={discard} className="space-y-3 wrap-anywhere">
         <CommandFeedback command={command} />
         {readFailed && <ErrorNotice>Не удалось обновить остатки. <Button variant="secondary" onClick={command.refresh}>Повторить чтение</Button></ErrorNotice>}
-        {stale && !command.locked && <div role="alert">
+        {unavailable && <ErrorNotice>Цель недоступна. Проверьте список целей.</ErrorNotice>}
+        {stale && !unavailable && !command.locked && <div role="alert">
           <p>Данные изменились. Проверьте актуальные суммы.</p>
           <Button variant="secondary" onClick={() => { setVersion(state.version); command.clear() }}>Продолжить с новыми данными</Button>
         </div>}
-        <fieldset disabled={discard || command.locked || stale || (readFailed && !pinned)} className="grid min-w-0 grid-cols-1 gap-3"
+        <fieldset disabled={discard || command.locked || stale || ((readFailed || unavailable) && !pinned)} className="grid min-w-0 grid-cols-1 gap-3"
           onChange={() => { if (!pinned) setDirty(true); command.clear() }}>
           {goal && <p className="font-bold text-teal-800">{name} · <SignedAmount value={goal.balance} /></p>}
           {content()}

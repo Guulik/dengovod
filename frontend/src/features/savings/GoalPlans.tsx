@@ -55,7 +55,7 @@ export function GoalPlans({ plans, state, refresh, onConfirm, pinned, keepDraft 
               <span>{formatDate(plan.scheduled_date)} · {plan.necessity === 'REQUIRED' ? 'Обязательный' : 'Необязательный'}</span>
               {plan.scheduled_date < state.financial_date && <strong className="text-amber-900">Просрочено</strong>}
             </button>
-            {expanded && <SelectedPlan plan={plan} pinned={pinned} keepDraft={keepDraft} revision={state.revision} confirm={!!onConfirm} resolved={onConfirm ?? (() => setSelected(undefined))} />}
+            {expanded && <SelectedPlan plan={plan} pinned={pinned} keepDraft={keepDraft} revision={state.revision} confirm={!!onConfirm} resolved={onConfirm ?? (() => { setSelected(undefined); list.current?.focus() })} />}
           </div>
         )
       })}
