@@ -568,3 +568,13 @@ describe('variable expense confirmation', () => {
     expect((await command('unconfirm')).restore_archived_goal_ids).toEqual([vacation.id])
   })
 })
+
+it('marks a period overdue only after the final Moscow day while keeping confirmation available', async () => {
+  show({ ...expense, scheduled_date: '2026-07-08', date_to: '2026-07-09' })
+  expect(screen.getByText('Просрочено')).toBeVisible()
+  fireEvent.click(button(/^Подтвердить исполнение/))
+  expect(screen.getByText(/Дата вне запланированного периода/)).toBeVisible()
+  expect(button('Подтвердить факт')).toBeEnabled()
+  fireEvent.click(button('Подтвердить факт'))
+  expect((await command('confirm')).fact.amount).toBeUndefined()
+})

@@ -109,6 +109,10 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
       return
     }
     if (command.action === 'confirm') selectOperationDay(moscowDate(new Date(command.fact.effective_at)), card.current)
+    if (command.action === 'cancel' && item.date_to && ui.selectedDate !== item.scheduled_date) {
+      // After cancellation the interval links disappear. Restore remains available at the start.
+      selectOperationDay(item.scheduled_date, card.current)
+    }
     if (command.action === 'unconfirm') {
       if (result.plan_restored) selectOperationDay(item.scheduled_date, card.current)
       ui.setNotice(result.plan_restored ? 'Подтверждение снято. План восстановлен.' : 'Подтверждение снято. Исходного плана больше нет.')

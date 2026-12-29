@@ -290,3 +290,39 @@ it.each([false, true])('reads ongoing, cancelled and confirmed ranges through th
   await waitFor(() => expect(result.current.data).toEqual(response))
   expect(fetcher).toHaveBeenCalledTimes(fallback ? 2 : 1)
 })
+
+it('returns to the start after cancellation in the middle, keeping the bounds and identity on restore', async () => {
+  const start = '2026-11-14'
+  const plan = {
+    ...occurrenceFixture, kind: 'EXPENSE', comment: 'Warcraft', scheduled_date: start, date_to: '2026-11-16',
+    amount_min: { amount: 130000, currency: 'RUB' }, amount: { amount: 180000, currency: 'RUB' },
+  }
+  const actions: string[] = []
+  const version = () => String(17 + actions.length)
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url.includes('/operations/')) {
+      const body = JSON.parse(options.body as string)
+      actions.push(url.split('/').pop() + ':' + body.operation_id + ':' + body.expected_version)
+      return Response.json({ ...receipt, version: version() })
+    }
+    if (!url.includes('/calendar?')) return failure('ANCHOR_REQUIRED')
+    const item = { ...plan, version: version(), status: actions.length === 1 ? 'CANCELLED' : 'PLANNED' }
+    return Response.json({ version: version(), summary: null, days: [
+      { date: start, ...totals, day_cost: cost, events: [item] },
+      { date: today(), ...totals, day_cost: cost, events: [] },
+    ] })
+  }))
+  useUIStore.getState().setSelectedDate(today())
+  render(<Dashboard />, { wrapper })
+  fireEvent.click(await screen.findByRole('button', { name: 'Отменить план' }))
+  const restore = await screen.findByRole('button', { name: 'Восстановить план' })
+  expect(useUIStore.getState().selectedDate).toBe(start)
+  const cancelled = screen.getByRole('article', { name: /Warcraft/ })
+  expect(cancelled).toHaveTextContent('1 300–1 800 ₽')
+  expect(cancelled).toHaveTextContent('14 ноября 2026 – 16 ноября 2026')
+  fireEvent.click(restore)
+  await screen.findByRole('button', { name: 'Отменить план' })
+  expect(actions).toEqual(['cancel:' + plan.operation_id + ':17', 'restore:' + plan.operation_id + ':18'])
+  act(() => useUIStore.getState().setSelectedDate(today()))
+  expect(screen.getAllByRole('article', { name: /Warcraft/ })).toHaveLength(1)
+})
