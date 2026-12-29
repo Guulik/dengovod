@@ -22,7 +22,7 @@ export function PwaControls({ enabled = import.meta.env.PROD }: { enabled?: bool
   return <aside aria-label="Приложение и подключение" className="border-b border-stone-200 bg-[#fcfbf8] text-stone-700">
     <div className="mx-auto grid max-w-[1480px] gap-2 px-4 py-2 text-xs sm:px-6">
       {expired && <p role="alert">Сессия завершена. Войдите снова в тот же профиль для синхронизации операций с этого устройства.</p>}
-      {pwa.offline && <p role="status">Нет сети. Финансовые данные не обновляются. {signedIn && 'Новые операции можно сохранить на устройстве. '}Для остальных действий сохранение требует подключения.</p>}}
+      {pwa.offline && <p role="status">Нет сети. Финансовые данные не обновляются. {signedIn && 'Новые операции можно сохранить на устройстве. '}Для остальных действий сохранение требует подключения.</p>}
       {enabled && <>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {pwa.shellReady && <span>Оболочка готова к открытию без сети</span>}
