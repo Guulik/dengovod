@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createElement, type ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { useCalendar, useForecast } from './hooks'
 import { ApiError } from './client'
 import { createOperation, parseQueue, rejectedStatus, syncQueue, type Entry } from './outbox'
 import { completeInterval, onlineSnapshot, snapshotRequest, snapshotTime } from './snapshots'
-import { budgetScope } from '../pwa/budgetIdentity'
+import { useOperationCommand } from '../features/events/useOperationCommand'
+import { OfflineBudget } from '../pwa/OfflineBudget'
+import { budgetScope, replaceDataset } from '../pwa/budgetIdentity'
 import { currentSession } from './session'
 import { useAuthStore } from '../stores/authStore'
 import { deferred, receipt, userA, userB } from '../test/fixtures'
@@ -236,5 +238,46 @@ it('React Query сохраняет происхождение прогноза �
   const refreshed = await hook.result.current.refetch()
   expect(onlineSnapshot(refreshed.data)).toMatchObject({ ...scope, sessionId: currentSession().sessionId })
   hook.unmount()
+  client.clear()
+})
+
+it.each([408, 429])('локальный сбой при повторе после %i не разрешает ввести новый UUID', async status => {
+  online(true)
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+  const hook = renderHook(useOperationCommand, {
+    wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+  })
+  const identity = () => Response.json({ user_id: scope.owner, dataset_id: scope.dataset })
+  fetchMock.mockResolvedValueOnce(identity()).mockResolvedValueOnce(new Response('', { status }))
+    .mockResolvedValueOnce(new Response('', { status: 503 }))
+    .mockResolvedValueOnce(identity()).mockResolvedValueOnce(identity()).mockResolvedValueOnce(Response.json(receipt))
+  const send = async () => {
+    await act(async () => { await hook.result.current.send(command) })
+  }
+  await send()
+  await waitFor(() => expect(hook.result.current.retry).toBe(command))
+  await send()
+  expect(hook.result.current.retry).toBe(command)
+  write.mockImplementationOnce(() => { throw new DOMException('Недоступно', 'QuotaExceededError') })
+  await send()
+  expect(hook.result.current.retry).toBe(command)
+  await act(async () => { await hook.result.current.send({ ...command, command_id: userB.id }) })
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+  await send()
+  expect(hook.result.current.retry).toBeUndefined()
+  const posts = fetchMock.mock.calls.filter(([, options]) => options.method === 'POST')
+  expect(posts).toHaveLength(2)
+  expect(posts[1][1].body).toBe(posts[0][1].body)
+  hook.unmount()
+  client.clear()
+})
+
+it('предупреждает о закрытии формы при смене базы без записей в очереди', async () => {
+  const client = new QueryClient()
+  replaceDataset(currentSession(), userB.id)
+  const view = render(createElement(QueryClientProvider, { client }, createElement(OfflineBudget)))
+  expect(await screen.findByRole('alert')).toHaveTextContent('База изменилась. Прежние формы закрыты.')
+  expect(screen.queryByText(/Операции на устройстве/)).not.toBeInTheDocument()
+  view.unmount()
   client.clear()
 })

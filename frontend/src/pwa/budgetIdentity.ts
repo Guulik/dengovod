@@ -8,8 +8,8 @@ import { purgeSnapshots } from './budgetDB'
 
 const identity = z.object({ user_id: z.uuid(), dataset_id: z.uuid() })
 export type Scope = { owner: string; dataset: string }
-export const useBudgetStatus = create<{ storageError: boolean; identityError: boolean }>(() => ({
-  storageError: false, identityError: false,
+export const useBudgetStatus = create<{ storageError: boolean; identityError: boolean; datasetChanged: boolean }>(() => ({
+  storageError: false, identityError: false, datasetChanged: false,
 }))
 export function storageFailure() { useBudgetStatus.setState({ storageError: true }) }
 
@@ -28,12 +28,13 @@ export function replaceDataset(session: Session, dataset: string | null) {
   // reads and purges snapshots. The old outbox remains bound to its own UUID.
   useUIStore.getState().reset()
   useAuthStore.setState({ dataset, sessionId: session.sessionId + 1 })
+  useBudgetStatus.setState({ datasetChanged: true })
 }
 
 useAuthStore.subscribe((state, previous) => {
   if (state.token === previous.token && state.sessionId === previous.sessionId) return
   resetVerification()
-  useBudgetStatus.setState({ storageError: false, identityError: false })
+  useBudgetStatus.setState({ storageError: false, identityError: false, datasetChanged: false })
   if (previous.user && typeof indexedDB !== 'undefined') void purgeSnapshots(previous.user.id).catch(storageFailure)
 })
 

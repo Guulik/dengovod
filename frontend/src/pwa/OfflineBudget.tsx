@@ -33,12 +33,21 @@ export function OfflineBudget() {
   const client = useQueryClient()
   const cache = client.getQueryCache()
   const offline = usePwaState(state => state.offline)
-  const { identityError, storageError } = useBudgetStatus()
+  const { identityError, storageError, datasetChanged } = useBudgetStatus()
   const [queue, setQueue] = useState<Queue>()
   const [busy, setBusy] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const times = useSyncExternalStore(cache.subscribe, () => updateTimes(client, offline))
   useUpdateBlocker(busy)
+
+  // The network event can arrive while the queue effect is being restarted.
+  // Observe the actual store transition once, even if React batches both renders.
+  useEffect(() => usePwaState.subscribe((state, previous) => {
+    if (previous.offline && !state.offline) {
+      resetVerification()
+      setAttempt(value => value + 1)
+    }
+  }), [])
 
   useEffect(() => {
     const session = currentSession()
@@ -73,18 +82,12 @@ export function OfflineBudget() {
       }
     }
     const stop = observeQueue(() => void refreshQueue(), () => void refreshData())
-    const reconnect = () => {
-      resetVerification()
-      setAttempt(value => value + 1)
-    }
-    window.addEventListener('online', reconnect)
     void start().catch(() => { if (active()) storageFailure() })
       .finally(() => { if (active()) setBusy(false) })
     return () => {
       stopped = true
       controller.abort()
       stop()
-      window.removeEventListener('online', reconnect)
     }
   }, [client, offline, attempt])
 
@@ -101,14 +104,18 @@ export function OfflineBudget() {
   }
 
   const entries = queue?.entries ?? []
-  if (!times && !storageError && !identityError && !entries.length && !queue?.incompatible && !queue?.changed) return null
+  if (!datasetChanged && !times && !storageError && !identityError && !entries.length && !queue?.incompatible && !queue?.changed) return null
   return <aside aria-label="Данные на устройстве" className="border-b border-amber-200 bg-amber-50 text-amber-950">
     <div className="mx-auto grid max-w-[1480px] gap-2 px-4 py-3 text-sm wrap-anywhere sm:px-6">
       {times && <p role="status"><strong>Сохранённые данные могут устареть.</strong> Последнее обновление по Москве. {times}</p>}
       {storageError && <p role="alert">Хранилище устройства недоступно. Проверьте свободное место и разрешения сайта. Не очищайте данные до проверки очереди.</p>}
       {identityError && <p role="alert">Не удалось проверить профиль и базу. Синхронизация приостановлена.</p>}
       {queue?.incompatible && <p role="alert">Есть записи неизвестного формата. Обновите приложение. Они остаются на устройстве.</p>}
-      {queue?.changed && <p role="alert">База изменилась. Записи из прежней базы сохранены отдельно. Перед повтором сверьте набор данных с владельцем сервера.</p>}
+      {(datasetChanged || queue?.changed) && <div className="flex flex-wrap items-center gap-2">
+        <p role="alert">База изменилась. {datasetChanged && 'Прежние формы закрыты. Сверьте календарь перед повторным вводом. '}
+          {queue?.changed && 'Записи из прежней базы сохранены отдельно. Проверьте набор данных с владельцем сервера.'}</p>
+        {datasetChanged && <Button type="button" variant="secondary" onClick={() => useBudgetStatus.setState({ datasetChanged: false })}>Понятно</Button>}
+      </div>}
       {entries.length > 0 && <>
         <p role="status"><strong>Операции на устройстве · {entries.length}</strong> Выход сохранит очередь для этого профиля. Очистка данных сайта удалит её.</p>
         <ul className="grid gap-2">{entries.map(({ body, status, reason }) => <li key={body.command_id} className="rounded-xl bg-white px-3 py-2">
