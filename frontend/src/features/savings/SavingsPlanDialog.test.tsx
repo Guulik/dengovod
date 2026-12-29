@@ -477,3 +477,18 @@ it('never steals focus from the plan button after the target editor closes', asy
   fireEvent.click(card.getByRole('button', { name: 'Отмена' }))
   expect(card.getByRole('button', { name: 'Задать сумму цели' })).toHaveFocus()
 })
+
+it('does not move focus back to a field when the user tabs away while the plan is reloading', async () => {
+  const pending = deferred<Response>()
+  reads.mockRejectedValueOnce(new TypeError('lost')).mockReturnValueOnce(pending.promise)
+  mount()
+  const card = await screen.findByRole('article', { name: trip.name })
+  fireEvent.click(within(card).getByRole('button', { name: 'План накоплений' }))
+  fireEvent.click(await dialog().findByRole('button', { name: 'Обновить данные' }))
+  await dialog().findByText('Обновляем план…')
+  const close = dialog().getByRole('button', { name: 'Закрыть' })
+  tabBoundary(close)
+  await act(async () => pending.resolve(Response.json(monthly)))
+  await dialog().findByLabelText(/^Взнос в месяц/)
+  expect(close).toHaveFocus()
+})
