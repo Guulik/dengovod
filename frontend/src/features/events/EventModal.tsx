@@ -28,7 +28,15 @@ function allowsRanges(data: { kind: OperationPlan['kind']; asFact: boolean }) {
   return data.kind === 'EXPENSE' && !data.asFact
 }
 
-const validDate = z.iso.date('Выберите корректную дату').refine(value => !value.startsWith('0000'), 'Выберите корректную дату')
+// FullCalendar resolves years 0001–0099 as 1901–1999 when navigating to a saved plan.
+const firstCalendarDate = '0100-01-01'
+function calendarDate(message: string) {
+  return z.iso.date(message)
+    .refine(value => !value.startsWith('0000'), message)
+    .refine(value => value >= firstCalendarDate, 'Проверьте год. Календарь поддерживает даты с 0100 года.')
+}
+const validDate = calendarDate('Выберите корректную дату')
+const validEndDate = calendarDate('Выберите дату окончания периода')
 const estimateSchema = z.object({
   kind: z.enum(['INCOME', 'EXPENSE']),
   asFact: z.boolean(),
@@ -50,8 +58,9 @@ const estimateSchema = z.object({
     }
   }
   if (data.dateRange) {
-    if (!validDate.safeParse(data.dateTo).success) {
-      ctx.addIssue({ code: 'custom', path: ['dateTo'], message: 'Выберите дату окончания периода' })
+    const end = validEndDate.safeParse(data.dateTo)
+    if (!end.success) {
+      ctx.addIssue({ code: 'custom', path: ['dateTo'], message: end.error.issues[0].message })
     } else if (validDate.safeParse(data.date).success && data.dateTo <= data.date) {
       ctx.addIssue({ code: 'custom', path: ['dateTo'], message: 'Конец периода должен быть позже начала' })
     }
@@ -311,11 +320,11 @@ function EstimateFields({ form, onDateChange }: { form: UseFormReturn<FormData>;
         </div>
         <div className={period ? 'grid grid-cols-1 items-start gap-2 min-[380px]:grid-cols-2 sm:col-span-2' : 'min-w-0'}>
           <Field label={period ? 'Начало периода' : 'Дата операции'} error={errors.date?.message}>
-            <Input className="min-w-0 px-2" type="date" min="0001-01-01" max="9999-12-31" aria-invalid={!!errors.date}
+            <Input className="min-w-0 px-2" type="date" min={firstCalendarDate} max="9999-12-31" aria-invalid={!!errors.date}
               {...register('date', { deps: 'dateTo', onChange: event => onDateChange(event.target.value) })} />
           </Field>
           {period && <Field label="Конец периода" error={errors.dateTo?.message}>
-            <Input className="min-w-0 px-2" type="date" min={date || '0001-01-01'} max="9999-12-31" aria-invalid={!!errors.dateTo} {...register('dateTo')} />
+            <Input className="min-w-0 px-2" type="date" min={date > firstCalendarDate ? date : firstCalendarDate} max="9999-12-31" aria-invalid={!!errors.dateTo} {...register('dateTo')} />
           </Field>}
         </div>
       </div>

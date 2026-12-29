@@ -67,6 +67,7 @@ describe('single operation editor', () => {
     { label: 'Дата операции', value: '', error: 'Выберите корректную дату' },
     { label: 'Дата операции', value: '99999-01-01', error: 'Выберите корректную дату' },
     { label: 'Дата операции', value: '0000-01-01', error: 'Выберите корректную дату' },
+    { label: 'Дата операции', value: '0099-12-31', error: 'Проверьте год. Календарь поддерживает даты с 0100 года.' },
     { label: 'Дата операции', value: '2026-02-29', error: 'Выберите корректную дату' },
     { label: 'Комментарий', value: 'x'.repeat(241), error: 'Не больше 240 символов' },
     { label: 'Сумма, ₽', value: '', error: 'Введите положительную сумму в допустимом диапазоне' },
@@ -416,6 +417,33 @@ describe('expense estimates', () => {
     await waitFor(() => expect(input).toHaveFocus())
     expect(input).toHaveAttribute('aria-invalid', 'true')
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('keeps unsupported years visible in both fields until corrected and accepts the first supported day', async () => {
+    const post = vi.fn().mockResolvedValue(Response.json(receipt))
+    vi.stubGlobal('fetch', post)
+    show()
+    toggle('Период')
+    change('Комментарий', 'Warcraft')
+    change('Сумма, ₽', '1800')
+    change('Начало периода', '0001-12-30')
+    change('Конец периода', '0099-12-31')
+    const start = screen.getByLabelText('Начало периода')
+    const end = screen.getByLabelText('Конец периода')
+    expect(start).toHaveAttribute('min', '0100-01-01')
+    expect(end).toHaveAttribute('min', '0100-01-01')
+    save()
+    expect(await screen.findAllByText(/Проверьте год/)).toHaveLength(2)
+    expect(start).toHaveValue('0001-12-30')
+    expect(end).toHaveValue('0099-12-31')
+    expect(screen.getByLabelText('Комментарий')).toHaveValue('Warcraft')
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.change(start, { target: { value: '0100-01-01' } })
+    fireEvent.change(end, { target: { value: '0100-01-02' } })
+    await waitFor(() => expect(screen.queryByText(/Проверьте год/)).not.toBeInTheDocument())
+    save()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(post.mock.calls[0][1].body).plan).toMatchObject({ date: '0100-01-01', date_to: '0100-01-02', comment: 'Warcraft' })
   })
 
   it('rejects a partially typed native end date even when the previous date is still valid', async () => {
