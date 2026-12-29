@@ -173,7 +173,7 @@ func (s *Store) applySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 	}
 	defer tx.Rollback()
 	if agent != nil {
-		if err := agent.begin(ctx, tx, clock); err != nil {
+		if err := agent.begin(ctx, tx, clock, owner, cmd.ID, true); err != nil {
 			return savings.Receipt{}, err
 		}
 	}

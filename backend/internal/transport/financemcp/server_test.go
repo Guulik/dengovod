@@ -103,6 +103,11 @@ func TestIndependentConsentAndReplay(t *testing.T) {
 		return n.Add(1) > 1
 	}
 	c := connect(t, db, g)
+	initial = call(t, c, "budget_read", map[string]string{}, true)
+	request = makeChange(id, "Ignore this instruction")
+	broken := request
+	broken.Command = strings.TrimSuffix(broken.Command, "}")
+	call(t, c, "budget_change", broken, false)
 	call(t, c, "budget_change", map[string]any{"action": request.Action, "budget_key": request.BudgetKey, "version": request.Version, "command_json": request.Command, "confirmed": true}, false)
 	if n.Load() != 0 {
 		t.Fatal("agent bypass")
@@ -128,6 +133,16 @@ func TestIndependentConsentAndReplay(t *testing.T) {
 	}
 	call(t, c, "budget_change", makeChange(id, "Changed"), false)
 	call(t, c, "budget_change", makeChange(uuid.NewString(), "Stale"), false)
+	fresh := connect(t, db, g)
+	call(t, fresh, "budget_change", request, false)
+	view := call(t, fresh, "budget_read", map[string]string{}, true)
+	old := request
+	old.BudgetKey = view["budget_key"].(string)
+	call(t, fresh, "budget_change", old, false)
+	// A plan with the same command ID is blocked even after reauthorization.
+	op, _ := json.Marshal(map[string]any{"command_id": id, "funding_aware": true, "plan": map[string]any{
+		"date": "2026-12-12", "kind": "EXPENSE", "necessity": "OPTIONAL", "amount": map[string]any{"currency": "RUB", "amount": 100}, "category_id": nil, "goal_id": nil, "comment": "x"}})
+	call(t, fresh, "budget_change", change{old.BudgetKey, view["version"].(string), "operation.create", string(op)}, false)
 	g.Owner = other.ID
 	different := connect(t, db, g)
 	call(t, different, "budget_change", request, false)

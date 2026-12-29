@@ -3,10 +3,8 @@ package financemcp
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"time"
@@ -28,10 +26,12 @@ type Grant struct {
 }
 
 type session struct {
-	db      *sqlite.Store
-	app     *service.App
-	grant   Grant
-	writing chan struct{}
+	db       *sqlite.Store
+	app      *service.App
+	grant    Grant
+	writing  chan struct{}
+	key      string
+	receipts map[uuid.UUID][32]byte
 }
 
 var denied = errors.New("access denied or expired")
@@ -41,7 +41,7 @@ func New(store *sqlite.Store, grant Grant) (*mcp.Server, error) {
 	if store == nil || grant.Owner == uuid.Nil || grant.DatasetID == uuid.Nil || !grant.Expires.After(time.Now()) || grant.Expires.After(time.Now().Add(30*time.Minute)) || grant.Write && grant.Approve == nil {
 		return nil, denied
 	}
-	s := &session{store, service.New(store), grant, make(chan struct{}, 1)}
+	s := &session{db: store, app: service.New(store), grant: grant, writing: make(chan struct{}, 1), key: uuid.NewString(), receipts: make(map[uuid.UUID][32]byte)}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if !s.authorized(ctx) {
@@ -68,11 +68,6 @@ func (s *session) authorized(ctx context.Context) bool {
 	}
 	u, err := s.db.UserByID(ctx, s.grant.Owner)
 	return err == nil && u.ID == s.grant.Owner && ctx.Err() == nil && s.app.Now().Before(s.grant.Expires)
-}
-
-// Opaque dataset binding is not a credential. A restored file gets a fresh ID.
-func (s *session) budgetKey() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("budget/v1/"+s.grant.DatasetID.String()+"/"+s.grant.Owner.String())))
 }
 
 func reply(v any) (*mcp.CallToolResult, any, error) {
@@ -138,5 +133,5 @@ func (s *session) read(ctx context.Context, _ *mcp.CallToolRequest, in readReque
 	if err != nil || state.Version != latest.Version || days.Revision != latest.Revision || !s.authorized(ctx) {
 		return nil, nil, denied
 	}
-	return reply(map[string]any{"budget_key": s.budgetKey(), "version": state.Version, "as_of": state.AsOf, "balances": balances(state), "categories": categories, "calendar": httptransport.OperationDaysResponse(days)})
+	return reply(map[string]any{"budget_key": s.key, "version": state.Version, "as_of": state.AsOf, "balances": balances(state), "categories": categories, "calendar": httptransport.OperationDaysResponse(days)})
 }

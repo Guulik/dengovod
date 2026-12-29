@@ -2,12 +2,14 @@ package financemcp
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
 	"github.com/alshatilov/dengovod/backend/internal/domain/repository"
@@ -41,7 +43,7 @@ type apply func(repository.AgentGuard) (repository.AgentResult, error)
 
 func (s *session) prepare(ctx context.Context, c change) (apply, uuid.UUID, error) {
 	data := []byte(c.Command)
-	if c.BudgetKey != s.budgetKey() || len(data) > 32*1024 || len(c.Version) != 64 {
+	if c.BudgetKey != s.key || len(data) > 32*1024 || !utf8.Valid(data) || !json.Valid(data) || len(c.Version) != 64 {
 		return nil, uuid.Nil, invalid
 	}
 	if kind, ok := kinds[c.Action]; ok {
@@ -110,8 +112,18 @@ func (s *session) write(ctx context.Context, _ *mcp.CallToolRequest, c change) (
 	if !s.authorized(ctx) {
 		return nil, nil, denied
 	}
-	if !result.Replay {
+	// SQLite guarantees the financial effect. A receipt is only visible to
+	// the live grant that authorized the same request.
+	fingerprint := sha256.Sum256([]byte(c.Action + "\x00" + c.Version + "\x00" + c.Command))
+	if result.Replay {
+		if prior, ok := s.receipts[id]; !ok || prior != fingerprint {
+			return nil, nil, denied
+		}
+	} else {
 		preview := describe(c, result)
+		if preview == "" {
+			return nil, nil, invalid
+		}
 		if !s.grant.Approve(ctx, preview) || !s.authorized(ctx) {
 			return nil, nil, denied
 		}
@@ -120,6 +132,10 @@ func (s *session) write(ctx context.Context, _ *mcp.CallToolRequest, c change) (
 		if err != nil {
 			return nil, nil, stableError(err)
 		}
+		if result.Replay {
+			return nil, nil, denied
+		}
+		s.receipts[id] = fingerprint
 	}
 	if !s.authorized(ctx) {
 		return nil, nil, denied
@@ -157,8 +173,13 @@ func describe(c change, r repository.AgentResult) string {
 	var data any
 	dec := json.NewDecoder(strings.NewReader(c.Command))
 	dec.UseNumber()
-	_ = dec.Decode(&data)
-	raw, _ := json.Marshal(data)
+	if dec.Decode(&data) != nil || data == nil {
+		return ""
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return ""
+	}
 	fmt.Fprintf(&out, "Параметры %s\n", strconv.Quote(string(raw)))
 	for _, entry := range []struct {
 		name  string

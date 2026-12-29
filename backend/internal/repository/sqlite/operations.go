@@ -50,7 +50,7 @@ func (s *Store) executeOperation(ctx context.Context, owner uuid.UUID, cmd domai
 	}
 	defer tx.Rollback()
 	if agent != nil {
-		if err := agent.begin(ctx, tx, clock); err != nil {
+		if err := agent.begin(ctx, tx, clock, owner, cmd.CommandID, false); err != nil {
 			return empty, err
 		}
 		if cmd.ExpectedDatasetID != uuid.Nil && cmd.ExpectedDatasetID != agent.guard.DatasetID {

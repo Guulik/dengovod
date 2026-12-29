@@ -51,9 +51,22 @@ func checkDataset(ctx context.Context, tx *sql.Tx, expected uuid.UUID) error {
 	return nil
 }
 
-func (a *agentWrite) begin(ctx context.Context, tx *sql.Tx, clock func() time.Time) error {
+// Both command families share the MCP idempotency namespace. Their own
+// canonical replay checks run next, under the same SQLite writer lock.
+func (a *agentWrite) begin(ctx context.Context, tx *sql.Tx, clock func() time.Time, owner, id uuid.UUID, isSavings bool) error {
 	if err := checkDataset(ctx, tx, a.guard.DatasetID); err != nil {
 		return err
+	}
+	query := "SELECT EXISTS(SELECT 1 FROM savings_commands WHERE user_id=? AND command_id=?)"
+	if isSavings {
+		query = "SELECT EXISTS(SELECT 1 FROM operation_commands WHERE user_id=? AND command_id=?)"
+	}
+	var used bool
+	if err := tx.QueryRowContext(ctx, query, owner, id).Scan(&used); err != nil {
+		return err
+	}
+	if used {
+		return operationConflict("COMMAND_ID_REUSED", "command belongs to another action")
 	}
 	a.at = clock().UTC()
 	return a.checkExpiry(a.at)
