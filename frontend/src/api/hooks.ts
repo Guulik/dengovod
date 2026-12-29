@@ -1,4 +1,6 @@
 import { differenceInCalendarDays, parseISO } from 'date-fns'
+import { createOperation } from './outbox'
+import { snapshotRequest, completeInterval } from './snapshots'
 import { today } from '../lib/dates'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -53,11 +55,11 @@ export function useLogin() {
 }
 export function useForecast() {
   const session = useSession()
-  return useQuery({ networkMode: 'always', queryKey: queryKeys.forecast(session.sessionId), queryFn: ({ signal }) => apiRequest('/forecast', forecastSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.forecast(session.sessionId), structuralSharing: false, queryFn: ({ signal }) => snapshotRequest('/forecast', forecastSchema, { session, signal }), enabled: !!session.token })
 }
 export function useBalance() {
   const session = useSession()
-  return useQuery({ networkMode: 'always', queryKey: queryKeys.balance(session.sessionId), queryFn: ({ signal }) => apiRequest('/balance', balanceSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.balance(session.sessionId), structuralSharing: false, queryFn: ({ signal }) => snapshotRequest('/balance', balanceSchema, { session, signal }), enabled: !!session.token })
 }
 export function useCalendar(from: string, to: string) {
   const session = useSession()
@@ -65,7 +67,7 @@ export function useCalendar(from: string, to: string) {
   const distant = differenceInCalendarDays(parseISO(to), parseISO(today())) > 3660
   const queryKey = queryKeys.calendar(session.sessionId, from, to)
   const calculated = useQuery({ networkMode: 'always', queryKey,
-    queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ from, to })}`, calendarSchema, { session, signal }),
+    structuralSharing: false, queryFn: ({ signal }) => snapshotRequest(`/calendar?${new URLSearchParams({ from, to })}`, calendarSchema, { session, signal }, data => completeInterval(data.days, from, to)),
     enabled: enabled && !distant,
   })
   const error = calculated.error instanceof ApiError ? calculated.error : null
@@ -73,7 +75,7 @@ export function useCalendar(from: string, to: string) {
   const reason = distant ? 'distance' : tooMany ? 'limit' : error?.code === 'CALCULATION_OVERFLOW' ? 'overflow' : null
   // Keep the normal query active after a calculation failure so invalidation can restore totals.
   const operations = useQuery({ networkMode: 'always', queryKey: [...queryKey, 'operations'],
-    queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ view: 'operations', from, to })}`, operationsCalendarSchema, { session, signal }),
+    structuralSharing: false, queryFn: ({ signal }) => snapshotRequest(`/calendar?${new URLSearchParams({ view: 'operations', from, to })}`, operationsCalendarSchema, { session, signal }, data => completeInterval(data.days, from, to)),
     enabled: enabled && Boolean(reason),
   })
   const query = reason ? operations : calculated
@@ -81,15 +83,15 @@ export function useCalendar(from: string, to: string) {
 }
 export function useCategories(enabled = true) {
   const session = useSession()
-  return useQuery({ networkMode: 'always', queryKey: queryKeys.categories(session.sessionId), queryFn: ({ signal }) => apiRequest('/categories', categoriesSchema, { session, signal }), enabled: !!session.token && enabled })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.categories(session.sessionId), queryFn: ({ signal }) => snapshotRequest('/categories', categoriesSchema, { session, signal }), enabled: !!session.token && enabled })
 }
 export function useSettings() {
   const session = useSession()
-  return useQuery({ networkMode: 'always', queryKey: queryKeys.settings(session.sessionId), queryFn: ({ signal }) => apiRequest('/settings', settingsSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.settings(session.sessionId), queryFn: ({ signal }) => snapshotRequest('/settings', settingsSchema, { session, signal }), enabled: !!session.token })
 }
 export function useOverrides() {
   const session = useSession()
-  return useQuery({ networkMode: 'always', queryKey: queryKeys.overrides(session.sessionId), queryFn: ({ signal }) => apiRequest('/day-cost-overrides', overridesSchema, { session, signal }), enabled: !!session.token })
+  return useQuery({ networkMode: 'always', queryKey: queryKeys.overrides(session.sessionId), queryFn: ({ signal }) => snapshotRequest('/day-cost-overrides', overridesSchema, { session, signal }), enabled: !!session.token })
 }
 
 function useInvalidateFinancials(session: Session) {
@@ -123,9 +125,13 @@ export function useOperation() {
   const session = useSession()
   const invalidate = useInvalidateFinancials(session)
   return useMutation({ networkMode: 'always', retry: false,
-    mutationFn: ({ action, ...body }: OperationCommand) => apiRequest(
-      `/operations/${action}`, operationReceiptSchema, { method: 'POST', body: { ...body, funding_aware: true, range_aware: action === 'edit' ? true : undefined }, session },
-    ),
+    mutationFn: (command: OperationCommand) => {
+      if (command.action === 'create') return createOperation(command, session)
+      const { action, ...body } = command
+      return apiRequest(`/operations/${action}`, operationReceiptSchema, {
+        method: 'POST', body: { ...body, funding_aware: true, range_aware: action === 'edit' ? true : undefined }, session,
+      })
+    },
     onSuccess: invalidate,
     onError: (error) => {
       if (isCurrentSession(session) && error instanceof ApiError && (error.status === 409 || error.status === 404)) return invalidate()

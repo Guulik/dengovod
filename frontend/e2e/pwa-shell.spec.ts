@@ -58,7 +58,8 @@ test('холодный offline reload загружает оболочку, не 
   await cold.goto('/')
   await expect(cold.getByRole('heading', { name: 'План на месяц' })).toBeVisible()
   await expect(cold.getByText(/нет подключения|нет сети|без сети|не удалось.*загруз|ошибка.*сет|соединени|офлайн/i).first()).toBeVisible()
-  await expect(cold.getByRole('button', { name: /Текущий баланс/ })).toHaveCount(0)
+  await expect(cold.getByRole('button', { name: /Текущий баланс/ })).toContainText(/24\s*381,79/)
+  await expect(cold.getByText(/Последнее обновление по Москве/)).toBeVisible()
   await expect(cold.getByRole('dialog', { name: 'Настроим ваш прогноз' })).toHaveCount(0)
   await expect(cold.getByRole('button', { name: 'Указать текущий остаток' })).toHaveCount(0)
   const probes = await cold.evaluate(async () => {

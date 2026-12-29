@@ -37,9 +37,21 @@ useAuthStore.subscribe((state, previous) => {
 })
 
 export function installSessionIsolation(client: QueryClient) {
-  return useAuthStore.subscribe((state, previous) => {
+  // A logout or a replacement login in another tab must also close this private view.
+  const syncLogin = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== 'dengovod-auth') return
+    const { token, user } = useAuthStore.getState()
+    const saved = JSON.parse(localStorage.getItem('dengovod-auth') ?? 'null')?.state
+    if (token && (token !== saved?.token || user?.id !== saved?.user?.id)) window.location.reload()
+  }
+  window.addEventListener('storage', syncLogin)
+  const unsubscribe = useAuthStore.subscribe((state, previous) => {
     if (state.sessionId === previous.sessionId && state.token === previous.token) return
     void client.cancelQueries()
     client.clear()
   })
+  return () => {
+    window.removeEventListener('storage', syncLogin)
+    unsubscribe()
+  }
 }

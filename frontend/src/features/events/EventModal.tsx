@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { usePwaState } from '../../pwa/state'
 import { CheckPrevious } from './CheckPrevious'
 import { useAuthStore } from '../../stores/authStore'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -101,7 +102,11 @@ export function EventModal() {
 function OperationForm({ existing, abandon }: { existing: Occurrence | null; abandon: (date: string) => void }) {
   const { selectedDate, closeEvent, spendingGoalId, setNotice } = useUIStore()
   const categoryQuery = useCategories()
+  const offline = usePwaState(state => state.offline)
+  const dataset = useAuthStore(state => state.dataset)
   const { send, pending, retry, message, stale } = useOperationCommand()
+  const queuedRetry = retry?.action === 'create' && !!dataset
+  const offlineUnavailable = !existing && offline && !dataset
   const [goalId, setGoalId] = useState(existing?.planned_goal_id ?? spendingGoalId)
   const [discard, setDiscard] = useState(false)
   const [budget, setBudget] = useState(false)
@@ -159,6 +164,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
 
   const requestClose = () => {
     if (discard) return setDiscard(false)
+    if (queuedRetry) return closeEvent()
     const hasRange = data.amountRange || data.dateRange || data.amountMin || data.dateTo || existing?.amount_min || existing?.date_to
     if (retry || ((goalId || existing?.planned_goal_id || spendingGoalId || hasRange) && dirty)) return setDiscard(true)
     closeEvent()
@@ -179,7 +185,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
   }
 
   const submit = (data: FormData) => {
-    if (pending || retry || stale || unavailable || waitingForSource || discard) return
+    if (pending || retry || stale || unavailable || waitingForSource || discard || offlineUnavailable) return
     setValidationError('')
     // Exclude the salary calculator's independent month editor.
     const inputs = formRef.current?.querySelectorAll<HTMLInputElement>('input[name], input[type="datetime-local"]')
@@ -272,6 +278,11 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
           {showEffects && purchase && state && amount > 0 && kind === 'EXPENSE' && (!selectedGoalId || source) &&
             <PurchaseSummary state={state} source={source} amount={amount} effectiveTime={effectiveTime} />}
         </fieldset>
+        {!existing && (offline || queuedRetry) && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+          {offlineUnavailable ? 'Для автономной записи сначала подключитесь к серверу и обновите данные профиля.'
+            : queuedRetry ? 'Команда осталась на устройстве. После закрытия формы её можно повторить из очереди.'
+            : 'Операция останется на этом устройстве до подключения. Баланс и календарь обновятся после синхронизации.'}
+        </p>}
         {error && <div ref={alert} tabIndex={-1}><ErrorNotice>{error} {retry && 'Результат неизвестен. Повтор отправит те же данные.'}</ErrorNotice></div>}
         {discard ? <div className="grid gap-2" role="alert">
           <p>Закрыть без сохранения? Введённые данные будут потеряны.{retry && ' Выход не отменяет отправленную операцию. Сверьте календарь перед новой записью.'}</p>
@@ -283,7 +294,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
           }}>Отказаться от ввода</Button>
         </div> : retry
           ? <Button type="button" disabled={pending} onClick={() => void save(retry)}>{pending ? 'Сохраняем…' : 'Повторить сохранение'}</Button>
-          : <Button type="submit" className="sm:ml-auto" disabled={pending || stale || unavailable || waitingForSource}><Save size={17} />{pending ? 'Сохраняем…' : 'Сохранить'}</Button>}
+          : <Button type="submit" className="sm:ml-auto" disabled={pending || stale || unavailable || waitingForSource || offlineUnavailable}><Save size={17} />{pending ? 'Сохраняем…' : !existing && offline ? 'Сохранить на устройстве' : 'Сохранить'}</Button>}
       </form>
     </Modal>
   )

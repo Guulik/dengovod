@@ -78,6 +78,10 @@ export function useOperationCommand() {
       return { ...result, matchesCalendar, hasCalendar }
     } catch (cause) {
       if (!isCurrentSession(session)) return
+      if (cause instanceof ApiError && cause.code === 'QUEUED') {
+        useUIStore.getState().closeEvent()
+        return
+      }
       // A lost or unreadable response may follow a successful commit. Keep the
       // original key and body even if the next attempt is made while offline.
       if (!(cause instanceof ApiError) || cause.status >= 500 || cause.code === 'NETWORK_ERROR' || cause.code === 'INVALID_RESPONSE') {

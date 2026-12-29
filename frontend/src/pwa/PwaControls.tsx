@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import { Button } from '../components/ui'
+import { useAuthStore } from '../stores/authStore'
 import { useUIStore } from '../stores/uiStore'
 import { usePwaState } from './state'
 import { isUpdateBlocked, useUpdateBlockers } from './updateGuard'
@@ -8,6 +9,8 @@ import { applyPwaUpdate, installPwa } from './controller'
 
 export function PwaControls({ enabled = import.meta.env.PROD }: { enabled?: boolean }) {
   const pwa = usePwaState()
+  const signedIn = useAuthStore(state => !!state.token)
+  const expired = pwa.signInAgain && !signedIn
   const client = useQueryClient()
   useIsMutating()
   useUIStore()
@@ -15,10 +18,11 @@ export function PwaControls({ enabled = import.meta.env.PROD }: { enabled?: bool
   const [help, setHelp] = useState(false)
   const blocked = isUpdateBlocked(client)
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  if (!enabled && !pwa.offline) return null
+  if (!enabled && !pwa.offline && !expired) return null
   return <aside aria-label="Приложение и подключение" className="border-b border-stone-200 bg-[#fcfbf8] text-stone-700">
     <div className="mx-auto grid max-w-[1480px] gap-2 px-4 py-2 text-xs sm:px-6">
-      {pwa.offline && <p role="status">Нет сети. Финансовые данные не обновляются, сохранение требует подключения. После открытия без сети доступна только оболочка приложения.</p>}
+      {expired && <p role="alert">Сессия завершена. Войдите снова в тот же профиль для синхронизации операций с этого устройства.</p>}
+      {pwa.offline && <p role="status">Нет сети. Финансовые данные не обновляются. {signedIn && 'Новые операции можно сохранить на устройстве. '}Для остальных действий сохранение требует подключения.</p>}}
       {enabled && <>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {pwa.shellReady && <span>Оболочка готова к открытию без сети</span>}

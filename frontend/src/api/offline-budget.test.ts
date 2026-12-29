@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { ApiError } from './client'
+import { createOperation, parseQueue, rejectedStatus, syncQueue, type Entry } from './outbox'
+import { completeInterval, snapshotRequest, snapshotTime } from './snapshots'
+import { budgetScope } from '../pwa/budgetIdentity'
+import { currentSession } from './session'
+import { useAuthStore } from '../stores/authStore'
+import { deferred, receipt, userA, userB } from '../test/fixtures'
+
+const db = vi.hoisted(() => new Map<string, unknown>())
+const write = vi.hoisted(() => vi.fn((item, key) => db.set(JSON.stringify(key), structuredClone(item))))
+vi.mock('../pwa/budgetDB', () => ({
+  transaction: async (_store: string, _mode: string, run: (store: unknown) => unknown) => run({
+    put: write, get: (key: unknown) => db.get(JSON.stringify(key)), getAll: () => [...db.values()],
+    delete: (key: unknown) => db.delete(JSON.stringify(key)),
+  }),
+  purgeSnapshots: async () => undefined,
+  ownerRange: () => undefined,
+}))
+
+const scope = { owner: userA.id, dataset: '11111111-2222-4111-8111-111111111111' }
+const command = {
+  action: 'create' as const, command_id: '11111111-3333-4111-8111-111111111111',
+  plan: { amount: { amount: 12001, currency: 'RUB' as const }, comment: 'Чай', goal_id: null,
+    category_id: null, date: '2026-02-27', necessity: 'REQUIRED' as const, kind: 'EXPENSE' as const },
+  fact: { goal_id: null, effective_at: '2026-02-27T20:59:59.999Z', counts_toward_day_budget: true },
+}
+const item: Entry = {
+  format: 1, owner: scope.owner, created: 100, status: 'pending',
+  body: { command_id: command.command_id, plan: command.plan, fact: command.fact, expected_dataset_id: scope.dataset, funding_aware: true },
+}
+const fetchMock = vi.fn()
+function online(value: boolean) { vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(value) }
+
+beforeEach(() => {
+  db.clear()
+  write.mockClear()
+  fetchMock.mockReset()
+  vi.stubGlobal('indexedDB', {})
+  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('BroadcastChannel', undefined)
+  useAuthStore.getState().setAuth('token-a', userA)
+  useAuthStore.setState({ dataset: scope.dataset })
+  online(false)
+})
+afterEach(() => {
+  useAuthStore.getState().logout()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('финансовый снимок устройства', () => {
+  it('проверяет каждый день, включая високосный и границы месяца', () => {
+    const complete = (dates: string[]) => completeInterval(dates.map(date => ({ date })), '2028-02-28', '2028-03-01')
+    expect(complete(['2028-02-28', '2028-02-29', '2028-03-01'])).toBe(true)
+    expect(complete(['2028-02-28', '2028-03-01'])).toBe(false)
+    expect(complete(['2028-02-28', '2028-02-28', '2028-03-01'])).toBe(false)
+    expect(complete(['2028-02-28', '2028-03-01', '2028-02-29'])).toBe(false)
+  })
+  it('не заменяет полный снимок частичным и не помечает копию как свежий ответ', async () => {
+    online(true)
+    const session = currentSession()
+    const schema = z.object({ days: z.array(z.object({ date: z.string() })) })
+    const options = { session, signal: new AbortController().signal }
+    const load = () => snapshotRequest('/calendar', schema, options,
+      value => completeInterval(value.days, '2026-02-28', '2026-03-01'))
+    const valid = { days: [{ date: '2026-02-28' }, { date: '2026-03-01' }] }
+    fetchMock.mockResolvedValueOnce(Response.json({ user_id: scope.owner, dataset_id: scope.dataset }))
+      .mockResolvedValueOnce(Response.json(valid)).mockResolvedValueOnce(Response.json({ days: [valid.days[0]] }))
+    const original = await load()
+    expect(snapshotTime(original, false)).toBeUndefined()
+    await expect(load()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    online(false)
+    const copy = await load()
+    expect(copy.days).toEqual(valid.days)
+    expect(snapshotTime(copy, false)).toBe(snapshotTime(original, true))
+    expect(write).toHaveBeenCalledOnce()
+  })
+  it('не использует данные другого профиля при несовпадении токена и UUID', async () => {
+    online(true)
+    fetchMock.mockResolvedValueOnce(Response.json({ user_id: userB.id, dataset_id: scope.dataset }))
+    await expect(budgetScope(currentSession())).rejects.toMatchObject({ name: 'AbortError' })
+    expect(useAuthStore.getState().token).toBeNull()
+  })
+})
+
+describe('доставка команды создания', () => {
+  it('не записывает неизвестный формат, чужую команду или изменённый набор', () => {
+    const queue = parseQueue([{ ...item, format: 2 }, { ...item, owner: userB.id },
+      { ...item, body: { ...item.body, expected_dataset_id: userB.id } }], scope)
+    expect(queue).toEqual({ entries: [], incompatible: true, changed: true })
+  })
+  it('без идентификатора не сохраняет команду и не отправляет её', async () => {
+    useAuthStore.setState({ dataset: null })
+    await expect(createOperation(command, currentSession())).rejects.toMatchObject({ code: 'NO_SCOPE' })
+    expect(write).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+  it('при отказе хранилища сохраняет возможность исправления без отправки POST', async () => {
+    online(true)
+    fetchMock.mockResolvedValueOnce(Response.json({ user_id: scope.owner, dataset_id: scope.dataset }))
+    write.mockImplementationOnce(() => { throw new DOMException('Нет места', 'QuotaExceededError') })
+    await expect(createOperation(command, currentSession())).rejects.toMatchObject({ code: 'STORAGE' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/sync/identity')
+  })
+  it('сохраняет тело до отправки и удаляет запись только по квитанции', async () => {
+    const session = currentSession()
+    const update = vi.fn()
+    await expect(createOperation(command, session)).rejects.toMatchObject({ code: 'QUEUED' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect([...db.values()]).toMatchObject([{ status: 'pending', body: item.body }])
+    expect(JSON.stringify([...db.values()])).not.toContain('token-a')
+    online(true)
+    fetchMock.mockRejectedValueOnce(new TypeError('connection reset')).mockResolvedValueOnce(Response.json(receipt))
+    await syncQueue(session, scope, update)
+    expect([...db.values()]).toMatchObject([{ status: 'unknown' }])
+    expect(update).not.toHaveBeenCalled()
+    await syncQueue(session, scope, update)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(item.body)
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(item.body)
+    expect(db.size).toBe(0)
+    expect(update).toHaveBeenCalledOnce()
+  })
+  it('при запоздалой квитанции и смене профиля оставляет A только его запись', async () => {
+    const session = currentSession()
+    await expect(createOperation(command, session)).rejects.toMatchObject({ code: 'QUEUED' })
+    online(true)
+    const late = deferred<Response>()
+    fetchMock.mockReturnValueOnce(late.promise)
+    const sync = syncQueue(session, scope, vi.fn())
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    useAuthStore.getState().setAuth('token-b', userB)
+    useAuthStore.setState({ dataset: scope.dataset })
+    late.resolve(Response.json(receipt))
+    await sync
+    await syncQueue(currentSession(), { ...scope, owner: userB.id }, vi.fn())
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(db.size).toBe(1)
+  })
+  it.each([
+    [401, 'UNAUTHORIZED', 'unknown'], [409, 'DATASET_CHANGED', 'changed'],
+    [400, 'VALIDATION_ERROR', 'rejected'], [409, 'COMMAND_ID_REUSED', 'rejected'],
+    [503, 'UNKNOWN_ERROR', 'unknown'], [200, 'INVALID_RESPONSE', 'unknown'],
+  ] as const)('классифицирует %s %s', (status, code, state) => {
+    expect(rejectedStatus(new ApiError(status, code, 'Ошибка'))).toBe(state)
+  })
+})
