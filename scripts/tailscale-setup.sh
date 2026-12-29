@@ -40,12 +40,13 @@ if [[ -z "$IP" ]]; then
   exit 1
 fi
 
+PORT="${DENGOVOD_PORT:-5173}"
 echo "Tailscale is ready."
 echo
 echo "Mac Tailscale IP: $IP"
-echo "App URL (after make dev-remote): http://$IP:5173"
+echo "App URL (after make dev-remote): http://$IP:$PORT"
 echo
 echo "Next steps:"
 echo "  1. Install Tailscale on your phone and sign in to the same account"
 echo "  2. On Mac: make dev-remote"
-echo "  3. On phone browser: http://$IP:5173"
+echo "  3. On phone browser: http://$IP:$PORT"
