@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { ApiError, apiRequest } from '../../api/client'
 import { queryKeys, useSession } from '../../api/hooks'
 import { isCurrentSession } from '../../api/session'
 import type { SavingsGoal } from '../../api/savings'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
-import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
+import { formatKopecks, kopecksToInput, parseRubles } from '../../lib/money'
 import { useUpdateBlocker } from '../../pwa/updateGuard'
 import { useDraftGuard } from './useSavingsCommand'
 import { commandId } from '../events/useOperationCommand'
@@ -23,14 +23,7 @@ const response = z.object({
 const receipt = z.object({ command_id: z.uuid(), sequence: digits })
 type Draft = { value: string; sequence: string }
 type Change = { command_id: string; expected_sequence: string; goal_id: string; target_kopecks: number | null }
-type Props = { goal: SavingsGoal; version: string }
-
-function money(value: string) {
-  const n = BigInt(value)
-  if (n <= BigInt(Number.MAX_SAFE_INTEGER)) return formatMoney({ amount: Number(n), currency: 'RUB' })
-  const rest = String(n % 100n).padStart(2, '0')
-  return new Intl.NumberFormat('ru-RU').format(n / 100n) + (rest === '00' ? '' : ',' + rest) + '\u00a0₽'
-}
+type Props = { goal: SavingsGoal; version: string; onPlan?: (editTarget: () => void) => void }
 
 export function Progress(props: Props) {
   const session = useSession()
@@ -47,7 +40,7 @@ export function useGoalProgress(version?: string) {
   })
 }
 
-function TargetEditor({ goal, version }: Props) {
+function TargetEditor({ goal, version, onPlan }: Props) {
   const session = useSession()
   const client = useQueryClient()
   const progress = useGoalProgress(version)
@@ -64,13 +57,19 @@ function TargetEditor({ goal, version }: Props) {
   const invalid = !Number.isSafeInteger(amount) || amount <= 0
   const outdated = draft && row && draft.sequence !== row.sequence
   const editing = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (draft || !returnFocus.current) return
+    returnFocus.current = false
+    if (document.activeElement === document.body) editing.current?.focus()
+  }, [draft])
   const refresh = () => client.invalidateQueries({ queryKey: queryKeys.session(session.sessionId) })
 
   function close() {
+    returnFocus.current = true
     setDraft(undefined)
     setIssue('')
     setRetry(undefined)
-    requestAnimationFrame(() => editing.current?.focus())
   }
 
   async function save(value: number | null) {
@@ -107,7 +106,7 @@ function TargetEditor({ goal, version }: Props) {
   return <div className="space-y-2 text-sm text-stone-700">
     {row?.target_kopecks && <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <span>Из {money(row.target_kopecks)}</span>
+        <span>Из {formatKopecks(BigInt(row.target_kopecks))}</span>
         <strong className="text-teal-900">{row.percent}%</strong>
       </div>
       <div role="progressbar" aria-label={`Прогресс цели «${goal.name}»`} aria-valuenow={row.percent ?? 0}
@@ -115,14 +114,16 @@ function TargetEditor({ goal, version }: Props) {
         <div className="h-full rounded-full bg-teal-700" style={{ width: `${row.percent}%` }} />
       </div>
       {row.reached && <p className="font-semibold text-teal-800">Цель достигнута</p>}
-      {row.remaining_kopecks !== null && <p className="font-semibold text-teal-800">Осталось накопить {money(row.remaining_kopecks)}</p>}
+      {row.remaining_kopecks !== null && <p className="font-semibold text-teal-800">Осталось накопить {formatKopecks(BigInt(row.remaining_kopecks))}</p>}
     </div>}
     {!row && (progress.isFetching ? <p>Обновляем прогресс…</p> :
       <Button variant="secondary" type="button" onClick={() => void refresh()}>Обновить данные цели</Button>)}
     {!draft && row && <button type="button" ref={editing} className="min-h-10 font-semibold text-teal-800 underline underline-offset-4"
-      onClick={() => setDraft({ value: row.target_kopecks ? kopecksToInput(Number(row.target_kopecks)) : '', sequence: row.sequence })}>
+      onClick={() => setDraft({ value: row.target_kopecks ? kopecksToInput(BigInt(row.target_kopecks)) : '', sequence: row.sequence })}>
       {row.target_kopecks ? 'Изменить сумму цели' : 'Задать сумму цели'}
     </button>}
+    {onPlan && !draft && <Button type="button" variant="secondary" className="w-full text-teal-900"
+      onClick={() => onPlan(() => editing.current?.click())}>План накоплений</Button>}
     {draft && <form className="space-y-2" onSubmit={event => { event.preventDefault(); void save(amount) }}>
       <Field label="Сумма цели, ₽" error={draft.value && invalid ? 'Введите положительную сумму с точностью до копейки' : undefined}>
         <Input inputMode="decimal" autoFocus autoComplete="off" value={draft.value} disabled={sending || !!retry}

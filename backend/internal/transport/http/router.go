@@ -70,6 +70,8 @@ func NewRouter(app *service.App) http.Handler {
 			r.Get("/savings/state", h.savingsState)
 			r.Get("/savings/progress", h.readGoalProgress)
 			r.Post("/savings/progress", h.setGoalProgress)
+			r.Get("/savings/plan", h.readGoalSavingsPlan)
+			r.Post("/savings/plan", h.setGoalSavingsPlan)
 			r.Post("/savings/preview", h.savingsPreview)
 			r.Post("/savings/create", h.savingsCommand(savings.KindCreate))
 			r.Post("/savings/rename", h.savingsCommand(savings.KindRename))

@@ -29,7 +29,7 @@ const key = () => queryKeys.savings(currentSession().sessionId)
 function show(changes: Partial<SavingsState> = {}) {
   state = { ...initial, ...changes }
   client.setQueryData(key(), state)
-  render(<QueryClientProvider client={client}><GoalsPanel /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><GoalsPanel financialDate={state.financial_date} /></QueryClientProvider>)
 }
 function receipt(body: string, created: string | null = null) {
   return Response.json({ version: state.version, command_id: JSON.parse(body).command_id, created_goal_id: created, executed_at: asOf })
