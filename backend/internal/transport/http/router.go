@@ -409,7 +409,7 @@ func calendarWindow(value forecast.Output, version string, days []any, summary a
 	return result
 }
 
-func operationDaysResponse(value forecast.Output) map[string]any {
+func OperationDaysResponse(value forecast.Output) map[string]any {
 	version := strconv.FormatInt(value.Revision, 10)
 	days := make([]any, 0, len(value.Days))
 	for _, day := range value.Days {
@@ -465,7 +465,7 @@ func (h *handler) calendar(w http.ResponseWriter, r *http.Request) {
 			respondError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, operationDaysResponse(value))
+		writeJSON(w, http.StatusOK, OperationDaysResponse(value))
 		return
 	}
 	value, err := h.app.Calendar(r.Context(), userID(r), from, to)

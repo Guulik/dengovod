@@ -155,6 +155,10 @@ func savedSavingsReceipt(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd s
 }
 
 func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.Command, clock func() time.Time) (savings.Receipt, error) {
+	return s.applySavings(ctx, owner, cmd, clock, nil)
+}
+
+func (s *Store) applySavings(ctx context.Context, owner uuid.UUID, cmd savings.Command, clock func() time.Time, agent *agentWrite) (savings.Receipt, error) {
 	validationErr := cmd.Validate()
 	if validationErr != nil && cmd.ValidateForReplay() != nil {
 		return savings.Receipt{}, validationErr
@@ -168,11 +172,21 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 		return savings.Receipt{}, err
 	}
 	defer tx.Rollback()
+	if agent != nil {
+		if err := agent.begin(ctx, tx, clock); err != nil {
+			return savings.Receipt{}, err
+		}
+	}
 	saved, err := savedSavingsReceipt(ctx, tx, owner, cmd, request)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
 	if saved != nil {
+		if agent != nil {
+			if err := agent.replay(clock); err != nil {
+				return savings.Receipt{}, err
+			}
+		}
 		// The only write was beginWrite's no-op lock acquisition.
 		return *saved, nil
 	}
@@ -180,7 +194,7 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 		return savings.Receipt{}, validationErr
 	}
 
-	now := clock().UTC()
+	now := agent.commandTime(clock)
 	beforeLedger, err := financialSnapshotTx(ctx, tx, owner)
 	if err != nil {
 		return savings.Receipt{}, err
@@ -188,6 +202,11 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 	before, err := projectSavingsTx(ctx, tx, beforeLedger, now)
 	if err != nil {
 		return savings.Receipt{}, err
+	}
+	if agent != nil {
+		if err := agent.checkVersion(before); err != nil {
+			return savings.Receipt{}, err
+		}
 	}
 	if before.Version != cmd.ExpectedVersion {
 		return savings.Receipt{}, savings.Conflict("STALE_VERSION", "financial state has changed")
@@ -294,6 +313,9 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 			return savings.Receipt{}, errors.New("stored reconciliation disagrees with command")
 		}
 	}
+	if agent != nil {
+		agent.result.After = receipt.State
+	}
 	receipt.State = receipt.State.ReceiptState()
 	stored := storedSavingsReceipt{RequestDigest: savingsRequestDigest(owner, []byte(request)), Receipt: receipt}
 	stored.ResultDigest, err = stored.resultDigest(afterRev)
@@ -308,7 +330,7 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
  WHERE user_id=? AND command_id=?`, string(data), afterRev, owner, cmd.ID)); err != nil {
 		return savings.Receipt{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := agent.finish(tx, clock); err != nil {
 		return savings.Receipt{}, err
 	}
 	return receipt, nil

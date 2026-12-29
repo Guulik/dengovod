@@ -19,7 +19,7 @@ func (h *handler) operation(action string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		cmd, err := parseOperation(action, data)
+		cmd, err := ParseOperation(action, data)
 		if err != nil {
 			respondError(w, err)
 			return
@@ -50,7 +50,7 @@ func requestUUID(field, value string) (uuid.UUID, error) {
 	return id, nil
 }
 
-func parseOperation(action string, data []byte) (domain.OperationCommand, error) {
+func ParseOperation(action string, data []byte) (domain.OperationCommand, error) {
 	cmd := domain.OperationCommand{Action: action}
 	var operationID string
 	var plan, fact json.RawMessage
