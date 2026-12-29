@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { commandId } from '../events/useOperationCommand'
 import { currentSession } from '../../api/session'
 import { Button, Field, Input, Select } from '../../components/ui'
@@ -38,6 +38,9 @@ function Panel({ draft, categories, onApply }: Props) {
   const panel = useRef<HTMLDivElement>(null)
   const focusToggle = () => panel.current?.querySelector('button')?.focus()
   const [session] = useState(currentSession)
+  // Inputs outside the templates fieldset stay editable while IndexedDB is read.
+  const form = useRef({ draft, categories, onApply })
+  useLayoutEffect(() => { form.current = { draft, categories, onApply } }, [draft, categories, onApply])
   const [list, setList] = useState<Awaited<ReturnType<typeof accessTemplates>>>()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -90,11 +93,37 @@ function Panel({ draft, categories, onApply }: Props) {
     void refresh(item ? { action: 'update', previous: item, value } : { action: 'create', value })
   }
 
-  function apply() {
-    if (!list || !item || !empty || missing) return
-    try { checkScope(session, list.scope) } catch { unavailable(); return }
+  async function apply() {
+    if (busy || !list || !item || !empty || missing) return
     focusToggle()
-    onApply(purchaseFields(item))
+    setBusy(true)
+    setNotice('')
+    let next: typeof list
+    try {
+      next = await accessTemplates(session)
+      checkScope(session, list.scope)
+      checkScope(session, next.scope)
+    } catch {
+      unavailable()
+      return
+    } finally { setBusy(false) }
+
+    if (!panel.current?.isConnected || panel.current.closest('fieldset:disabled')) return
+    setList(next)
+    const current = next.items.find(t => t.id === item.id)
+    if (!current || current.revision !== item.revision) {
+      choose('')
+      setNotice(current
+        ? 'Шаблон изменён в другой вкладке. Проверьте новые данные и выберите его заново.'
+        : 'Шаблон удалён в другой вкладке. Форма осталась без изменений.')
+      return
+    }
+    const latest = form.current
+    if (!emptyPurchase(latest.draft) || !availableCategory(current.categoryId, latest.categories)) {
+      setNotice('Форма или категория изменились. Шаблон не подставлен.')
+      return
+    }
+    latest.onApply(purchaseFields(current))
     setNotice('Проверьте покупку. Изменения в форме не меняют шаблон.')
   }
 
@@ -105,6 +134,7 @@ function Panel({ draft, categories, onApply }: Props) {
         Шаблоны покупок
       </Button>
       {failed && <Unavailable />}
+      {notice && <p role="status">{notice}</p>}
       {busy && <p role="status">Загружаем шаблоны…</p>}
       <div id={id} hidden={!list}>
         {list && <fieldset disabled={busy} className="grid min-w-0 gap-3">
@@ -142,7 +172,6 @@ function Panel({ draft, categories, onApply }: Props) {
             <Button type="button" variant="danger" onClick={() => void refresh({ action: 'delete', previous: item })}>Да, удалить шаблон</Button>
             <Button type="button" variant="secondary" onClick={() => { focusToggle(); setDeleting(false) }}>Оставить шаблон</Button>
           </>}
-          {notice && <p role="status">{notice}</p>}
         </fieldset>}
       </div>
     </div>
