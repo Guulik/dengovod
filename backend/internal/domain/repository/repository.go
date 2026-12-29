@@ -49,6 +49,8 @@ type Store interface {
 	CushionSnapshot(context.Context, uuid.UUID, uuid.UUID, func() time.Time) (domain.FinancialSnapshot, time.Time, error)
 	ProgressRepository
 	GoalPlanRepository
+	PlanningRepository
+	SalaryTemplate(context.Context, uuid.UUID) ([]savings.Line, error)
 	PlayRepository
 	SavingsRepository
 	UserRepository

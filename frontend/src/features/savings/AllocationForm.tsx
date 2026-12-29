@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, ErrorNotice, Field, Input, Select } from '../../components/ui'
 import { SignedAmount } from '../events/Funding'
-import { formatMoney, parseRubles } from '../../lib/money'
+import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
 
 export type AllocationLine = { goal_id: string; amount: number }
 export type AllocationSnapshot = {
@@ -12,6 +12,7 @@ export type AllocationSnapshot = {
 export type AllocationFormProps = {
   snapshot: AllocationSnapshot
   onConfirm: (lines: AllocationLine[]) => Promise<void | boolean>
+  renderTemplate?: (fill: (lines: AllocationLine[]) => void) => ReactNode
   renderCreate?: (finish: (id?: string) => void) => ReactNode
 }
 
@@ -29,7 +30,7 @@ function Change({ label, before, delta }: { label: string; before: number; delta
   )
 }
 
-export function AllocationForm({ snapshot, onConfirm, renderCreate }: AllocationFormProps) {
+export function AllocationForm({ snapshot, onConfirm, renderCreate, renderTemplate }: AllocationFormProps) {
   const { free, goals } = snapshot
   const active = goals.filter(goal => !goal.archived)
   const [rows, setRows] = useState([emptyRow(0)])
@@ -54,7 +55,7 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate }: Allocation
     const invalid = editor.querySelector<HTMLElement>('[aria-invalid="true"]')
     if (invalid) invalid.focus()
     else if (!editor.contains(document.activeElement)) editor.querySelector('select')?.focus()
-  }, [review, version, notice, creating])
+  }, [review, version, notice, creating, rows[0]?.key])
 
   if (review !== null && review !== version) {
     if (pending) return <p role="status">Отправляем…</p>
@@ -169,6 +170,11 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate }: Allocation
     }}>
       <p className="font-semibold">Свободно сейчас {money(free)}</p>
       {feedback}
+      {rows.length === 1 && !rows[0].goal && !rows[0].value && renderTemplate?.(items => {
+        if (items.length) edit(items.map(line => ({
+          ...emptyRow(nextKey.current++), goal: line.goal_id, value: kopecksToInput(line.amount), goalTouched: true,
+        })))
+      })}
       {rows.map((row, index) => {
         const { goal, error } = lines[index]
         const label = goal?.name ?? String(index + 1)
