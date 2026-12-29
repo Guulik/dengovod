@@ -34,9 +34,10 @@ function Comparison({ entries }: { entries: Observation[] }) {
         const n = Number(e.target.value)
         setSelected(n ? entries[n].at : undefined)
       }}>
-        {entries.map((entry, n) => <option value={n} key={n}>{viewedAt(entry.at)}{n === 0 ? ' · последний' : ''}</option>)}
+        {entries.map((entry, n) => <option value={n} key={n}>{viewedAt(entry.at)}</option>)}
       </Select>
     </label>}
+    {entries.length > 1 && index === 0 && <p className="mt-1 text-xs text-stone-600">Выбран последний просмотр</p>}
     <div className="mt-3 rounded-2xl border border-stone-200 bg-white p-3 tabular-nums wrap-anywhere">
       <div className={`grid gap-3 ${columns}`}>
         {pair.map((entry, i) => <div key={i} className="min-w-0">
@@ -64,11 +65,11 @@ function Comparison({ entries }: { entries: Observation[] }) {
 
 type Source = NonNullable<ReturnType<typeof onlineSnapshot>> & { forecast: Forecast }
 
-function current(source: Source) {
+function current(source: Source, action: Action) {
   const auth = useAuthStore.getState()
   return !!auth.token && auth.sessionId === source.sessionId && auth.user?.id === source.owner &&
     auth.dataset === source.dataset && navigator.onLine && !usePwaState.getState().offline &&
-    !useBudgetStatus.getState().identityError && !document.hidden
+    !useBudgetStatus.getState().identityError && (action === 'disable' || action === 'erase' || !document.hidden)
 }
 
 function HistoryPanel({ source, owner, dataset }: { source?: Source; owner: string; dataset: string }) {
@@ -107,7 +108,7 @@ function HistoryPanel({ source, owner, dataset }: { source?: Source; owner: stri
 
   const change = useCallback((action: Action, active: () => boolean = () => true) => {
     if (!key || !source) return
-    void changeHistory(key, action, valuesOf(source.forecast), source.at, () => active() && current(source))
+    void changeHistory(key, action, valuesOf(source.forecast), source.at, () => active() && current(source, action))
       .then(() => {
         load()
         if (action === 'erase') disclosure.current?.focus()

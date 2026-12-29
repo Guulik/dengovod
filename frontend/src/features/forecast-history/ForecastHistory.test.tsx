@@ -48,6 +48,23 @@ afterEach(() => {
   localStorage.clear()
 })
 
+it.each(['Выключить запись', 'Удалить историю'])('после смены вкладки выполняет «%s» при освобождении блокировки', async action => {
+  render(<ForecastHistory forecast={forecast(1)} />)
+  await enable()
+  const lock = deferred<void>()
+  vi.stubGlobal('navigator', { onLine: true, locks: { request: async (_name: string, apply: () => void) => {
+    await lock.promise
+    apply()
+  } } })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  fireEvent.click(screen.getByRole('button', { name: action }))
+  expect(readHistory(key)?.enabled).toBe(true)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  await act(async () => lock.resolve())
+  if (action === 'Удалить историю') expect(readHistory(key)).toBeNull()
+  else expect(readHistory(key)?.enabled).toBe(false)
+})
+
 async function enable() {
   fireEvent.click(screen.getByRole('button', { name: 'История прогноза' }))
   const start = screen.getByRole('button', { name: 'Включить историю' })
