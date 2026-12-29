@@ -105,14 +105,11 @@ func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after doma
 		return err
 	}
 	// An existing error later in the horizon can hide a new overflow
-	// tonight. Only this repair path needs a separate one-day projection.
-	if seen[today] {
-		return checkProjectionChange(old, next, func(in forecast.Input) error {
-			in.Settings.HorizonPolicy, in.Settings.HorizonCustomDate = domain.HorizonCustomDate, &today
-			return project(in)
-		})
-	}
-	return nil
+	// tonight, even when a backdated posting changed only past dates.
+	return checkProjectionChange(old, next, func(in forecast.Input) error {
+		in.Settings.HorizonPolicy, in.Settings.HorizonCustomDate = domain.HorizonCustomDate, &today
+		return project(in)
+	})
 }
 
 // A goal-funded purchase can leave free funds in range but make total

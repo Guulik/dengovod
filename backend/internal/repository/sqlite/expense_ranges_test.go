@@ -120,16 +120,15 @@ func TestExpenseRangeReplacementBoundOnlyEdit(t *testing.T) {
 	}
 }
 
-func TestExpenseRangeEveningOverflowWithBrokenHorizon(t *testing.T) {
+func rangeMonthEnd(t *testing.T, cost int64) (*Store, domain.User, domain.CalendarDate, func(domain.OperationCommand) domain.OperationKey) {
+	t.Helper()
 	s, u := ledgerStore(t)
 	ctx := t.Context()
 	july := ledgerDate("2026-07-31")
-	today := july.AddDays(1)
 	now := july.Time().Add(12 * time.Hour)
-	clock := func() time.Time { return now }
-	s.now = clock
+	s.now = func() time.Time { return now }
 	settings := operationSnapshot(t, s, u).Settings
-	settings.BaseDayCost, settings.UpdatedAt = domain.Rub(1), now
+	settings.BaseDayCost, settings.UpdatedAt = domain.Rub(cost), now
 	settings.HorizonPolicy = domain.HorizonEndOfMonth
 	if err := s.UpdateSettings(ctx, settings); err != nil {
 		t.Fatal(err)
@@ -137,7 +136,7 @@ func TestExpenseRangeEveningOverflowWithBrokenHorizon(t *testing.T) {
 	ledgerAnchor(t, s, u, 0, now)
 	execute := func(cmd domain.OperationCommand) domain.OperationKey {
 		t.Helper()
-		receipt, err := s.ExecuteOperation(ctx, u.ID, cmd, clock)
+		receipt, err := s.ExecuteOperation(ctx, u.ID, cmd, s.now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,13 +146,21 @@ func TestExpenseRangeEveningOverflowWithBrokenHorizon(t *testing.T) {
 		}
 		return key
 	}
+	return s, u, july, execute
+}
+
+func TestExpenseRangeEveningOverflowWithBrokenHorizon(t *testing.T) {
+	s, u, july, execute := rangeMonthEnd(t, 1)
+	ctx := t.Context()
+	today := july.AddDays(1)
 	expired := newOperation(domain.EventKindExpense, domain.MaxMoney)
 	expired.Plan.Date, expired.Plan.DateTo = july.AddDays(-2), new(july.AddDays(-1))
 	key := execute(expired)
 	future := newOperation(domain.EventKindExpense, domain.MaxMoney)
 	future.Plan.Date = today.AddDays(1)
 	later := execute(future)
-	now = now.AddDate(0, 0, 1)
+	now := s.now().AddDate(0, 0, 1)
+	s.now = func() time.Time { return now }
 	input := forecast.FromSnapshot(operationSnapshot(t, s, u), now)
 	input.RangeFrom, input.RangeTo = today, today
 	_, err := forecast.CalculateContext(ctx, input)
@@ -168,7 +175,7 @@ func TestExpenseRangeEveningOverflowWithBrokenHorizon(t *testing.T) {
 	edit.RangeAware = true
 	edit.Plan = expired.Plan
 	edit.Plan.DateTo = &today
-	_, err = s.ExecuteOperation(ctx, u.ID, edit, clock)
+	_, err = s.ExecuteOperation(ctx, u.ID, edit, s.now)
 	requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
 	if !reflect.DeepEqual(before, operationRows(t, s)) {
 		t.Fatal("failed extension changed data or revision")
@@ -187,6 +194,54 @@ func TestExpenseRangeEveningOverflowWithBrokenHorizon(t *testing.T) {
 	input.RangeFrom, input.RangeTo = today, today
 	fixed, err := forecast.CalculateContext(ctx, input)
 	if err != nil || fixed.Days[0].ExpectedBalance.Amount != -3 {
+		t.Fatalf("repair failed: %+v, %v", fixed, err)
+	}
+}
+
+func TestExpenseRangeBackdatedPaymentWithBrokenHorizon(t *testing.T) {
+	s, u, july, execute := rangeMonthEnd(t, 0)
+	ctx := t.Context()
+	today := july.AddDays(1)
+	carried := newOperation(domain.EventKindExpense, domain.MaxMoney-2)
+	carried.Plan.Date, carried.Plan.DateTo = july.AddDays(-1), &today
+	execute(carried)
+	variable := newOperation(domain.EventKindExpense, 2)
+	variable.Plan.Date, variable.Plan.AmountMin = july, new(domain.Rub(1))
+	key := execute(variable)
+	future := newOperation(domain.EventKindExpense, 3)
+	future.Plan.Date, future.Plan.Necessity = today.AddDays(1), domain.NecessityOptional
+	later := execute(future)
+
+	paidAt := s.now().Add(time.Hour)
+	s.now = func() time.Time { return today.Time() }
+	project := func(onlyToday bool) (forecast.Output, error) {
+		in := forecast.FromSnapshot(operationSnapshot(t, s, u), s.now())
+		in.RangeFrom, in.RangeTo = today, today
+		if onlyToday {
+			in.Settings.HorizonPolicy, in.Settings.HorizonCustomDate = domain.HorizonCustomDate, &today
+		}
+		return forecast.CalculateContext(ctx, in)
+	}
+	_, err := project(false)
+	requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
+	start, err := project(true)
+	if err != nil || start.Days[0].ExpectedBalance.Amount != -domain.MaxMoney+2 {
+		t.Fatalf("unexpected initial evening: %+v, %v", start, err)
+	}
+	before := operationRows(t, s)
+	confirm := operationCmd(t, s, u, key, "confirm")
+	confirm.Fact = &domain.OperationFact{EffectiveAt: paidAt, Amount: new(domain.Rub(3))}
+	_, err = s.ExecuteOperation(ctx, u.ID, confirm, s.now)
+	requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
+	if !reflect.DeepEqual(before, operationRows(t, s)) {
+		t.Fatal("rejected payment changed the journal")
+	}
+
+	confirm.Fact.Amount = new(domain.Rub(2))
+	execute(confirm)
+	execute(operationCmd(t, s, u, later, "delete"))
+	fixed, err := project(false)
+	if err != nil || fixed.Days[0].ExpectedBalance.Amount != -domain.MaxMoney {
 		t.Fatalf("repair failed: %+v, %v", fixed, err)
 	}
 }
