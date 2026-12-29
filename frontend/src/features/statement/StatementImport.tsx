@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { FileUp } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { queryKeys, useSession } from '../../api/hooks'
 import { isCurrentSession } from '../../api/session'
@@ -54,6 +54,18 @@ function ImportDialog({ close, offline }: { close: () => void; offline: boolean 
   useDraftGuard(busy || (selected.size > 0 && !finished))
   useEffect(() => () => pending.current?.abort(), [])
 
+  const content = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const root = content.current
+    if (!root) return
+    // A stage transition can remove every currently focusable control.
+    if (busy) root.focus({ preventScroll: true })
+    else if (error) (root.querySelector<HTMLElement>('[data-retry]:enabled') ?? root).focus()
+    else if (preview || document.activeElement === root || document.activeElement === document.body) {
+      (root.querySelector<HTMLElement>('input:enabled,button:enabled') ?? root).focus()
+    }
+  }, [busy, preview, review, finished, error, offline])
+
   async function submit() {
     if (pending.current || offline || !file && !review || finished) return
     const controller = new AbortController()
@@ -104,7 +116,7 @@ function ImportDialog({ close, offline }: { close: () => void; offline: boolean 
   }
 
   return <Modal open title="Импорт выписки CSV" wide onClose={busy ? undefined : close}>
-    <div className="grid min-w-0 grid-cols-1 gap-4 text-sm text-stone-800 wrap-anywhere">
+    <div ref={content} tabIndex={-1} aria-busy={busy} className="grid min-w-0 grid-cols-1 gap-4 text-sm text-stone-800 wrap-anywhere">
       {!preview ? <>
         <p>Добавьте выполненные операции за дни до последней сверки. Вы сами выберете строки после проверки.</p>
         <div className="grid gap-2 rounded-xl bg-stone-100 p-3">
@@ -169,14 +181,14 @@ function ImportDialog({ close, offline }: { close: () => void; offline: boolean 
       {offline && <p role="alert">Для продолжения нужна сеть. Автоматической отправки не будет.</p>}
       {error && <ErrorNotice>{failed !== undefined && 'Строка ' + failed + '. '}{error}</ErrorNotice>}
       <div className="flex flex-wrap justify-end gap-2">
-        {!preview ? <Button type="button" disabled={!file || !consent || offline || busy} onClick={submit}>
+        {!preview ? <Button data-retry type="button" disabled={!file || !consent || offline || busy} onClick={submit}>
           {busy ? 'Проверяем…' : 'Проверить выписку'}
         </Button> : !review ? <>
           <Button type="button" variant="secondary" onClick={() => { setPreview(undefined); setSelected(new Map()); setPage(0) }}>Другой файл</Button>
           <Button type="button" disabled={!selected.size} onClick={() => changeReview(true)}>Проверить выбор</Button>
         </> : finished ? <Button type="button" onClick={close}>Готово</Button> : <>
           {!started && <Button type="button" variant="secondary" disabled={busy} onClick={() => changeReview(false)}>Изменить выбор</Button>}
-          <Button type="button" disabled={offline || busy} onClick={submit}>
+          <Button data-retry type="button" disabled={offline || busy} onClick={submit}>
             {busy ? 'Импортируем…' : started ? 'Повторить с этой строки' : 'Подтвердить импорт'}
           </Button>
         </>}

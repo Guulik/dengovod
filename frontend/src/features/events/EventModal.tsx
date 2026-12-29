@@ -68,12 +68,13 @@ const estimateSchema = z.object({
     }
   }
 })
-const schema = estimateSchema.safeExtend({
+const operationSchema = (original?: string) => estimateSchema.safeExtend({
   necessity: z.enum(['REQUIRED', 'OPTIONAL']),
   categoryId: z.string(),
-  comment: z.string().max(240, 'Не больше 240 символов'),
+  // Imported descriptions can be longer. Preserve them across unrelated edits.
+  comment: z.string().refine(text => text === original || text.length <= 240, 'Не больше 240 символов'),
 })
-type FormData = z.infer<typeof schema>
+type FormData = z.infer<ReturnType<typeof operationSchema>>
 
 function planBounds(data: FormData): Pick<OperationPlan, 'amount_min' | 'date_to'> {
   if (!allowsRanges(data)) return {}
@@ -114,7 +115,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
   const [validationError, setValidationError] = useState('')
   const formRef = useRef<HTMLFormElement>(null)
   const form = useForm<FormData>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(operationSchema(existing?.comment)),
     defaultValues: {
       kind: existing?.kind ?? 'EXPENSE',
       necessity: existing?.necessity ?? 'REQUIRED',
@@ -207,7 +208,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
       necessity: data.kind === 'INCOME' ? 'REQUIRED' : data.necessity,
       amount: { amount: parseRubles(data.amount), currency: 'RUB' },
       category_id: data.categoryId || null,
-      comment: data.comment.trim(),
+      comment: data.comment === existing?.comment ? data.comment : data.comment.trim(),
     }
     if (existing) return save({ action: 'edit', ...target(existing), plan })
     try {

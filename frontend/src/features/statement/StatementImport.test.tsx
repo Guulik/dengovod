@@ -81,6 +81,19 @@ it('rejects invalid UTF-8, empty files and JSON over 1 MiB before any API call',
   expect(fetchMock).not.toHaveBeenCalled()
 })
 
+it('keeps keyboard focus inside the dialog during preview and after the response', async () => {
+  open()
+  fireEvent.change(screen.getByLabelText('Файл CSV'), { target: { files: [file()] } })
+  fireEvent.click(screen.getByRole('checkbox'))
+  const request = deferred<Response>()
+  fetchMock.mockResolvedValueOnce(Response.json(identity)).mockReturnValueOnce(request.promise)
+  button('Проверить выписку').focus()
+  fireEvent.click(button('Проверить выписку'))
+  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+  request.resolve(Response.json(preview))
+  expect(await screen.findByLabelText('Выбрать строку 2')).toHaveFocus()
+})
+
 it('only sends the selected file with consent to this origin and never caches the preview', async () => {
   open()
   expect(fetchMock).not.toHaveBeenCalled()

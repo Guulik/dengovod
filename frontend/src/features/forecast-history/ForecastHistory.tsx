@@ -111,7 +111,7 @@ function HistoryPanel({ source, owner, dataset }: { source?: Source; owner: stri
     void changeHistory(key, action, valuesOf(source.forecast), source.at, () => active() && current(source, action))
       .then(() => {
         load()
-        if (action === 'erase') disclosure.current?.focus()
+        if (action === 'erase' && panel.current?.contains(document.activeElement)) disclosure.current?.focus()
       }).catch(() => setFailed(true))
   }, [key, source, load])
 

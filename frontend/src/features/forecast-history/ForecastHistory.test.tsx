@@ -65,6 +65,23 @@ it.each(['Выключить запись', 'Удалить историю'])('�
   else expect(readHistory(key)?.enabled).toBe(false)
 })
 
+it('не забирает фокус у нового окна во время удаления', async () => {
+  render(<><ForecastHistory forecast={forecast(1)} /><button type="button">Новая форма</button></>)
+  await enable()
+  const lock = deferred<void>()
+  vi.stubGlobal('navigator', { onLine: true, locks: { request: async (_name: string, apply: () => void) => {
+    await lock.promise
+    apply()
+  } } })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Удалить историю' }))
+  const other = screen.getByRole('button', { name: 'Новая форма' })
+  other.focus()
+  await act(async () => lock.resolve())
+  expect(readHistory(key)).toBeNull()
+  expect(other).toHaveFocus()
+})
+
 async function enable() {
   fireEvent.click(screen.getByRole('button', { name: 'История прогноза' }))
   const start = screen.getByRole('button', { name: 'Включить историю' })

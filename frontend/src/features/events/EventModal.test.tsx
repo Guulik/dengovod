@@ -29,6 +29,18 @@ afterEach(() => { stop(); client.clear(); useAuthStore.getState().logout(); vi.u
 const show = () => render(<QueryClientProvider client={client}><EventModal /></QueryClientProvider>)
 
 describe('single operation editor', () => {
+  it('preserves a long original CSV description when correcting a date', async () => {
+    const comment = 'Б'.repeat(241)
+    useUIStore.getState().openEvent({ ...occurrenceFixture, comment })
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(receipt))
+    vi.stubGlobal('fetch', fetchMock)
+    show()
+    fireEvent.change(screen.getByLabelText('Дата операции'), { target: { value: '2026-11-14' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/operations/edit', expect.anything()))
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).plan).toMatchObject({ date: '2026-11-14', comment })
+  })
+
   it('submits valid manual money while the expanded helper month has native badInput validity', async () => {
     const fetchMock = vi.fn((url: string, init: RequestInit) => {
       if (init.method === 'POST') return Promise.resolve(Response.json(receipt))
