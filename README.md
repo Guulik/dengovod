@@ -19,6 +19,8 @@ tmpdir=$(mktemp -d) && ASSISTANT_ADDR= DATABASE_PATH="$tmpdir/demo.db" make dev
 - Backend: http://127.0.0.1:8080
 - В примере SQLite создаётся во временном каталоге.
 
+Для [показа PWA по HTTPS на этом компьютере](docs/delivery/PWA-DEMO.md) подготовь отдельную базу с вымышленными данными и запусти `make demo`. В инструкции есть проверка TLS, резервное копирование и восстановление.
+
 ## Локальный доступ ассистента
 
 [API чтения финансового снимка](docs/architecture/assistant-api-v1.md) по умолчанию выключен. Для него нужны отдельный порт на `127.0.0.1` и отдельная база разрешений. [Инструкция оператора](docs/architecture/assistant-access-v1.md) описывает выпуск и отзыв ключей, миграцию и восстановление. [Критерии приёмки #22/#23](openspec/specs/assistant-read-api/spec.md).
