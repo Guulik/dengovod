@@ -10,9 +10,13 @@ import { useUIStore } from '../../stores/uiStore'
 import { SignedAmount } from '../events/Funding'
 import { GoalDialog, type GoalAction } from './GoalDialog'
 import { goalLabel } from './goalNames'
+import { SavingsPlanDialog } from './SavingsPlanDialog'
 import { Progress } from './Progress'
 
-function GoalCard({ goal, state, open }: {
+type PlanSelection = { id: string; editTarget: () => void }
+
+function GoalCard({ goal, state, open, openPlan }: {
+  openPlan: (selection: PlanSelection) => void
   goal: SavingsGoal; state: SavingsState; open: (selection: GoalAction) => void
 }) {
   const name = goalLabel(goal, state.goals)
@@ -28,7 +32,7 @@ function GoalCard({ goal, state, open }: {
         <h3>{name}</h3>
         <p className="text-lg tabular-nums"><span className="sr-only">Сейчас </span><SignedAmount value={goal.balance} /></p>
       </div>
-      <Progress goal={goal} version={state.version} />
+      <Progress goal={goal} version={state.version} onPlan={editTarget => openPlan({ id: goal.id, editTarget })} />
       <p className="text-sm text-stone-600">Прогноз на {formatDate(state.horizon_date)} · <strong><SignedAmount value={goal.forecast} /></strong></p>
       {goal.forecast && goal.forecast.amount < 0 && <p className="text-sm font-semibold text-amber-900">
         Не хватает <SignedAmount value={{ ...goal.forecast, amount: -goal.forecast.amount }} />
@@ -57,6 +61,7 @@ export function GoalsPanel() {
 
 function SavingsContent() {
   const { data, error, refetch, isFetching } = useSavings()
+  const [plan, setPlan] = useState<PlanSelection>()
   const [selection, setSelection] = useState<GoalAction>()
   const [uncertain, setUncertain] = useState(false)
   const [notice, setNotice] = useState('')
@@ -97,7 +102,7 @@ function SavingsContent() {
         <p className="text-sm text-stone-600">{!data.free ? 'Для распределения сначала укажите свободный остаток.'
           : data.free.amount <= 0 ? 'Для распределения нужен положительный свободный остаток.' : 'Будущая зарплата сюда не входит.'}</p>
         {!!active.length && <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {active.map(goal => <GoalCard key={goal.id} state={data} goal={goal} open={open} />)}
+          {active.map(goal => <GoalCard key={goal.id} state={data} goal={goal} open={open} openPlan={setPlan} />)}
         </div>}
         {!!archived.length && <>
           <Button variant="ghost" aria-expanded={showArchive} className="justify-self-start" onClick={() => setShowArchive(!showArchive)}>Архив целей · {archived.length}</Button>
@@ -107,6 +112,8 @@ function SavingsContent() {
           </div>)}
         </>}
       </fieldset>}
+      {plan && data && <SavingsPlanDialog key={plan.id} id={plan.id} state={data} readFailed={!!error}
+        close={() => setPlan(undefined)} editTarget={plan.editTarget} />}
       {selection && data && <GoalDialog selection={selection} state={data} readFailed={!!error}
         onUncertain={() => setUncertain(true)}
         close={receipt => {
