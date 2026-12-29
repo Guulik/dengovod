@@ -141,6 +141,13 @@ func (s *Store) UpdateSettings(ctx context.Context, value domain.UserSettings) e
 	if err = tx.QueryRowContext(ctx, `SELECT base_day_cost FROM settings WHERE user_id=?`, value.UserID).Scan(&oldAmount); err != nil {
 		return normalize(err)
 	}
+	var before *domain.FinancialSnapshot
+	if oldAmount != value.BaseDayCost.Amount {
+		before, err = savingsBeforeChange(ctx, tx, value.UserID)
+		if err != nil {
+			return err
+		}
+	}
 	var custom any
 	if value.HorizonCustomDate != nil {
 		custom = value.HorizonCustomDate.String()
@@ -154,7 +161,7 @@ func (s *Store) UpdateSettings(ctx context.Context, value domain.UserSettings) e
 		if _, err = tx.ExecContext(ctx, `INSERT INTO base_day_cost_history(user_id,effective_from,amount) VALUES(?,?,?)`, value.UserID, domain.DateFromTime(value.UpdatedAt).String(), value.BaseDayCost.Amount); err != nil {
 			return err
 		}
-		if err = s.validateSavingsLedger(ctx, tx, value.UserID); err != nil {
+		if err = s.validateSavingsLedger(ctx, tx, value.UserID, before); err != nil {
 			return err
 		}
 	}
@@ -167,17 +174,17 @@ func (s *Store) CreateAnchor(ctx context.Context, value domain.BalanceAnchor) er
 		return err
 	}
 	defer tx.Rollback()
-	_, moved, err := savingsPresence(ctx, tx, value.UserID, uuid.Nil)
+	goals, moved, err := savingsPresence(ctx, tx, value.UserID, uuid.Nil)
 	if err != nil {
 		return err
 	}
-	if moved {
+	if goals || moved {
 		return &domain.DomainError{Code: "SCOPE_REQUIRED", Message: "reconcile free funds explicitly", Err: domain.ErrConflict}
 	}
 	if err = insertAnchorTx(ctx, tx, value); err != nil {
 		return err
 	}
-	if err = s.validateSavingsLedger(ctx, tx, value.UserID); err != nil {
+	if err = validateLedger(ctx, tx, value.UserID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -355,11 +362,15 @@ func (s *Store) writeOverride(ctx context.Context, userID uuid.UUID, query strin
 		return err
 	}
 	defer tx.Rollback()
+	before, err := savingsBeforeChange(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err = affected(result, err); err != nil {
 		return err
 	}
-	if err = s.validateSavingsLedger(ctx, tx, userID); err != nil {
+	if err = s.validateSavingsLedger(ctx, tx, userID, before); err != nil {
 		return err
 	}
 	return tx.Commit()

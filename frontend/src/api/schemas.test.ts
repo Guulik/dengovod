@@ -22,7 +22,7 @@ describe('API schemas', () => {
     expect(operationReceiptSchema.safeParse(occurrenceFixture).success).toBe(false)
     expect(operationReceiptSchema.parse({ ...occurrenceFixture, plan_restored: false }).plan_restored).toBe(false)
   })
-  it.each(['operation_id', 'version', 'scheduled_date', 'plan_available'])('rejects calendar entries without %s', (field) => {
+  it.each(['operation_id', 'version', 'scheduled_date', 'plan_available', 'planned_goal_id', 'funded_goal_id'])('rejects calendar entries without %s', (field) => {
     expect(occurrenceSchema.safeParse({ ...occurrenceFixture, [field]: undefined }).success).toBe(false)
   })
   it('requires a decimal snapshot revision even when the calendar is empty', () => {

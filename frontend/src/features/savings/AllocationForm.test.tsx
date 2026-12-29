@@ -269,7 +269,7 @@ describe('Распределение свободных денег', () => {
     ] })
     enter('0,01', phone.id)
     review()
-    expect(screen.getByText('Айфончик').parentElement).toHaveTextContent('-90 071 992 547 409,91 ₽ → -90 071 992 547 409,9 ₽')
+    expect(screen.getByText('Айфончик').parentElement).toHaveTextContent('минус −90 071 992 547 409,91 ₽ → минус −90 071 992 547 409,9 ₽')
     expect(screen.getByText('В целях').parentElement).toHaveTextContent('0,02 ₽ → 0,03 ₽')
     expect(screen.getByText('Всего денег').parentElement).toHaveTextContent('0,03 ₽ → 0,03 ₽')
   })

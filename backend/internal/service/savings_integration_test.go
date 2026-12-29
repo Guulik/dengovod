@@ -58,7 +58,7 @@ func (p *savingsProfile) apply(t *testing.T, c savings.Command) uuid.UUID {
 	if err != nil {
 		t.Fatalf("%s: %v", c.Kind, err)
 	}
-	if !reflect.DeepEqual(p.state(t), r.State) {
+	if !reflect.DeepEqual(p.state(t).ReceiptState(), r.State) {
 		t.Fatalf("%s receipt disagrees with committed state", c.Kind)
 	}
 	return r.CreatedGoalID
@@ -101,10 +101,11 @@ func TestSavingsIntegrationFreeFundsAndReconciliation(t *testing.T) {
 	if s := p.state(t); s.Free != nil || s.Total != nil || s.InGoals != 0 {
 		t.Fatal("empty goals established a balance")
 	}
-	// Old clients can still establish the balance until the first movement.
-	if _, err := p.app.SetAnchor(ctx, p.owner, 1_000_000, p.now); err != nil {
-		t.Fatal(err)
+	// Even an empty goal requires an explicit reconciliation of free funds.
+	if _, err := p.app.SetAnchor(ctx, p.owner, 1_000_000, p.now); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("legacy anchor accepted for a profile with goals: %v", err)
 	}
+	p.apply(t, savings.Command{Kind: savings.KindReconcile, Amount: 1_000_000})
 	p.checkFree(t, 1_000_000, 0, 1_000_000)
 	p.apply(t, savings.Command{Kind: savings.KindAllocate, Lines: []savings.Line{{GoalID: a, Amount: 400_000}}})
 	p.checkFree(t, 600_000, 400_000, 1_000_000)

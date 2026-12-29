@@ -1,15 +1,18 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, ErrorNotice, Field, Input, Select } from '../../components/ui'
+import { SignedAmount } from '../events/Funding'
 import { formatMoney, parseRubles } from '../../lib/money'
 
 export type AllocationLine = { goal_id: string; amount: number }
 export type AllocationSnapshot = {
+  version?: string
   free: number | null
   goals: readonly { id: string; name: string; balance: number; archived?: boolean }[]
 }
 export type AllocationFormProps = {
   snapshot: AllocationSnapshot
-  onConfirm: (lines: AllocationLine[]) => Promise<void>
+  onConfirm: (lines: AllocationLine[]) => Promise<void | boolean>
+  renderCreate?: (finish: (id?: string) => void) => ReactNode
 }
 
 const money = (amount: number) => formatMoney({ amount, currency: 'RUB' })
@@ -17,18 +20,20 @@ const emptyRow = (key: number) => ({ key, goal: '', value: '', amountTouched: fa
 const focusHeading = (node: HTMLHeadingElement | null) => node?.focus()
 
 function Change({ label, before, delta }: { label: string; before: number; delta: number }) {
+  const value = { amount: before, currency: 'RUB' as const }
   return (
     <div className="border-b border-stone-200 py-2">
       <dt className="font-medium">{label}</dt>
-      <dd className="tabular-nums">{money(before)} → <strong>{money(before + delta)}</strong></dd>
+      <dd className="tabular-nums"><SignedAmount value={value} /> → <strong><SignedAmount value={value} delta={delta} /></strong></dd>
     </div>
   )
 }
 
-export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
+export function AllocationForm({ snapshot, onConfirm, renderCreate }: AllocationFormProps) {
   const { free, goals } = snapshot
   const active = goals.filter(goal => !goal.archived)
   const [rows, setRows] = useState([emptyRow(0)])
+  const [creating, setCreating] = useState<number>()
   const nextKey = useRef(1)
   const [review, setReview] = useState<string | null>(null)
   const [notice, setNotice] = useState<'stale' | 'rejected' | null>(null)
@@ -37,7 +42,7 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
   const [pending, setPending] = useState(false)
   const reviewSent = useRef(false)
   const form = useRef<HTMLFormElement>(null)
-  const version = JSON.stringify([free, goals.map(g => [g.id, g.name, g.balance, !!g.archived])])
+  const version = JSON.stringify([snapshot.version, free, goals.map(g => [g.id, g.name, g.balance, !!g.archived])])
 
   useLayoutEffect(() => {
     if (notice === 'rejected') {
@@ -49,7 +54,7 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
     const invalid = editor.querySelector<HTMLElement>('[aria-invalid="true"]')
     if (invalid) invalid.focus()
     else if (!editor.contains(document.activeElement)) editor.querySelector('select')?.focus()
-  }, [review, version, notice])
+  }, [review, version, notice, creating])
 
   if (review !== null && review !== version) {
     if (pending) return <p role="status">Отправляем…</p>
@@ -73,6 +78,11 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
     return { goal, amount, error }
   })
 
+  if (renderCreate && creating !== undefined) return renderCreate(id => {
+    if (id) setRows(current => current.map(row => row.key === creating ? { ...row, goal: id } : row))
+    setCreating(undefined)
+  })
+
   const feedback = notice && (
     <ErrorNotice>
       <span ref={feedbackRef} tabIndex={-1} className="block scroll-mt-20">
@@ -88,7 +98,7 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
     return blocked(<ErrorNotice>Проверьте данные об остатках</ErrorNotice>)
   }
   if (free <= 0) return blocked(<p>Свободно сейчас {money(free)}. Для распределения нужен положительный остаток.</p>)
-  if (!active.length) return blocked(<p>Сначала создайте активную цель.</p>)
+  if (!active.length && !renderCreate) return blocked(<p>Сначала создайте активную цель.</p>)
 
   // Взаимно погашающиеся остатки могут временно выйти за безопасный диапазон number.
   const saved = Number(active.reduce((sum, g) => sum + BigInt(g.balance), 0n))
@@ -102,7 +112,8 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
   const complete = selected.size === rows.length && lines.every(line => line.goal) && validAmounts
   const overflow = validAmounts && !Number.isSafeInteger(sum)
   const remaining = free - sum
-  const canReview = complete && !overflow && remaining >= 0
+  const savedOverflow = validAmounts && !overflow && !Number.isSafeInteger(saved + sum)
+  const canReview = complete && !overflow && !savedOverflow && remaining >= 0
 
   function edit(next: typeof rows) {
     setRows(next)
@@ -115,7 +126,8 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
     reviewSent.current = true
     setPending(true)
     try {
-      await onConfirm(lines.map(({ goal, amount }) => ({ goal_id: goal!.id, amount })))
+      const accepted = await onConfirm(lines.map(({ goal, amount }) => ({ goal_id: goal!.id, amount })))
+      if (accepted === false) return
       setRows([emptyRow(nextKey.current++)])
       setNotice(null)
     } catch {
@@ -148,7 +160,7 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
   }
 
   return (
-    <form ref={form} className="grid min-w-0 grid-cols-1 gap-4 wrap-anywhere" onSubmit={event => {
+    <form autoComplete="off" ref={form} className="grid min-w-0 grid-cols-1 gap-4 wrap-anywhere" onSubmit={event => {
       event.preventDefault()
       if (!canReview || pending) return
       reviewSent.current = false
@@ -168,7 +180,7 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
         return (
           <fieldset key={row.key} className="grid min-w-0 grid-cols-1 gap-3 rounded-2xl bg-stone-100 p-3">
             <Field label={`Цель ${index + 1}`}>
-              <Select className="min-w-0" autoFocus={!row.goal} value={goal?.id ?? ''} required
+              <Select className="min-w-0" autoFocus={!row.goal && !row.goalTouched} value={goal?.id ?? ''} required
                 aria-invalid={!!goalError} aria-describedby={goalError ? errorId : undefined}
                 onBlur={() => { if (!row.goal) update({ goalTouched: true }) }}
                 onChange={e => update({ goal: e.target.value })}>
@@ -180,6 +192,8 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
                 ))}
               </Select>
             </Field>
+            {renderCreate && <Button type="button" variant="secondary" aria-label={`Создать цель · строка ${index + 1}`}
+              onClick={() => setCreating(row.key)}>Создать цель</Button>}
             {goalError && <span id={errorId} className="-mt-1.5 text-xs text-red-600">{goalError}</span>}
             <Field label={`Сумма, ₽ · ${label}`} error={amountError}>
               <Input inputMode="decimal" required placeholder="0,00" value={row.value}
@@ -195,13 +209,14 @@ export function AllocationForm({ snapshot, onConfirm }: AllocationFormProps) {
           </fieldset>
         )
       })}
-      {rows.length < active.length && (
+      {(rows.length < active.length || (renderCreate && rows.every(row => row.goal))) && (
         <Button type="button" variant="secondary" onClick={() => edit([...rows, emptyRow(nextKey.current++)])}>
           Ещё цель
         </Button>
       )}
       <div aria-live="polite" className="text-sm">
         {overflow ? <ErrorNotice>Сумма распределения слишком велика</ErrorNotice>
+          : savedOverflow ? <ErrorNotice>Итог в целях выходит за допустимый диапазон</ErrorNotice>
           : validAmounts && remaining < 0 ? <ErrorNotice>Не хватает {money(-remaining)}</ErrorNotice>
           : validAmounts && <p>Распределить {money(sum)} · Останется свободно {money(remaining)}</p>}
       </div>

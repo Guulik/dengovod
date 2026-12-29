@@ -50,7 +50,7 @@ describe('actions target a single occurrence', () => {
     vi.setSystemTime(new Date('2026-11-30T21:01:00.000Z'))
     fireEvent.click(screen.getByRole('button', { name: 'Подтвердить факт' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Повторить подтверждение' })).toBeEnabled())
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ operation_id: occurrence.operation_id, expected_version: '17', command_id: expect.any(String), fact: { counts_toward_day_budget: false, effective_at: '2026-11-30T21:01:00.000Z' } })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ operation_id: occurrence.operation_id, expected_version: '17', funding_aware: true, command_id: expect.any(String), fact: { goal_id: null, counts_toward_day_budget: false, effective_at: '2026-11-30T21:01:00.000Z' } })
     vi.setSystemTime(new Date('2026-11-30T22:01:00.000Z'))
     fireEvent.click(screen.getByRole('button', { name: 'Повторить подтверждение' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
@@ -89,6 +89,8 @@ describe('actions target a single occurrence', () => {
     const fetchMock = vi.fn((_url: string, _init: RequestInit) => response.promise)
     vi.stubGlobal('fetch', fetchMock)
     const invalidate = vi.spyOn(client, 'invalidateQueries')
+    client.setQueryDefaults(queryKeys.savings(currentSession().sessionId), { staleTime: 'static' })
+    client.setQueryData(queryKeys.savings(currentSession().sessionId), { goals: [], in_goals: occurrenceFixture.amount })
     const occurrence = { ...occurrenceFixture, scheduled_date: today(), kind: 'EXPENSE' as const }
     render(<QueryClientProvider client={client}><OccurrenceCard occurrence={occurrence} /></QueryClientProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Подтвердить исполнение' }))
@@ -101,7 +103,7 @@ describe('actions target a single occurrence', () => {
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.getByRole('article')).toHaveFocus())
     expect(fetchMock.mock.calls[0]).toMatchObject(['/api/v1/operations/confirm', { method: 'POST' }])
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ operation_id: occurrence.operation_id, expected_version: '17', command_id: expect.any(String), fact: { counts_toward_day_budget: true, effective_at: expect.any(String) } })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ operation_id: occurrence.operation_id, expected_version: '17', funding_aware: true, command_id: expect.any(String), fact: { goal_id: null, counts_toward_day_budget: true, effective_at: expect.any(String) } })
   })
   it('explains when removing confirmation cannot restore a plan after recurrence changes', async () => {
     observeCalendar(receipt.version)
@@ -140,7 +142,7 @@ describe('actions target a single occurrence', () => {
     fireEvent.click(screen.getByRole('button', { name: label }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/operations/' + action)
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ command_id: expect.any(String), operation_id: operation.operation_id, expected_version: '17' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ funding_aware: true, command_id: expect.any(String), operation_id: operation.operation_id, expected_version: '17' })
     if (action === 'unconfirm') {
       await waitFor(() => expect(useUIStore.getState().selectedDate).toBe('2026-07-10'))
       expect(useUIStore.getState().notice).toContain('План восстановлен')
@@ -247,8 +249,8 @@ describe('deleting one operation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/v1/operations/delete', '/api/v1/operations/delete'])
     expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body)
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ operation_id: operation.operation_id, expected_version: '17', command_id: expect.any(String) })
-    expect(useUIStore.getState().notice?.replaceAll('\u00a0', ' ')).toContain('1 200 ₽ → 1 400 ₽')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ operation_id: operation.operation_id, expected_version: '17', funding_aware: true, command_id: expect.any(String) })
+    expect(useUIStore.getState().notice).toContain('Исходная команда принята')
   })
 
   it('keeps the fact visible on overflow and lets the user close the confirmation', async () => {

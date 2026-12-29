@@ -96,6 +96,10 @@ func (s *Store) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID,
 	if !valid && !(exists && saved.Status == domain.OccurrenceConfirmed) && !(change.Status == domain.OccurrencePlanned && (exists || removed > 0)) {
 		return result, domain.ErrNotFound
 	}
+	before, err := savingsBeforeChange(ctx, tx, userID)
+	if err != nil {
+		return result, err
+	}
 	result.EventOccurrence = domain.PlannedOccurrence(event, date)
 	switch change.Status {
 	case domain.OccurrencePlanned:
@@ -175,9 +179,9 @@ func (s *Store) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID,
 	// A replay of an existing confirmation already returned above. Only an
 	// actual posting or its removal changes the estimate for a plain profile.
 	if change.Status == domain.OccurrenceConfirmed || saved.Status == domain.OccurrenceConfirmed {
-		err = s.validateOccurrenceBalance(ctx, tx, userID, change.Now, saved.EffectiveAt)
+		err = s.validateOccurrenceBalance(ctx, tx, userID, before, change.Now, saved.EffectiveAt)
 	} else {
-		err = s.validateSavingsLedger(ctx, tx, userID)
+		err = s.validateSavingsLedger(ctx, tx, userID, before)
 	}
 	if err != nil {
 		return result, err
@@ -185,13 +189,13 @@ func (s *Store) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID,
 	return result, tx.Commit()
 }
 
-func (s *Store) validateOccurrenceBalance(ctx context.Context, tx *sql.Tx, userID uuid.UUID, now time.Time, removedAt *time.Time) error {
+func (s *Store) validateOccurrenceBalance(ctx context.Context, tx *sql.Tx, userID uuid.UUID, before *domain.FinancialSnapshot, now time.Time, removedAt *time.Time) error {
 	snapshot, err := financialSnapshotTx(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
-	if snapshot.HasSavingsGoals || len(snapshot.Transfers) != 0 {
-		return s.validateSavingsHistory(ctx, snapshot)
+	if before != nil {
+		return s.validateSavingsHistory(ctx, *before, snapshot)
 	}
 	if err := validateLedger(ctx, tx, userID); err != nil {
 		return err
@@ -431,7 +435,7 @@ func readOperations(ctx context.Context, tx *sql.Tx, owner uuid.UUID, snapshot *
 	if version < 6 {
 		return nil
 	}
-	return readRows(ctx, tx, `SELECT event_id,original_date,replacement_id FROM operation_exceptions
+	err = readRows(ctx, tx, `SELECT event_id,original_date,replacement_id FROM operation_exceptions
         WHERE user_id=? ORDER BY event_id,original_date`, owner, func(rows *sql.Rows) error {
 		var ex domain.OperationException
 		var date string
@@ -446,6 +450,10 @@ func readOperations(ctx context.Context, tx *sql.Tx, owner uuid.UUID, snapshot *
 		snapshot.OperationExceptions = append(snapshot.OperationExceptions, ex)
 		return nil
 	})
+	if err != nil || version < 7 {
+		return err
+	}
+	return readOperationSources(ctx, tx, owner, snapshot)
 }
 
 // Migration tests and the 005 preflight also read snapshots of older schemas.
@@ -484,24 +492,38 @@ func savingsPresence(ctx context.Context, tx *sql.Tx, userID, pending uuid.UUID)
 	return goals, moved, err
 }
 
-func (s *Store) validateSavingsLedger(ctx context.Context, tx *sql.Tx, userID uuid.UUID) error {
-	goals, moved, err := savingsPresence(ctx, tx, userID, uuid.Nil)
+// These legacy edits cannot add or remove a savings profile. Capture the
+// previous inputs under the writer lock only when capital includes savings.
+// Plain profiles keep their existing ledger checks, including pre-005 data.
+func savingsBeforeChange(ctx context.Context, tx *sql.Tx, owner uuid.UUID) (*domain.FinancialSnapshot, error) {
+	goals, moved, err := savingsPresence(ctx, tx, owner, uuid.Nil)
+	if err != nil || !goals && !moved {
+		return nil, err
+	}
+	before, err := financialSnapshotTx(ctx, tx, owner)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !goals && !moved {
-		return validateLedger(ctx, tx, userID)
-	}
-	snapshot, err := financialSnapshotTx(ctx, tx, userID)
-	if err != nil {
-		return err
-	}
-	return s.validateSavingsHistory(ctx, snapshot)
+	return &before, nil
 }
 
-func (s *Store) validateSavingsHistory(ctx context.Context, snapshot domain.FinancialSnapshot) error {
-	_, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, latestPosting(snapshot, s.now().UTC())))
-	return err
+func (s *Store) validateSavingsLedger(ctx context.Context, tx *sql.Tx, userID uuid.UUID, before *domain.FinancialSnapshot) error {
+	if before == nil {
+		return validateLedger(ctx, tx, userID)
+	}
+	after, err := financialSnapshotTx(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	return s.validateSavingsHistory(ctx, *before, after)
+}
+
+func (s *Store) validateSavingsHistory(ctx context.Context, before, after domain.FinancialSnapshot) error {
+	now := s.now().UTC()
+	if _, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(after, latestPosting(after, now))); err != nil {
+		return err
+	}
+	return checkClosingCapitalChange(ctx, forecast.FromSnapshot(before, now), forecast.FromSnapshot(after, now))
 }
 
 func latestPosting(snapshot domain.FinancialSnapshot, now time.Time) time.Time {

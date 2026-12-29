@@ -34,6 +34,23 @@ func validateOperation(cmd domain.OperationCommand) error {
 			return domain.Validation("expected_version", "must be a decimal revision from the calendar")
 		}
 	}
+	if len(cmd.RestoreArchivedGoalIDs) > 0 {
+		if !cmd.FundingAware || cmd.Action != "unconfirm" && cmd.Action != "delete" && cmd.Action != "restore" {
+			return domain.Validation("restore_archived_goal_ids", "unexpected goal restoration")
+		}
+		seen := make(map[uuid.UUID]bool)
+		for _, id := range cmd.RestoreArchivedGoalIDs {
+			if id == uuid.Nil || seen[id] {
+				return domain.Validation("restore_archived_goal_ids", "expected distinct non-zero goal IDs")
+			}
+			seen[id] = true
+		}
+	}
+	if cmd.Fact != nil && cmd.Fact.GoalID != uuid.Nil {
+		if !cmd.FundingAware || cmd.Fact.CountsTowardDayBudget || cmd.Plan != nil && cmd.Plan.Kind != domain.EventKindExpense {
+			return domain.Validation("fact", "only expenses outside the day budget may use a goal")
+		}
+	}
 	switch cmd.Action {
 	case "create", "edit":
 		if cmd.Plan == nil {
@@ -41,6 +58,9 @@ func validateOperation(cmd domain.OperationCommand) error {
 		}
 		if cmd.Action == "edit" && cmd.Fact != nil {
 			return domain.Validation("fact", "is not allowed when editing a plan")
+		}
+		if cmd.Plan.GoalID != uuid.Nil && (!cmd.FundingAware || cmd.Plan.Kind != domain.EventKindExpense) {
+			return domain.Validation("plan", "only expenses may use a goal")
 		}
 		return validateOperationPlan(*cmd.Plan)
 	case "confirm":

@@ -2,8 +2,17 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { queryKeys, useOperation, type OperationCommand } from '../../api/hooks'
+import { useUIStore } from '../../stores/uiStore'
 import type { Occurrence } from '../../api/schemas'
 import { currentSession, isCurrentSession } from '../../api/session'
+
+// Automatic navigation must not discard a different payment's time, source or retry key.
+export function selectOperationDay(date: string, completed: HTMLElement) {
+  const ui = useUIStore.getState()
+  const otherDraft = [...document.querySelectorAll('[data-day-draft]')].some(node => !completed.contains(node))
+  if (date !== ui.selectedDate && otherDraft) return
+  ui.setSelectedDate(date)
+}
 
 export function commandId(): string {
   if (crypto.randomUUID) return crypto.randomUUID()
@@ -60,7 +69,10 @@ export function useOperationCommand() {
         predicate: ({ state }) => state.status === 'success' && !state.isInvalidated && state.fetchStatus === 'idle',
       })
       const matchesCalendar = calendars.length > 0 && calendars.every(([, data]) => data?.version === result.version)
-      return { ...result, matchesCalendar }
+      const hasCalendar = client.getQueryCache().findAll({
+        queryKey: [...queryKeys.session(session.sessionId), 'calendar'], type: 'active',
+      }).length > 0
+      return { ...result, matchesCalendar, hasCalendar }
     } catch (cause) {
       if (!isCurrentSession(session)) return
       // A lost or unreadable response may follow a successful commit. Keep the
@@ -74,5 +86,5 @@ export function useOperationCommand() {
       locked.current = false
     }
   }
-  return { send, pending: mutation.isPending, retry, message, stale, reset: mutation.reset }
+  return { send, pending: mutation.isPending, retry, message, stale, reset: () => { mutation.reset(); setRetry(undefined) } }
 }

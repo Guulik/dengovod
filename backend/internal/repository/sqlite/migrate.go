@@ -125,7 +125,7 @@ func applyNextMigration(ctx context.Context, db *sql.DB, items []migration) (boo
 			return false, fmt.Errorf("migration %s: %w", next.name, err)
 		}
 	}
-	if next.name == "006_standalone_operations.sql" {
+	if next.name == "006_standalone_operations.sql" || next.name == "007_operation_sources.sql" {
 		if err = verifyLedgerReferences(ctx, tx); err != nil {
 			return false, fmt.Errorf("migration %s: %w", next.name, err)
 		}
