@@ -8,7 +8,11 @@ import { currentSession, installSessionIsolation } from '../../api/session'
 import { isUpdateBlocked } from '../../pwa/updateGuard'
 import { useAuthStore } from '../../stores/authStore'
 import { deferred, userA, userB } from '../../test/fixtures'
+import { Dashboard } from '../calendar/Dashboard'
 import { GoalsPanel } from './GoalsPanel'
+
+// Keep Dashboard's real midnight/resume lifecycle without measuring FullCalendar in JSDOM.
+vi.mock('@fullcalendar/react', () => ({ default: () => null }))
 
 const money = (amount: number) => ({ amount, currency: 'RUB' as const })
 const trip = { id: userA.id, name: 'Отпуск', balance: money(1000000), forecast: money(-100), archived_at: null }
@@ -40,6 +44,7 @@ let client: QueryClient
 let stop: () => void
 let plan: GoalPlan
 let state: SavingsState
+const savings = vi.fn<() => Promise<Response>>()
 const reads = vi.fn<(id: string) => Promise<Response>>()
 const post = vi.fn<(body: string) => Promise<Response>>()
 const progress = () => ({ version: state.version, goals: state.goals.map(goal => ({
@@ -57,13 +62,23 @@ beforeEach(() => {
   useAuthStore.getState().setAuth('a', userA)
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   stop = installSessionIsolation(client)
+  savings.mockReset().mockImplementation(async () => Response.json(state))
   reads.mockReset().mockImplementation(async id => Response.json({ ...plan, goal_id: id }))
   post.mockReset().mockImplementation(async body => receipt(body))
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
-    if (url === '/api/v1/savings/state') return Response.json(state)
+    if (url === '/api/v1/savings/state') return savings()
+    if (url === '/api/v1/savings/progress' && options.method === 'POST') {
+      const body = String(options.body)
+      expect(JSON.parse(body)).toMatchObject({ goal_id: trip.id, target_kopecks: null, expected_sequence: '3' })
+      plan = { ...empty, target_sequence: '4' }
+      return receipt(body)
+    }
     if (url === '/api/v1/savings/progress') return Response.json(progress())
     if (url.startsWith('/api/v1/savings/plan?goal_id=')) return reads(url.split('=')[1])
     if (url === '/api/v1/savings/plan' && options.method === 'POST') return post(String(options.body))
+    if (!url.startsWith('/api/v1/savings/') && !options.body) {
+      return Response.json({ error: { code: 'ANCHOR_REQUIRED', message: 'Need anchor' } }, { status: 409 })
+    }
     throw new Error('Unexpected request ' + url)
   }))
 })
@@ -73,9 +88,11 @@ afterEach(() => {
   client.clear()
   useAuthStore.getState().logout()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
-const mount = () => render(<QueryClientProvider client={client}><GoalsPanel /></QueryClientProvider>)
+const view = () => <QueryClientProvider client={client}><GoalsPanel financialDate={state.financial_date} /></QueryClientProvider>
+const mount = () => render(view())
 const dialog = () => within(screen.getByRole('dialog', { name: 'План накоплений' }))
 // JSDOM doesn't move focus for Tab. Verify that the modal handles the boundary
 // itself and cancels the browser's default move to the page underneath.
@@ -335,7 +352,7 @@ it('uses the new day for the current estimate but retains the creation reference
   state = { ...state, financial_date: '2026-04-01' }
   plan = { ...empty, ...target, today: state.financial_date,
     from_today: { ...target.from_today, start_date: state.financial_date, contributions: 3, monthly_kopecks: '10000000' } }
-  mount()
+  const { rerender } = mount()
   await open()
   expect(dialog().getByText('Можно сделать 3 взноса')).toBeVisible()
   expect(dialog().getByText(/Первый взнос через месяц/)).toBeVisible()
@@ -343,6 +360,7 @@ it('uses the new day for the current estimate but retains the creation reference
   plan = { ...plan, today: state.financial_date,
     from_today: { ...target.from_today, start_date: state.financial_date, contributions: 2, monthly_kopecks: '15000000' } }
   act(() => { client.setQueryData(queryKeys.savings(currentSession().sessionId), state) })
+  rerender(view())
   expect(await dialog().findByText('Можно сделать 2 взноса')).toBeVisible()
   expect(dialog().queryByText('Можно сделать 3 взноса')).toBeNull()
   expect(dialog().getByText('Можно сделать 7 взносов')).toBeVisible()
@@ -364,4 +382,98 @@ it('contains forward and backward navigation after a rejected save', async () =>
   expect(close).not.toHaveFocus()
   tabBoundary(close)
   expect(monthlyField()).toHaveValue('100')
+})
+
+it.each(['midnight', 'pageshow'])('hides yesterday’s estimate and keeps unsaved fields while Dashboard refreshes at %s', async event => {
+  vi.useFakeTimers().setSystemTime(new Date('2026-01-01T20:59:59Z'))
+  const tick = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  plan = { ...empty, ...target, deadline: empty.today, from_today: {
+    ...target.from_today, status: 'due_today', monthly_kopecks: null, contributions: 0,
+  } }
+  render(<QueryClientProvider client={client}><Dashboard /></QueryClientProvider>)
+  await tick(10)
+  const card = screen.getByRole('article', { name: trip.name })
+  fireEvent.click(within(card).getByRole('button', { name: 'План накоплений' }))
+  await tick(10)
+  expect(dialog().getByText(/Нужно сегодня/)).toBeVisible()
+  const snapshot = deferred<Response>()
+  savings.mockReturnValueOnce(snapshot.promise)
+  if (event === 'pageshow') {
+    vi.setSystemTime(new Date('2026-01-02T03:00:00Z'))
+    fireEvent(window, new Event('pageshow'))
+  }
+  await tick(1000)
+  expect(dialog().queryByText(/Нужно сегодня/)).toBeNull()
+  expect(dialog().getByText('Обновляем план…')).toBeVisible()
+  state = { ...state, financial_date: '2026-01-02' }
+  plan = { ...plan, today: state.financial_date, from_today: {
+    ...target.from_today, start_date: state.financial_date, status: 'overdue', monthly_kopecks: null, contributions: 0,
+  } }
+  snapshot.resolve(Response.json(state))
+  await tick(10)
+  await tick(10)
+  expect(dialog().getByText(/Срок прошёл/)).toBeVisible()
+  enter(monthlyField(), '123,45')
+  enter(dateField(), '2026-04-15')
+  const next = deferred<Response>()
+  savings.mockReturnValueOnce(next.promise)
+  if (event === 'pageshow') {
+    vi.setSystemTime(new Date('2026-01-03T03:00:00Z'))
+    fireEvent(window, new Event('pageshow'))
+    await tick(10)
+  } else await tick(86400000)
+  expect(monthlyField()).toHaveValue('123,45')
+  expect(dateField()).toHaveValue('2026-04-15')
+  expect(dialog().getByRole('button', { name: 'Сохранить план' })).toBeDisabled()
+  state = { ...state, financial_date: '2026-01-03' }
+  plan = { ...plan, today: state.financial_date, from_today: { ...plan.from_today!, start_date: state.financial_date } }
+  next.resolve(Response.json(state))
+  await tick(10)
+  await tick(10)
+  expect(monthlyField()).toHaveValue('123,45')
+  expect(dateField()).toHaveValue('2026-04-15')
+  expect(dialog().getByRole('button', { name: 'Сохранить план' })).toBeEnabled()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('keeps Escape in the panel when retrying a failed read (success: %s)', async success => {
+  const pending = deferred<Response>()
+  reads.mockRejectedValueOnce(new TypeError('lost')).mockReturnValueOnce(pending.promise)
+  mount()
+  const opener = within(await screen.findByRole('article', { name: trip.name })).getByRole('button', { name: 'План накоплений' })
+  opener.focus()
+  fireEvent.click(opener)
+  const retry = await dialog().findByRole('button', { name: 'Обновить данные' })
+  retry.focus()
+  fireEvent.click(retry)
+  await dialog().findByText('Обновляем план…')
+  expect(screen.getByRole('dialog')).toHaveFocus()
+  await act(async () => pending.resolve(success ? Response.json(empty) : Response.json({}, { status: 503 })))
+  const destination = success ? await dialog().findByLabelText(/^Взнос в месяц/) :
+    await dialog().findByRole('button', { name: 'Обновить данные' })
+  await waitFor(() => expect(destination).toHaveFocus())
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(opener).toHaveFocus()
+})
+
+it('never steals focus from the plan button after the target editor closes', async () => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
+  plan = { ...empty, ...target }
+  mount()
+  const card = within(await screen.findByRole('article', { name: trip.name }))
+  fireEvent.click(await card.findByRole('button', { name: 'Изменить сумму цели' }))
+  fireEvent.click(card.getByRole('button', { name: 'Убрать ориентир' }))
+  const edit = await card.findByRole('button', { name: 'Задать сумму цели' })
+  const opener = card.getByRole('button', { name: 'План накоплений' })
+  opener.focus()
+  act(() => { frames.splice(0).forEach(callback => callback(0)) })
+  expect(opener).toHaveFocus()
+  fireEvent.click(opener)
+  fireEvent.click(await dialog().findByRole('button', { name: 'Задать сумму цели' }))
+  expect(card.getByLabelText(/^Сумма цели/)).toHaveFocus()
+  expect(edit).not.toBeInTheDocument()
+  fireEvent.click(card.getByRole('button', { name: 'Отмена' }))
+  expect(card.getByRole('button', { name: 'Задать сумму цели' })).toHaveFocus()
 })

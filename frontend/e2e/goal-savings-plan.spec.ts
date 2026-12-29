@@ -65,12 +65,23 @@ async function profile(request: APIRequestContext) {
   return { login, today, deadline, create, target, change, post, plan, checkArchive, snapshot }
 }
 
-async function open(page: Page, name = 'Отпуск') {
-  const opener = launch(page, name)
-  await opener.focus()
+async function enterPlan(page: Page, name: string) {
+  await expect(launch(page, name)).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(dialog(page)).toBeVisible()
   await expect(monthly(page)).toBeEditable()
+}
+
+async function open(page: Page, name = 'Отпуск') {
+  await launch(page, name).focus()
+  await enterPlan(page, name)
+}
+
+async function openAfterTargetChange(page: Page, button: Locator) {
+  // The target editor restores keyboard focus after the button becomes visible.
+  await expect(button).toBeFocused()
+  await page.keyboard.press('Tab')
+  await enterPlan(page, 'Отпуск')
 }
 
 async function close(page: Page, name = 'Отпуск') {
@@ -238,8 +249,7 @@ test('независимые поля и цели — смена порога, �
   await input.fill('90000')
   await input.press('Enter')
   const modify = goal(page).getByRole('button', { name: 'Изменить сумму цели' })
-  await expect(modify).toBeVisible()
-  await open(page)
+  await openAfterTargetChange(page, modify)
   await expect(guideline(page, 'С сегодняшнего дня')).toContainText(/30\s*000\s*₽ в месяц/)
   await expect(projection(page, 6)).toHaveCount(0)
   await close(page)
@@ -249,7 +259,7 @@ test('независимые поля и цели — смена порога, �
   await input.fill('100')
   await input.press('Enter')
   await expect(goal(page).getByText(/^Осталось накопить/)).toContainText(rublesPattern(100))
-  await open(page)
+  await openAfterTargetChange(page, modify)
   await expect(guideline(page, 'С сегодняшнего дня')).toContainText(/33,34\s*₽ в месяц/)
   await expect(guideline(page, 'С даты создания')).toContainText(/33,34\s*₽ в месяц/)
   const changed = await user.plan(id)
@@ -259,8 +269,7 @@ test('независимые поля и цели — смена порога, �
 
   await modify.click()
   await goal(page).getByRole('button', { name: 'Убрать ориентир' }).click()
-  await expect(goal(page).getByRole('button', { name: 'Задать сумму цели' })).toBeVisible()
-  await open(page)
+  await openAfterTargetChange(page, goal(page).getByRole('button', { name: 'Задать сумму цели', exact: true }))
   await expect(date(page)).toHaveValue(user.deadline)
   await expect(guideline(page, 'С сегодняшнего дня')).toHaveCount(0)
   await expect(guideline(page, 'С даты создания')).toHaveCount(0)
@@ -486,5 +495,90 @@ for (const lost of [false, true]) {
     await expect(launch(page)).toBeFocused()
     expect(await user.plan(id)).toMatchObject({ sequence: '3', monthly_kopecks: '6000000' })
     await expect(game).toHaveAttribute('aria-expanded', 'false')
+  })
+}
+
+test('после сбоя чтения клавиатура остаётся в плане и во время обновления, и после ответа', async ({ page, request }) => {
+  const user = await profile(request)
+  const id = await user.create('Отпуск')
+  await user.target(id, 25000000)
+  await user.post('savings/plan', { goal_id: id, expected_sequence: '0', monthly_kopecks: 5000000, deadline: user.deadline })
+  await loginUI(page, user.login)
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  let reads = 0
+  await page.route(endpoint + '?goal_id=' + id, async route => {
+    expect(route.request().method()).toBe('GET')
+    const attempt = ++reads
+    const response = await route.fetch()
+    expect(response.status()).toBe(200)
+    if (attempt === 1) return route.abort('failed')
+    await hold
+    await route.fulfill({ response })
+  })
+  const inside = () => dialog(page).evaluate(node => node.contains(document.activeElement))
+  try {
+    await launch(page).press('Enter')
+    const refresh = dialog(page).getByRole('button', { name: 'Обновить данные', exact: true })
+    await expect(refresh).toBeVisible()
+    await expect(projection(page, 6)).toHaveCount(0)
+    await refresh.press('Enter')
+    await expect(dialog(page).getByRole('status')).toContainText('Обновляем план')
+    await expect(refresh).toHaveCount(0)
+    await expect(dialog(page)).toBeFocused()
+  } finally {
+    release()
+  }
+  await projections(page, [300000, 600000, 1200000])
+  await expect(monthly(page)).toBeFocused()
+  await page.keyboard.press('Tab')
+  expect(await inside()).toBe(true)
+  await page.keyboard.press('Shift+Tab')
+  expect(await inside()).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toBeHidden()
+  await expect(launch(page)).toBeFocused()
+  expect(reads).toBe(2)
+})
+
+for (const draft of [false, true]) {
+  test('московская полночь при задержке чтения — ' + (draft ? 'черновик остаётся в диалоге' : 'вчерашняя сумма «Нужно сегодня» скрыта'), async ({ page, request }) => {
+    const user = await profile(request)
+    const id = await user.create('Отпуск')
+    await user.target(id, 25000000)
+    await user.post('savings/plan', { goal_id: id, expected_sequence: '0', monthly_kopecks: 5000000, deadline: user.today })
+    // Only the browser crosses midnight. The server keeps its own clock and real data.
+    await page.clock.install({ time: user.today + 'T23:59:00+03:00' })
+    await loginUI(page, user.login)
+    await open(page)
+    await expect(guideline(page, 'С сегодняшнего дня')).toContainText(/Нужно сегодня · 250\s*000\s*₽/)
+    if (draft) {
+      await monthly(page).fill('12345,67')
+      await expect(save(page)).toBeEnabled()
+    }
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const state = '/api/v1/savings/state'
+    await page.route(/\/api\/v1\/savings\/(state|plan)(\?|$)/, async route => {
+      await hold
+      await route.continue()
+    })
+    try {
+      const refresh = page.waitForRequest(state)
+      await page.clock.fastForward(61_000)
+      await refresh
+      await expect(dialog(page)).toBeVisible()
+      await expect(dialog(page).getByRole('status')).toContainText('Обновляем план')
+      await expect(dialog(page)).not.toContainText('Нужно сегодня')
+      await expect(guideline(page, 'С сегодняшнего дня')).toHaveCount(0)
+      if (draft) {
+        await expect(monthly(page)).toHaveValue('12345,67')
+        await expect(date(page)).toHaveValue(user.today)
+        await expect(save(page)).toBeDisabled()
+      }
+    } finally {
+      release()
+    }
+    expect(await user.plan(id)).toMatchObject({ sequence: '1', monthly_kopecks: '5000000', deadline: user.today })
   })
 }

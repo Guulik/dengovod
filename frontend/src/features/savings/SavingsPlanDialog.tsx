@@ -18,6 +18,8 @@ import { useDraftGuard } from './useSavingsCommand'
 type Props = {
   id: string
   state: SavingsState
+  financialDate: string
+  readingState: boolean
   readFailed: boolean
   close: () => void
   editTarget: () => void
@@ -31,7 +33,7 @@ function fields(plan: GoalPlan): Draft {
   }
 }
 
-export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: Props) {
+export function SavingsPlanDialog({ id, state, financialDate, readingState, readFailed, close, editTarget }: Props) {
   const session = useSession()
   const client = useQueryClient()
   const goal = state.goals.find(item => item.id === id && !item.archived_at)
@@ -45,19 +47,21 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
   const [pending, setPending] = useState(false)
   const lock = useRef(false)
   const content = useRef<HTMLDivElement>(null)
+  const restoreAfterRead = useRef(false)
   const result = useRef<HTMLParagraphElement>(null)
   const panel = () => content.current?.closest<HTMLElement>('[role="dialog"]')
   useDraftGuard(!!draft)
 
+  const currentDay = state.financial_date === financialDate
   const scope = queryKeys.session(session.sessionId)
   const query = useQuery({
-    queryKey: [...scope, 'goal-plan', id, state.version, state.financial_date, target?.sequence, saved],
-    enabled: !!goal && !!target && !readFailed && !!session.token,
+    queryKey: [...scope, 'goal-plan', id, state.version, financialDate, target?.sequence, saved],
+    enabled: currentDay && !!goal && !!target && !readFailed && !!session.token,
     queryFn: ({ signal }) => readGoalPlan(id, session, signal),
     gcTime: 0, refetchOnMount: 'always', networkMode: 'always', retry: false,
   })
   const row = query.data
-  const plan = !readFailed && !query.error && row && row.goal_id === id && row.version === state.version &&
+  const plan = currentDay && !readFailed && !query.error && row && row.goal_id === id && row.version === state.version &&
     row.today === state.financial_date && row.balance_kopecks === String(goal?.balance.amount) &&
     row.target_sequence === target?.sequence && row.target_kopecks === target.target_kopecks &&
     BigInt(row.sequence) >= BigInt(saved) ? row : undefined
@@ -68,11 +72,22 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
   const deadline = form?.deadline || null
   const badDate = deadline && (!z.iso.date().safeParse(deadline).success || (plan && deadline < plan.created_date))
   const disabled = !draft || !plan || changed || badAmount || badDate || query.isFetching
+  const loading = readingState || query.isFetching || progress.isFetching
   useLayoutEffect(() => {
-    if (document.activeElement === panel()) result.current?.focus()
-  }, [saved, plan?.sequence])
+    if (restoreAfterRead.current && !loading) {
+      restoreAfterRead.current = false
+      if (document.activeElement === panel()) {
+        content.current?.querySelector<HTMLElement>(plan ? 'input:enabled' : 'button:enabled')?.focus()
+      }
+    } else if (document.activeElement === panel()) result.current?.focus()
+  }, [loading, saved, plan, query.error])
 
   const refresh = () => client.invalidateQueries({ queryKey: scope })
+  function retryRead() {
+    restoreAfterRead.current = true
+    panel()?.focus()
+    void refresh()
+  }
 
   function dismiss() {
     if (pending) return
@@ -124,9 +139,9 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
         {plan && <p>Сейчас {formatKopecks(BigInt(plan.balance_kopecks))}
           {plan.target_kopecks && ' · Цель ' + formatKopecks(BigInt(plan.target_kopecks))}</p>}
       </div>}
-      {!plan && (query.isFetching || progress.isFetching ? <p role="status">Обновляем план…</p> :
+      {!plan && (loading ? <p role="status">Обновляем план…</p> :
         <ErrorNotice>{!goal ? 'Цель недоступна.' : 'Не удалось сверить данные плана.'}
-          <Button variant="ghost" onClick={() => { panel()?.focus(); void refresh() }}>Обновить данные</Button>
+          <Button variant="ghost" onClick={retryRead}>Обновить данные</Button>
         </ErrorNotice>)}
       {form && <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={event => { event.preventDefault(); void save() }}>
         <fieldset disabled={pending || !!retry} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">

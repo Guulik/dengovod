@@ -340,7 +340,7 @@ export function Dashboard() {
               onEditBalance={() => setBalanceOpen(true)}
             />
         )}
-        <GoalsPanel />
+        <GoalsPanel financialDate={currentDate} />
         <PlayPanel />
         <div className={`mt-5 grid gap-5 ${selectedDate ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
           <CalendarView ranges={ranges} days={calendar.data?.days ?? []} onRange={onRange} currentDate={currentDate} />

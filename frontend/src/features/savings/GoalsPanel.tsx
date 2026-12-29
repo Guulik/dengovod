@@ -54,12 +54,12 @@ function GoalCard({ goal, state, open, openPlan }: {
   )
 }
 
-export function GoalsPanel() {
+export function GoalsPanel({ financialDate }: { financialDate: string }) {
   const session = useAuthStore(store => store.sessionId)
-  return <SavingsContent key={session} />
+  return <SavingsContent key={session} financialDate={financialDate} />
 }
 
-function SavingsContent() {
+function SavingsContent({ financialDate }: { financialDate: string }) {
   const { data, error, refetch, isFetching } = useSavings()
   const [plan, setPlan] = useState<PlanSelection>()
   const [selection, setSelection] = useState<GoalAction>()
@@ -112,7 +112,8 @@ function SavingsContent() {
           </div>)}
         </>}
       </fieldset>}
-      {plan && data && <SavingsPlanDialog key={plan.id} id={plan.id} state={data} readFailed={!!error}
+      {plan && data && <SavingsPlanDialog key={plan.id} id={plan.id} state={data} financialDate={financialDate}
+        readFailed={!!error} readingState={isFetching}
         close={() => setPlan(undefined)} editTarget={plan.editTarget} />}
       {selection && data && <GoalDialog selection={selection} state={data} readFailed={!!error}
         onUncertain={() => setUncertain(true)}

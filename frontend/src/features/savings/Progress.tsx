@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { ApiError, apiRequest } from '../../api/client'
 import { queryKeys, useSession } from '../../api/hooks'
@@ -57,13 +57,19 @@ function TargetEditor({ goal, version, onPlan }: Props) {
   const invalid = !Number.isSafeInteger(amount) || amount <= 0
   const outdated = draft && row && draft.sequence !== row.sequence
   const editing = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (draft || !returnFocus.current) return
+    returnFocus.current = false
+    if (document.activeElement === document.body) editing.current?.focus()
+  }, [draft])
   const refresh = () => client.invalidateQueries({ queryKey: queryKeys.session(session.sessionId) })
 
   function close() {
+    returnFocus.current = true
     setDraft(undefined)
     setIssue('')
     setRetry(undefined)
-    requestAnimationFrame(() => editing.current?.focus())
   }
 
   async function save(value: number | null) {
