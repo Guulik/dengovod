@@ -16,13 +16,21 @@ import (
 
 func legacySavingsRows(t *testing.T, s *Store) map[string][]string {
 	t.Helper()
+	version, err := schemaVersion(t.Context(), s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	image := make(map[string][]string)
 	for _, table := range []string{
 		"anchors", "settings", "base_day_cost_history", "day_cost_overrides", "financial_events",
 		"occurrence_states", "occurrence_unconfirmations", "savings_pockets",
 		"ledger_clock", "financial_versions", "savings_commands", "savings_transfers",
 	} {
-		image[table] = snapshot(t, s.db, "SELECT * FROM "+table+" ORDER BY rowid")
+		columns := "*"
+		if table == "financial_events" && version < 10 {
+			columns = "*,NULL AS date_to,NULL AS amount_min"
+		}
+		image[table] = snapshot(t, s.db, "SELECT "+columns+" FROM "+table+" ORDER BY rowid")
 	}
 	return image
 }

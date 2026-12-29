@@ -74,6 +74,7 @@ type OperationCommand struct {
 	Fact                   *OperationFact
 	FundingAware           bool        `json:",omitempty"`
 	RestoreArchivedGoalIDs []uuid.UUID `json:",omitempty"`
+	RangeAware             bool        `json:",omitempty"`
 }
 
 type OperationPlan struct {
@@ -83,13 +84,16 @@ type OperationPlan struct {
 	Amount     Money
 	CategoryID *uuid.UUID
 	Comment    string
-	GoalID     uuid.UUID `json:",omitzero"`
+	GoalID     uuid.UUID     `json:",omitzero"`
+	DateTo     *CalendarDate `json:",omitempty"`
+	AmountMin  *Money        `json:",omitempty"`
 }
 
 type OperationFact struct {
 	EffectiveAt           time.Time
 	CountsTowardDayBudget bool
 	GoalID                uuid.UUID `json:",omitzero"`
+	Amount                *Money    `json:",omitempty"`
 }
 
 type OperationReceipt struct {
@@ -168,6 +172,12 @@ func (idx OperationIndex) ProjectSaved(o EventOccurrence) EventOccurrence {
 	plan, ok := idx.Plan(o.OperationKey())
 	o.PlanMissing = o.SeriesDeleted || !ok
 	o.ScheduledDate = plan.ScheduledDate
+	if !o.PlanMissing {
+		o.DateTo, o.AmountMin = plan.DateTo, plan.AmountMin
+		if o.Status == OccurrenceConfirmed && plan.AmountMin != nil {
+			o.PlannedAmount = &plan.Amount
+		}
+	}
 	return o
 }
 

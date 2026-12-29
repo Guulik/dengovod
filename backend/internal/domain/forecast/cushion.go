@@ -135,7 +135,7 @@ func CalculateCalendarCushion(ctx context.Context, snapshot domain.FinancialSnap
 	if err != nil {
 		return CalendarCushionResult{}, err
 	}
-	costs, err := cushionCosts(ctx, calendar.Days, q.GoalID)
+	costs, err := cushionCosts(ctx, calendar, q.GoalID)
 	if err != nil {
 		return CalendarCushionResult{}, err
 	}
@@ -171,7 +171,8 @@ type cushionCost struct {
 	daily, required big.Int
 }
 
-func cushionCosts(ctx context.Context, days []domain.DayProjection, goalID uuid.UUID) ([]cushionCost, error) {
+func cushionCosts(ctx context.Context, calendar Output, goalID uuid.UUID) ([]cushionCost, error) {
+	days := calendar.Days
 	costs := make([]cushionCost, len(days))
 	for i := range days {
 		c := &costs[i]
@@ -185,23 +186,39 @@ func cushionCosts(ctx context.Context, days []domain.DayProjection, goalID uuid.
 		if cost.Currency != "RUB" || cost.Amount < 0 || cost.Amount > domain.MaxMoney {
 			return nil, domain.CalculationOverflow()
 		}
+		if i == 0 {
+			// The cushion window starts today. Earlier open expenses are
+			// due once today and remain in all subsequent prefix sums.
+			for j := range calendar.OngoingRanges {
+				if err := c.addEvent(ctx, &calendar.OngoingRanges[j], goalID); err != nil {
+					return nil, err
+				}
+			}
+		}
 		var totals dayTotals
-		for j, o := range day.Events {
-			if err := ctx.Err(); err != nil {
+		for j := range day.Events {
+			if err := c.addEvent(ctx, &day.Events[j], goalID); err != nil {
 				return nil, err
 			}
-			if o.Amount.Currency != "RUB" || o.Amount.Amount <= 0 || o.Amount.Amount > domain.MaxMoney {
-				return nil, domain.CalculationOverflow()
-			}
-			totals.add(o)
-			if cushionPayment(o, goalID) {
-				c.payments = append(c.payments, &day.Events[j])
-				c.required.Add(&c.required, big.NewInt(o.Amount.Amount))
-			}
+			totals.add(day.Events[j])
 		}
 		c.daily.Add(&c.daily, big.NewInt(totals.marked.reserve(cost)))
 	}
 	return costs, nil
+}
+
+func (c *cushionCost) addEvent(ctx context.Context, o *domain.EventOccurrence, goalID uuid.UUID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if o.Amount.Currency != "RUB" || o.Amount.Amount <= 0 || o.Amount.Amount > domain.MaxMoney {
+		return domain.CalculationOverflow()
+	}
+	if cushionPayment(*o, goalID) {
+		c.payments = append(c.payments, o)
+		c.required.Add(&c.required, big.NewInt(o.Amount.Amount))
+	}
+	return nil
 }
 
 func cushionPayment(o domain.EventOccurrence, goalID uuid.UUID) bool {

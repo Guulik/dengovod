@@ -32,10 +32,11 @@ type Input struct {
 	ReducingMarkedDay domain.CalendarDate
 }
 type Output struct {
-	Revision int64
-	Days     []domain.DayProjection
-	Summary  *domain.ForecastSummary
-	Anchor   *domain.BalanceAnchor
+	Revision      int64
+	Days          []domain.DayProjection
+	Summary       *domain.ForecastSummary
+	Anchor        *domain.BalanceAnchor
+	OngoingRanges []domain.EventOccurrence
 }
 
 const MaxForecastDays = 3660
@@ -417,6 +418,19 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 	if err != nil {
 		return output, err
 	}
+	// The visible window and the forecast may start on different dates.
+	// A range starting between them is a continuation for just one of them.
+	ongoing, err := ongoingRanges(ctx, input, index, states, input.RangeFrom)
+	if err != nil {
+		return Output{}, err
+	}
+	carried := ongoing
+	if input.RangeFrom != today {
+		carried, err = ongoingRanges(ctx, input, index, states, today)
+		if err != nil {
+			return Output{}, err
+		}
+	}
 	ledger, err := points(ctx, input)
 	if err != nil {
 		return output, err
@@ -514,24 +528,24 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 			}
 			pointIndex++
 		}
-		var totals dayTotals
+		var totals, plans dayTotals
 		for _, o := range day.projection.Events {
 			totals.add(o)
-			if o.Status != domain.OccurrencePlanned || o.PlannedGoalID != uuid.Nil || d.Before(today) || (currentAnchor != nil && d.Before(domain.DateFromTime(currentAnchor.AnchoredAt))) {
-				continue
-			}
-			p := &day.planIncome
-			if o.Kind == domain.EventKindExpense {
-				p = &day.planRequired
-				if o.Necessity == domain.NecessityOptional {
-					p = &day.planOptional
-				}
-			}
-			*p, err = domain.AddMoney(*p, o.Amount.Amount)
-			if err != nil {
-				return Output{}, err
+			if !d.Before(today) {
+				plans.addFreePlan(o)
 			}
 		}
+		// Charge open past starts once, without posting another calendar
+		// entry or changing the daily totals and remaining day budget.
+		if d == today {
+			for _, o := range carried {
+				plans.addFreePlan(o)
+			}
+		}
+		if err := plans.check(dayTotals{}); err != nil {
+			return Output{}, err
+		}
+		day.planIncome, day.planRequired, day.planOptional = plans.income.amount, plans.required.amount, plans.optional.amount
 		if err := totals.check(dayTotals{}); err != nil {
 			return Output{}, err
 		}
@@ -632,6 +646,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 			}
 		}
 	}
+	output.OngoingRanges = ongoing
 	output.Revision = input.Revision
 	output.Days = []domain.DayProjection{}
 	for _, day := range days {

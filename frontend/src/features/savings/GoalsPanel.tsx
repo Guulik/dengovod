@@ -2,6 +2,7 @@ import { ArrowDownToLine, Plus, WalletCards } from 'lucide-react'
 import { useState } from 'react'
 import { useSavings, type SavingsGoal, type SavingsState } from '../../api/savings'
 import { Button, ErrorNotice } from '../../components/ui'
+import { isOverdue } from '../../lib/planRange'
 import { formatDate } from '../../lib/dates'
 import { moscowDateTime } from '../../lib/occurrences'
 import { useAuthStore } from '../../stores/authStore'
@@ -16,7 +17,7 @@ function GoalCard({ goal, state, open }: {
 }) {
   const name = goalLabel(goal, state.goals)
   const plans = state.plans.filter(p => p.goal_id === goal.id && p.necessity === 'REQUIRED' && p.scheduled_date <= state.horizon_date)
-  const overdue = plans.filter(plan => plan.scheduled_date < state.financial_date)
+  const overdue = plans.filter(plan => isOverdue(plan, state.financial_date))
   const move = state.goals.some(other => !other.archived_at && other.id !== goal.id)
   const positive = goal.balance.amount > 0
   const select = (action: GoalAction['action']) => open({ action, id: goal.id })

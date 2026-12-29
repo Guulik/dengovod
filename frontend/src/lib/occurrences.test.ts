@@ -12,6 +12,17 @@ describe('Moscow financial dates', () => {
     expect(defaultEffectiveTime('2026-11-15')).toBe('')
     expect(defaultEffectiveTime('2026-11-14')).toBe('2026-11-14T12:00')
   })
+  it.each([
+    ['2013-07-31T20:30:00Z', '2013-07-31T23:30:00'],
+    ['2013-07-31T21:00:00Z', '2013-08-01T00:00:00'],
+    ['0001-01-01T00:00:00+03:00', '0001-01-01T00:00:00'],
+    ['0099-12-31T20:59:59Z', '0099-12-31T23:59:59'],
+    ['0999-12-31T21:00:00Z', '1000-01-01T00:00:00'],
+    ['9999-12-31T20:59:59Z', '9999-12-31T23:59:59'],
+  ])('uses the server UTC+03 offset and four-digit years for %s', (instant, local) => {
+    expect(moscowDate(new Date(instant))).toBe(local.slice(0, 10))
+    expect(moscowDateTime(new Date(instant))).toBe(local)
+  })
   it('keeps FullCalendar date-only values as calendar dates', () => {
     expect(toApiDate(new Date(2026, 10, 15))).toBe('2026-11-15')
   })

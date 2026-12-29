@@ -28,11 +28,13 @@ func savingsMoney(amount *int64) any {
 func savingsPlans(plans []domain.EventOccurrence) []any {
 	rows := make([]any, 0, len(plans))
 	for _, plan := range plans {
-		rows = append(rows, map[string]any{
+		row := map[string]any{
 			"operation_id": plan.OperationKey().String(), "goal_id": plan.PlannedGoalID,
 			"scheduled_date": plan.PlanDate().String(), "amount": money(plan.Amount.Amount),
 			"necessity": plan.Necessity, "comment": plan.Comment, "category_id": plan.CategoryID,
-		})
+		}
+		addPlanBounds(row, plan)
+		rows = append(rows, row)
 	}
 	return rows
 }

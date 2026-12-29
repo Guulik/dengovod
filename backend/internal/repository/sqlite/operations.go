@@ -123,6 +123,7 @@ func currentOperation(snapshot domain.FinancialSnapshot, key domain.OperationKey
 			o.PlanMissing = !exists
 			if exists {
 				o.ScheduledDate = plan.PlanDate()
+				o.DateTo, o.AmountMin = plan.DateTo, plan.AmountMin
 				o.PlannedGoalID = plan.PlannedGoalID
 			}
 			return o
@@ -143,6 +144,12 @@ func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSn
 		}
 		if cmd.Plan == nil {
 			return result, domain.Validation("plan", "is required")
+		}
+		if cmd.Action == "edit" && !cmd.RangeAware && (current.DateTo != nil || current.AmountMin != nil) {
+			return result, operationConflict("CLIENT_UPDATE_REQUIRED", "use a client that supports expense ranges")
+		}
+		if cmd.Fact != nil && (cmd.Plan.DateTo != nil || cmd.Plan.AmountMin != nil) {
+			return result, domain.Validation("plan", "ranges require a separate confirmation")
 		}
 		event, err := operationEvent(snapshot, *cmd.Plan, now)
 		if err != nil {
@@ -231,7 +238,7 @@ func applyOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSn
 }
 
 func operationEvent(snapshot domain.FinancialSnapshot, p domain.OperationPlan, now time.Time) (domain.FinancialEvent, error) {
-	e := domain.FinancialEvent{ID: uuid.New(), UserID: snapshot.Settings.UserID, Kind: p.Kind, Necessity: p.Necessity, Amount: p.Amount, CategoryID: p.CategoryID, Comment: p.Comment,
+	e := domain.FinancialEvent{ID: uuid.New(), UserID: snapshot.Settings.UserID, Kind: p.Kind, Necessity: p.Necessity, Amount: p.Amount, DateTo: p.DateTo, AmountMin: p.AmountMin, CategoryID: p.CategoryID, Comment: p.Comment,
 		Recurrence: domain.RecurrenceRule{Type: domain.RecurrenceNone, StartDate: p.Date}, CreatedAt: now, UpdatedAt: now}
 	if _, err := domain.ParseDate(p.Date.String()); err != nil {
 		return e, err
@@ -293,6 +300,15 @@ func deleteOperation(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialS
 }
 
 func confirmOperation(ctx context.Context, tx *sql.Tx, owner uuid.UUID, o domain.EventOccurrence, fact domain.OperationFact, now time.Time) error {
+	if (o.AmountMin != nil) != (fact.Amount != nil) {
+		return domain.Validation("fact.amount", "provide the actual price only for a variable price plan")
+	}
+	if fact.Amount != nil {
+		if fact.Amount.Currency != "RUB" || fact.Amount.Amount < 1 || fact.Amount.Amount > domain.MaxMoney {
+			return domain.Validation("fact.amount", "expected a positive RUB amount within range")
+		}
+		o.Amount = *fact.Amount
+	}
 	at := fact.EffectiveAt
 	if fact.CountsTowardDayBudget && (o.Kind != domain.EventKindExpense || fact.GoalID != uuid.Nil) {
 		return domain.Validation("counts_toward_day_budget", "is only allowed for expenses from free funds")

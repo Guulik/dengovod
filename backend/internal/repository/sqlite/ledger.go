@@ -72,9 +72,16 @@ func (s *Store) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID,
 		return result, err
 	}
 	defer tx.Rollback()
-	event, err := scanEvent(tx.QueryRowContext(ctx, eventSelect+` WHERE id=? AND user_id=?`, eventID, userID))
+	version, err := schemaVersion(ctx, tx)
 	if err != nil {
 		return result, err
+	}
+	event, err := scanEvent(tx.QueryRowContext(ctx, eventSelect(version)+` WHERE id=? AND user_id=?`, eventID, userID))
+	if err != nil {
+		return result, err
+	}
+	if event.AmountMin != nil || event.DateTo != nil {
+		return result, operationConflict("CLIENT_UPDATE_REQUIRED", "use operation commands for expense ranges")
 	}
 	var deleted sql.NullTime
 	if err = tx.QueryRowContext(ctx, `SELECT deleted_at FROM financial_events WHERE id=? AND user_id=?`, eventID, userID).Scan(&deleted); err != nil {
@@ -333,6 +340,10 @@ func financialSnapshotPendingTx(ctx context.Context, tx *sql.Tx, userID, pending
 		}
 		v.HorizonCustomDate = &date
 	}
+	version, err := schemaVersion(ctx, tx)
+	if err != nil {
+		return result, err
+	}
 	queries := []struct {
 		sql  string
 		scan func(*sql.Rows) error
@@ -352,7 +363,7 @@ func financialSnapshotPendingTx(ctx context.Context, tx *sql.Tx, userID, pending
 			result.Anchors = append(result.Anchors, a)
 			return err
 		}},
-		{eventSelect + ` WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at,id`, func(rows *sql.Rows) error {
+		{eventSelect(version) + ` WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at,id`, func(rows *sql.Rows) error {
 			e, err := scanEvent(rows)
 			result.Events = append(result.Events, e)
 			return err
@@ -415,17 +426,16 @@ func financialSnapshotPendingTx(ctx context.Context, tx *sql.Tx, userID, pending
 		result.Transfers, err = readSavingsTransfers(ctx, tx, userID, pending)
 	}
 	if err == nil {
-		err = readOperations(ctx, tx, userID, &result)
+		err = readOperations(ctx, tx, userID, &result, version)
 	}
 	return result, err
 }
 
 // The 005 preflight reads both the original and upgraded profile before
 // operation exceptions exist. An initial revision of zero preserves its digest.
-func readOperations(ctx context.Context, tx *sql.Tx, owner uuid.UUID, snapshot *domain.FinancialSnapshot) error {
-	var version int
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&version); err != nil || version < 5 {
-		return err
+func readOperations(ctx context.Context, tx *sql.Tx, owner uuid.UUID, snapshot *domain.FinancialSnapshot, version int) error {
+	if version < 5 {
+		return nil
 	}
 	rev, err := savingsRevision(ctx, tx, owner)
 	if err != nil {
