@@ -46,7 +46,7 @@
 
 ### Диапазоны расхода
 
-[Спецификация #30](../../openspec/changes/add-expense-ranges/specs/expense-ranges/spec.md). Для `EXPENSE` при `create` без факта и `edit` можно независимо добавить в `plan` два поля. Без `date_to` дата точная, без `amount_min` цена точная. Суммы имеют формат Money `{amount: integer, currency: "RUB"}` в пределах [API](#api).
+[Спецификация #30](../../openspec/specs/expense-ranges/spec.md). Для `EXPENSE` при `create` без факта и `edit` можно независимо добавить в `plan` два поля. Без `date_to` дата точная, без `amount_min` цена точная. Суммы имеют формат Money `{amount: integer, currency: "RUB"}` в пределах [API](#api).
 
 - `date_to` — московская дата `YYYY-MM-DD` строго позже `date`. Начало и конец входят в период.
 - `amount_min` — положительная сумма строго меньше `amount`. Например, для 1 300–1 800 ₽ поле `amount_min.amount` равно 130 000, а `amount.amount` — 180 000.

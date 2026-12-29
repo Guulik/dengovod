@@ -16,7 +16,7 @@
 
 ### Modified Capabilities
 
-Новое поведение ограничено расходами с границами. Сохраняются одна основная дата и ключ [самостоятельной операции](../../specs/standalone-operations/spec.md), правила [целей](../../specs/savings-goals/spec.md), [расчётного остатка](../../specs/occurrence-balance/spec.md) и [подушки](../../specs/cushion-runway/spec.md).
+Новое поведение ограничено расходами с границами. Сохраняются одна основная дата и ключ [самостоятельной операции](../../../specs/standalone-operations/spec.md), правила [целей](../../../specs/savings-goals/spec.md), [расчётного остатка](../../../specs/occurrence-balance/spec.md) и [подушки](../../../specs/cushion-runway/spec.md).
 
 ## Impact
 
