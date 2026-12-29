@@ -430,3 +430,61 @@ test('недопустимый ввод не сохраняется, длинн�
   await fits(page)
   expect((await user.plan(id)).projections[2]).toEqual({ months: 24, amount_kopecks: '216172782113783784' })
 })
+
+for (const lost of [false, true]) {
+  test('Tab после ' + (lost ? 'повтора команды' : 'сохранения через Enter') + ' не активирует игровой режим под планом', async ({ page, request }) => {
+    const user = await profile(request)
+    const id = await user.create('Отпуск')
+    await user.target(id, 25000000)
+    await user.post('savings/plan', { goal_id: id, expected_sequence: '0', monthly_kopecks: 1000000, deadline: user.deadline })
+    await loginUI(page, user.login)
+    const game = page.getByRole('button', { name: 'Игровой режим', exact: true })
+    await expect(game).toHaveAttribute('aria-expanded', 'false')
+    await open(page)
+    await expect(monthly(page)).toHaveValue('10000')
+
+    async function saveWithEnter(amount: string) {
+      if (lost) {
+        await page.route(endpoint, async route => {
+          expect(route.request().method()).toBe('POST')
+          const response = await route.fetch()
+          expect(response.status()).toBe(200)
+          await route.abort('failed')
+        }, { times: 1 })
+      }
+      await monthly(page).fill(amount)
+      await page.keyboard.press('Enter')
+      if (lost) {
+        await expect(dialog(page).getByRole('alert')).toContainText('Результат неизвестен')
+        await dialog(page).getByRole('button', { name: 'Повторить команду', exact: true }).press('Enter')
+      }
+    }
+
+    await saveWithEnter('50000')
+    const result = dialog(page).getByRole('status').filter({ hasText: 'План сохранён.' })
+    const dismiss = dialog(page).getByRole('button', { name: 'Закрыть', exact: true })
+    await expect(result).toBeFocused()
+    await page.keyboard.press('Tab')
+    const onDismiss = await dismiss.evaluate(button => button === document.activeElement)
+    await page.keyboard.press('Enter')
+    await expect(game).toHaveAttribute('aria-expanded', 'false')
+    expect(onDismiss).toBe(true)
+    await expect(dialog(page)).toBeHidden()
+    await expect(launch(page)).toBeFocused()
+    expect(await user.plan(id)).toMatchObject({ sequence: '2', monthly_kopecks: '5000000' })
+
+    await page.keyboard.press('Enter')
+    await expect(monthly(page)).toHaveValue('50000')
+    await saveWithEnter('60000')
+    await expect(result).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(dismiss).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(result).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog(page)).toBeHidden()
+    await expect(launch(page)).toBeFocused()
+    expect(await user.plan(id)).toMatchObject({ sequence: '3', monthly_kopecks: '6000000' })
+    await expect(game).toHaveAttribute('aria-expanded', 'false')
+  })
+}

@@ -46,6 +46,7 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
   const lock = useRef(false)
   const content = useRef<HTMLDivElement>(null)
   const result = useRef<HTMLParagraphElement>(null)
+  const panel = () => content.current?.closest<HTMLElement>('[role="dialog"]')
   useDraftGuard(!!draft)
 
   const scope = queryKeys.session(session.sessionId)
@@ -68,7 +69,7 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
   const badDate = deadline && (!z.iso.date().safeParse(deadline).success || (plan && deadline < plan.created_date))
   const disabled = !draft || !plan || changed || badAmount || badDate || query.isFetching
   useLayoutEffect(() => {
-    if (document.activeElement === content.current) result.current?.focus()
+    if (document.activeElement === panel()) result.current?.focus()
   }, [saved, plan?.sequence])
 
   const refresh = () => client.invalidateQueries({ queryKey: scope })
@@ -87,8 +88,8 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
       goal_id: id, expected_sequence: draft.sequence, command_id: commandId(), monthly_kopecks: monthly, deadline,
     }
     lock.current = true
-    // Keep Escape inside the dialog when the submit button is disabled and unmounted.
-    content.current?.focus({ preventScroll: true })
+    // Modal traps both Tab directions from the panel even when all controls are disabled.
+    panel()?.focus({ preventScroll: true })
     setPending(true)
     setIssue('')
     try {
@@ -117,7 +118,7 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
   }
 
   return <Modal open title="План накоплений" onClose={pending ? undefined : dismiss}>
-    <div ref={content} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-4 text-sm text-stone-800 wrap-anywhere outline-none">
+    <div ref={content} className="grid min-w-0 grid-cols-1 gap-4 text-sm text-stone-800 wrap-anywhere">
       {goal && <div>
         <h3 className="text-lg font-bold text-teal-900">{goalLabel(goal, state.goals)}</h3>
         {plan && <p>Сейчас {formatKopecks(BigInt(plan.balance_kopecks))}
@@ -125,7 +126,7 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
       </div>}
       {!plan && (query.isFetching || progress.isFetching ? <p role="status">Обновляем план…</p> :
         <ErrorNotice>{!goal ? 'Цель недоступна.' : 'Не удалось сверить данные плана.'}
-          <Button variant="ghost" onClick={() => void refresh()}>Обновить данные</Button>
+          <Button variant="ghost" onClick={() => { panel()?.focus(); void refresh() }}>Обновить данные</Button>
         </ErrorNotice>)}
       {form && <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={event => { event.preventDefault(); void save() }}>
         <fieldset disabled={pending || !!retry} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -150,7 +151,7 @@ export function SavingsPlanDialog({ id, state, readFailed, close, editTarget }: 
         </div>
       </form>}
       {plan && !draft && <>
-        {saved !== '0' && <p ref={result} tabIndex={-1} role="status" className="rounded-lg font-medium text-teal-800 focus-visible:outline-teal-700">
+        {saved !== '0' && <p ref={result} tabIndex={0} role="status" className="rounded-lg font-medium text-teal-800 focus-visible:outline-teal-700">
           {saved === plan.sequence ? 'План сохранён.' : 'Показана более новая версия плана.'}
         </p>}
         <PlanEstimates plan={plan} editTarget={() => { close(); editTarget() }} />

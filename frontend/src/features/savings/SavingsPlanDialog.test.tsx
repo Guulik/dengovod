@@ -77,6 +77,14 @@ afterEach(() => {
 
 const mount = () => render(<QueryClientProvider client={client}><GoalsPanel /></QueryClientProvider>)
 const dialog = () => within(screen.getByRole('dialog', { name: 'План накоплений' }))
+// JSDOM doesn't move focus for Tab. Verify that the modal handles the boundary
+// itself and cancels the browser's default move to the page underneath.
+function tabBoundary(destination: HTMLElement | null, shiftKey = false) {
+  expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey })).toBe(false)
+  if (destination) expect(destination).toHaveFocus()
+  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+}
+
 const monthlyField = () => dialog().getByLabelText(/^Взнос в месяц/)
 const dateField = () => dialog().getByLabelText(/^Дата цели/)
 const enter = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } })
@@ -198,6 +206,7 @@ it('displays exact signed and above-safe results and rejects incomplete or impre
 it('keeps the draft and replays exactly once after a lost response without reverting a later edit', async () => {
   const confirm = vi.fn().mockReturnValue(false)
   vi.stubGlobal('confirm', confirm)
+  plan = { ...empty, ...target }
   const pending = deferred<Response>()
   post.mockReturnValueOnce(pending.promise)
   mount()
@@ -214,9 +223,17 @@ it('keeps the draft and replays exactly once after a lost response without rever
   expect(JSON.parse(post.mock.calls[0][0])).toMatchObject({ monthly_kopecks: 1, deadline: empty.created_date })
   await act(async () => pending.resolve(Response.json({}, { status: 503 })))
   expect(monthlyField()).toBeDisabled()
-  plan = { ...monthly, sequence: '2' }
-  click('Повторить команду')
-  await dialog().findByText('Показана более новая версия плана.')
+  const retry = dialog().getByRole('button', { name: 'Повторить команду' })
+  const close = dialog().getByRole('button', { name: 'Закрыть' })
+  tabBoundary(retry, true)
+  tabBoundary(close)
+  tabBoundary(retry, true)
+  plan = { ...monthly, ...target, sequence: '2' }
+  fireEvent.click(retry)
+  const result = await dialog().findByText('Показана более новая версия плана.')
+  expect(result).toHaveFocus()
+  tabBoundary(dialog().getByRole('button', { name: 'Закрыть' }))
+  tabBoundary(result, true)
   expect(post).toHaveBeenCalledTimes(2)
   expect(post.mock.calls[0][0]).toBe(post.mock.calls[1][0])
   expect(monthlyField()).toHaveValue('50000')
@@ -288,6 +305,7 @@ it('does not carry form data or a delayed receipt over to a different profile', 
 })
 
 it('keeps keyboard focus during the save and the following read, then Escape returns to the goal', async () => {
+  plan = { ...empty, ...target }
   const sent = deferred<Response>()
   const read = deferred<Response>()
   mount()
@@ -295,14 +313,19 @@ it('keeps keyboard focus during the save and the following read, then Escape ret
   post.mockReturnValueOnce(sent.promise)
   reads.mockReturnValueOnce(read.promise)
   enter(monthlyField(), '50000')
-  const button = dialog().getByRole('button', { name: 'Сохранить план' })
-  button.focus()
-  fireEvent.click(button)
+  monthlyField().focus()
+  fireEvent.submit(monthlyField().closest('form')!)
+  const panel = screen.getByRole('dialog')
+  tabBoundary(panel)
+  tabBoundary(panel, true)
   await act(async () => sent.resolve(receipt(post.mock.calls[0][0])))
   await dialog().findByText('Обновляем план…')
-  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
-  await act(async () => read.resolve(Response.json(monthly)))
-  expect(await dialog().findByText('План сохранён.')).toHaveFocus()
+  expect(panel).toHaveFocus()
+  await act(async () => read.resolve(Response.json({ ...monthly, ...target })))
+  const status = await dialog().findByText('План сохранён.')
+  expect(status).toHaveFocus()
+  tabBoundary(dialog().getByRole('button', { name: 'Закрыть' }))
+  tabBoundary(status, true)
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(opener).toHaveFocus()
@@ -325,4 +348,20 @@ it('uses the new day for the current estimate but retains the creation reference
   expect(dialog().getByText('Можно сделать 7 взносов')).toBeVisible()
   expect(dialog().getByText(/С сегодняшнего дня · 2 апреля 2026/)).toBeVisible()
   expect(screen.getByRole('dialog')).toHaveTextContent('150 000 ₽ в месяц')
+})
+
+it('contains forward and backward navigation after a rejected save', async () => {
+  post.mockResolvedValueOnce(Response.json({ error: { code: 'VALIDATION_ERROR', message: 'Rejected' } }, { status: 400 }))
+  mount()
+  await open()
+  enter(monthlyField(), '100')
+  click('Сохранить план')
+  await dialog().findByText('Проверьте сумму и дату цели.')
+  const close = await dialog().findByRole('button', { name: 'Закрыть' })
+  tabBoundary(close)
+  // JSDOM may order mixed button/input selectors by tag. Verify containment in either order.
+  tabBoundary(null, true)
+  expect(close).not.toHaveFocus()
+  tabBoundary(close)
+  expect(monthlyField()).toHaveValue('100')
 })
