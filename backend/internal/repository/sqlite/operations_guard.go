@@ -92,11 +92,27 @@ func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after doma
 			}
 		}
 	}
-	return checkProjectionChange(old, next, func(in forecast.Input) error {
+	project := func(in forecast.Input) error {
 		in.RangeFrom, in.RangeTo = today, today
 		_, err := forecast.CalculateContext(ctx, in)
 		return err
-	})
+	}
+	err := project(next)
+	if err == nil {
+		return nil
+	}
+	if err := compareProjectionError(old, err, project); err != nil {
+		return err
+	}
+	// An existing error later in the horizon can hide a new overflow
+	// tonight. Only this repair path needs a separate one-day projection.
+	if seen[today] {
+		return checkProjectionChange(old, next, func(in forecast.Input) error {
+			in.Settings.HorizonPolicy, in.Settings.HorizonCustomDate = domain.HorizonCustomDate, &today
+			return project(in)
+		})
+	}
+	return nil
 }
 
 // A goal-funded purchase can leave free funds in range but make total
@@ -117,7 +133,10 @@ func checkClosingCapitalChange(ctx context.Context, before, after forecast.Input
 // Recompute the original projection only on failure. An existing overflow
 // or occurrence cap can take more than one edit to repair.
 func checkProjectionChange(before, after forecast.Input, check func(forecast.Input) error) error {
-	err := check(after)
+	return compareProjectionError(before, check(after), check)
+}
+
+func compareProjectionError(before forecast.Input, err error, check func(forecast.Input) error) error {
 	var problem, prior *domain.DomainError
 	if !errors.As(err, &problem) || !(problem.Code == "CALCULATION_OVERFLOW" || problem.Code == "VALIDATION_ERROR" && problem.Field == "range") {
 		return err

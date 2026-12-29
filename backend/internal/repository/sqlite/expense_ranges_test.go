@@ -4,8 +4,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 )
 
 func TestExpenseRangeMigrationRollback(t *testing.T) {
@@ -115,5 +117,76 @@ func TestExpenseRangeReplacementBoundOnlyEdit(t *testing.T) {
 		}
 		previous = updated.Version
 		check()
+	}
+}
+
+func TestExpenseRangeEveningOverflowWithBrokenHorizon(t *testing.T) {
+	s, u := ledgerStore(t)
+	ctx := t.Context()
+	july := ledgerDate("2026-07-31")
+	today := july.AddDays(1)
+	now := july.Time().Add(12 * time.Hour)
+	clock := func() time.Time { return now }
+	s.now = clock
+	settings := operationSnapshot(t, s, u).Settings
+	settings.BaseDayCost, settings.UpdatedAt = domain.Rub(1), now
+	settings.HorizonPolicy = domain.HorizonEndOfMonth
+	if err := s.UpdateSettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	ledgerAnchor(t, s, u, 0, now)
+	execute := func(cmd domain.OperationCommand) domain.OperationKey {
+		t.Helper()
+		receipt, err := s.ExecuteOperation(ctx, u.ID, cmd, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := domain.ParseOperationKey(receipt.OperationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	expired := newOperation(domain.EventKindExpense, domain.MaxMoney)
+	expired.Plan.Date, expired.Plan.DateTo = july.AddDays(-2), new(july.AddDays(-1))
+	key := execute(expired)
+	future := newOperation(domain.EventKindExpense, domain.MaxMoney)
+	future.Plan.Date = today.AddDays(1)
+	later := execute(future)
+	now = now.AddDate(0, 0, 1)
+	input := forecast.FromSnapshot(operationSnapshot(t, s, u), now)
+	input.RangeFrom, input.RangeTo = today, today
+	_, err := forecast.CalculateContext(ctx, input)
+	requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
+	input.Settings.HorizonPolicy, input.Settings.HorizonCustomDate = domain.HorizonCustomDate, &today
+	start, err := forecast.CalculateContext(ctx, input)
+	if err != nil || start.Summary.CurrentBalance.Amount != -1 || start.Days[0].ExpectedBalance.Amount != -2 {
+		t.Fatalf("expected -1 now and -2 tonight, got %+v, %v", start, err)
+	}
+	before := operationRows(t, s)
+	edit := operationCmd(t, s, u, key, "edit")
+	edit.RangeAware = true
+	edit.Plan = expired.Plan
+	edit.Plan.DateTo = &today
+	_, err = s.ExecuteOperation(ctx, u.ID, edit, clock)
+	requireSavingsCode(t, err, "CALCULATION_OVERFLOW")
+	if !reflect.DeepEqual(before, operationRows(t, s)) {
+		t.Fatal("failed extension changed data or revision")
+	}
+
+	// Reaching the exact lower bound is valid even though tomorrow still overflows.
+	edit.Plan.Amount = domain.Rub(domain.MaxMoney - 2)
+	execute(edit)
+	execute(operationCmd(t, s, u, later, "delete"))
+	repair := operationCmd(t, s, u, key, "edit")
+	repair.RangeAware = true
+	repair.Plan = edit.Plan
+	repair.Plan.Amount = domain.Rub(1)
+	execute(repair)
+	input = forecast.FromSnapshot(operationSnapshot(t, s, u), now)
+	input.RangeFrom, input.RangeTo = today, today
+	fixed, err := forecast.CalculateContext(ctx, input)
+	if err != nil || fixed.Days[0].ExpectedBalance.Amount != -3 {
+		t.Fatalf("repair failed: %+v, %v", fixed, err)
 	}
 }
