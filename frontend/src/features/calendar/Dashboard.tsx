@@ -17,6 +17,7 @@ import { moscowDateTime } from '../../lib/occurrences'
 import { useUIStore } from '../../stores/uiStore'
 import { useSavings } from '../../api/savings'
 import { CushionCalculator } from '../cushion/CushionCalculator'
+import { ForecastHistory } from '../forecast-history/ForecastHistory'
 import { AnalyticsPanel } from '../analytics/AnalyticsPanel'
 import { useNavigation } from '../navigation/useNavigation'
 import { Navigation } from '../navigation/Navigation'
@@ -253,7 +254,7 @@ function Summary({
   onEditBalance: () => void
 }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div id="forecast-summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard
         label="Деньги на жизнь"
         value={formatMoney(forecast.money_for_life)}
@@ -362,6 +363,7 @@ export function Dashboard() {
           <GoalsPanel financialDate={currentDate} />
         </div>
         <div id="planning" tabIndex={-1} className="budget-anchor" aria-label="Прогноз" role="group">
+          <ForecastHistory forecast={currentBalance && !forecast.isFetching ? currentForecast : undefined} />
           <PlanningPanel planning={planning} />
         </div>
         <div id="analytics" tabIndex={-1} className="budget-anchor" aria-label="Отчёты" role="group">
