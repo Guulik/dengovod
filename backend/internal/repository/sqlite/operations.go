@@ -45,6 +45,16 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 		return empty, err
 	}
 	defer tx.Rollback()
+	// A restored file may still contain a receipt from the previous dataset.
+	if cmd.ExpectedDatasetID != uuid.Nil {
+		var current string
+		if err := tx.QueryRowContext(ctx, "SELECT dataset_id FROM dataset_identity WHERE singleton=1").Scan(&current); err != nil {
+			return empty, err
+		}
+		if current != cmd.ExpectedDatasetID.String() {
+			return empty, operationConflict("DATASET_CHANGED", "dataset changed since command was prepared")
+		}
+	}
 	var saved, receipt string
 	err = tx.QueryRowContext(ctx, `SELECT canonical_request,receipt_json FROM operation_commands WHERE user_id=? AND command_id=?`, owner, cmd.CommandID).Scan(&saved, &receipt)
 	if err == nil {

@@ -45,6 +45,7 @@ type SavingsRepository interface {
 }
 
 type Store interface {
+	DatasetID(context.Context) (uuid.UUID, error)
 	CushionSnapshot(context.Context, uuid.UUID, uuid.UUID, func() time.Time) (domain.FinancialSnapshot, time.Time, error)
 	ProgressRepository
 	GoalPlanRepository

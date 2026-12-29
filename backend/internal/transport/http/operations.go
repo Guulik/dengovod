@@ -62,11 +62,22 @@ func parseOperation(action string, data []byte) (domain.OperationCommand, error)
 	var restore []string
 	optional := map[string]any{"plan": &plan, "fact": &fact, "funding_aware": &cmd.FundingAware,
 		"restore_archived_goal_ids": &restore}
+	var dataset *string
+	if action == "create" {
+		optional["expected_dataset_id"] = &dataset
+	}
 	if action == "edit" {
 		optional["range_aware"] = &cmd.RangeAware
 	}
 	if err := operationObject(data, required, optional); err != nil {
 		return cmd, err
+	}
+	if dataset != nil {
+		id, err := requestUUID("expected_dataset_id", *dataset)
+		if err != nil {
+			return cmd, err
+		}
+		cmd.ExpectedDatasetID = id
 	}
 	if restore != nil && !cmd.FundingAware {
 		return cmd, domain.Validation("restore_archived_goal_ids", "requires funding_aware")

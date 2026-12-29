@@ -63,6 +63,7 @@ func NewRouter(app *service.App) http.Handler {
 		r.Post("/auth/login", h.login)
 		r.Group(func(r chi.Router) {
 			r.Use(noStore, h.auth)
+			r.Get("/sync/identity", h.syncIdentity)
 			r.Get("/play", h.getPlay)
 			r.Post("/play", h.postPlay)
 			r.Post("/calculators/cushion", calculateCushion)

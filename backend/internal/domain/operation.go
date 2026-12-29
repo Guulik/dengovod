@@ -66,6 +66,7 @@ type OperationException struct {
 }
 
 type OperationCommand struct {
+	ExpectedDatasetID      uuid.UUID `json:",omitzero"`
 	CommandID              uuid.UUID
 	Action                 string
 	Key                    OperationKey
