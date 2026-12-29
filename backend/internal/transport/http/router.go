@@ -362,10 +362,23 @@ func summaryResponse(value domain.ForecastSummary) map[string]any {
 		"required_remaining": money(value.RequiredRemaining.Amount), "day_cost_remaining": money(value.DayCostRemaining.Amount),
 		"optional_remaining": money(value.OptionalRemaining.Amount), "days_until_horizon": value.DaysUntilHorizon}
 }
-func operationDayResponse(day domain.DayProjection, version string) map[string]any {
-	events := make([]any, 0, len(day.Events))
-	for _, event := range day.Events {
+func addPlanBounds(entry map[string]any, event domain.EventOccurrence) {
+	if event.DateTo != nil {
+		entry["date_to"] = event.DateTo.String()
+	}
+	if event.AmountMin != nil {
+		entry["amount_min"] = money(event.AmountMin.Amount)
+	}
+	if event.PlannedAmount != nil {
+		entry["planned_amount"] = money(event.PlannedAmount.Amount)
+	}
+}
+
+func operationEntries(items []domain.EventOccurrence, version string) []any {
+	events := make([]any, 0, len(items))
+	for _, event := range items {
 		entry := occurrenceResponse(event)
+		addPlanBounds(entry, event)
 		entry["operation_id"] = event.OperationKey().String()
 		entry["planned_goal_id"] = nullableID(event.PlannedGoalID)
 		entry["funded_goal_id"] = nullableID(event.FundingGoalID)
@@ -374,7 +387,19 @@ func operationDayResponse(day domain.DayProjection, version string) map[string]a
 		entry["version"] = version
 		events = append(events, entry)
 	}
-	return map[string]any{"date": day.Date.String(), "day_cost": money(day.DayCost.Amount), "events": events}
+	return events
+}
+
+func operationDayResponse(day domain.DayProjection, version string) map[string]any {
+	return map[string]any{"date": day.Date.String(), "day_cost": money(day.DayCost.Amount), "events": operationEntries(day.Events, version)}
+}
+
+func calendarWindow(value forecast.Output, version string, days []any, summary any) map[string]any {
+	result := map[string]any{"days": days, "summary": summary, "version": version}
+	if len(value.OngoingRanges) != 0 {
+		result["ongoing_ranges"] = operationEntries(value.OngoingRanges, version)
+	}
+	return result
 }
 
 func operationDaysResponse(value forecast.Output) map[string]any {
@@ -383,7 +408,7 @@ func operationDaysResponse(value forecast.Output) map[string]any {
 	for _, day := range value.Days {
 		days = append(days, operationDayResponse(day, version))
 	}
-	return map[string]any{"days": days, "summary": nil, "version": version}
+	return calendarWindow(value, version, days, nil)
 }
 
 func calendarResponse(value forecast.Output) map[string]any {
@@ -402,7 +427,7 @@ func calendarResponse(value forecast.Output) map[string]any {
 	if value.Summary != nil {
 		summary = summaryResponse(*value.Summary)
 	}
-	return map[string]any{"days": days, "summary": summary, "version": version}
+	return calendarWindow(value, version, days, summary)
 }
 
 func nullableMoney(value *domain.Money) any {

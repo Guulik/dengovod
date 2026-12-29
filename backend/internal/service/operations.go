@@ -59,6 +59,9 @@ func validateOperation(cmd domain.OperationCommand) error {
 		if cmd.Action == "edit" && cmd.Fact != nil {
 			return domain.Validation("fact", "is not allowed when editing a plan")
 		}
+		if cmd.Fact != nil && (cmd.Plan.DateTo != nil || cmd.Plan.AmountMin != nil || cmd.Fact.Amount != nil) {
+			return domain.Validation("plan", "create with fact requires one exact date and price")
+		}
 		if cmd.Plan.GoalID != uuid.Nil && (!cmd.FundingAware || cmd.Plan.Kind != domain.EventKindExpense) {
 			return domain.Validation("plan", "only expenses may use a goal")
 		}
@@ -85,7 +88,7 @@ func validateOperationPlan(plan domain.OperationPlan) error {
 		return domain.Validation("currency", "must be RUB")
 	}
 	return domain.ValidateEvent(domain.FinancialEvent{
-		Kind: plan.Kind, Necessity: plan.Necessity, Amount: plan.Amount,
+		Kind: plan.Kind, Necessity: plan.Necessity, Amount: plan.Amount, DateTo: plan.DateTo, AmountMin: plan.AmountMin,
 		Recurrence: domain.RecurrenceRule{Type: domain.RecurrenceNone, StartDate: plan.Date},
 	})
 }

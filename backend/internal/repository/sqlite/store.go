@@ -258,15 +258,43 @@ func (s *Store) CreateEvent(ctx context.Context, value domain.FinancialEvent) er
 	return createEvent(ctx, s.db, value)
 }
 
+type eventReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 type eventWriter interface {
+	eventReader
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// Migration preflights and compatibility fixtures read pre-010 databases.
+func schemaVersion(ctx context.Context, db eventReader) (int, error) {
+	var version int
+	err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&version)
+	return version, err
+}
+
+func rangeArgs(event domain.FinancialEvent) (end, minimum any) {
+	if event.DateTo != nil {
+		end = event.DateTo.String()
+	}
+	if event.AmountMin != nil {
+		minimum = event.AmountMin.Amount
+	}
+	return end, minimum
 }
 
 func createEvent(ctx context.Context, db eventWriter, value domain.FinancialEvent) error {
 	args := []any{value.ID, value.UserID}
 	args = append(args, eventArgs(value)...)
 	args = append(args, value.CreatedAt.UTC())
-	_, err := db.ExecContext(ctx, `INSERT INTO financial_events(id,user_id,kind,necessity,amount,category_id,comment,recurrence_type,start_date,day_of_month,interval_days,until_date,updated_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...)
+	columns, values := "", ""
+	if value.DateTo != nil || value.AmountMin != nil {
+		end, minimum := rangeArgs(value)
+		columns, values = ",date_to,amount_min", ",?,?"
+		args = append(args, end, minimum)
+	}
+	_, err := db.ExecContext(ctx, `INSERT INTO financial_events(id,user_id,kind,necessity,amount,category_id,comment,recurrence_type,start_date,day_of_month,interval_days,until_date,updated_at,created_at`+columns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?`+values+`)`, args...)
 	return err
 }
 
@@ -278,9 +306,19 @@ func (s *Store) UpdateEvent(ctx context.Context, value domain.FinancialEvent) er
 }
 
 func updateEvent(ctx context.Context, db eventWriter, value domain.FinancialEvent) error {
+	version, err := schemaVersion(ctx, db)
+	if err != nil {
+		return err
+	}
 	args := eventArgs(value)
+	bounds := ""
+	if version >= 10 || value.DateTo != nil || value.AmountMin != nil {
+		end, minimum := rangeArgs(value)
+		bounds = ",date_to=?,amount_min=?"
+		args = append(args, end, minimum)
+	}
 	args = append(args, value.ID, value.UserID)
-	result, err := db.ExecContext(ctx, `UPDATE financial_events SET kind=?,necessity=?,amount=?,category_id=?,comment=?,recurrence_type=?,start_date=?,day_of_month=?,interval_days=?,until_date=?,updated_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL`, args...)
+	result, err := db.ExecContext(ctx, `UPDATE financial_events SET kind=?,necessity=?,amount=?,category_id=?,comment=?,recurrence_type=?,start_date=?,day_of_month=?,interval_days=?,until_date=?,updated_at=?`+bounds+` WHERE id=? AND user_id=? AND deleted_at IS NULL`, args...)
 	return affected(result, err)
 }
 
@@ -295,10 +333,11 @@ func scanEvent(row scanner) (domain.FinancialEvent, error) {
 	var value domain.FinancialEvent
 	var category sql.NullString
 	var day, interval sql.NullInt64
-	var until sql.NullString
+	var until, end sql.NullString
+	var minimum sql.NullInt64
 	var start string
 	err := row.Scan(&value.ID, &value.UserID, &value.Kind, &value.Necessity, &value.Amount.Amount, &category,
-		&value.Comment, &value.Recurrence.Type, &start, &day, &interval, &until, &value.CreatedAt, &value.UpdatedAt)
+		&value.Comment, &value.Recurrence.Type, &start, &day, &interval, &until, &value.CreatedAt, &value.UpdatedAt, &end, &minimum)
 	if err != nil {
 		return value, normalize(err)
 	}
@@ -329,17 +368,44 @@ func scanEvent(row scanner) (domain.FinancialEvent, error) {
 		}
 		value.Recurrence.Until = &date
 	}
+	if end.Valid {
+		date, err := domain.ParseDate(end.String)
+		if err != nil {
+			return value, err
+		}
+		value.DateTo = &date
+	}
+	if minimum.Valid {
+		value.AmountMin = new(domain.Rub(minimum.Int64))
+	}
+	if end.Valid || minimum.Valid {
+		return value, domain.ValidateEvent(value)
+	}
 	return value, nil
 }
 
-const eventSelect = `SELECT id,user_id,kind,necessity,amount,category_id,comment,recurrence_type,start_date,day_of_month,interval_days,until_date,created_at,updated_at FROM financial_events`
+func eventSelect(version int) string {
+	bounds := "NULL,NULL"
+	if version >= 10 {
+		bounds = "date_to,amount_min"
+	}
+	return `SELECT id,user_id,kind,necessity,amount,category_id,comment,recurrence_type,start_date,day_of_month,interval_days,until_date,created_at,updated_at,` + bounds + ` FROM financial_events`
+}
 
 func (s *Store) GetEvent(ctx context.Context, userID, id uuid.UUID) (domain.FinancialEvent, error) {
-	return scanEvent(s.db.QueryRowContext(ctx, eventSelect+` WHERE id=? AND user_id=? AND deleted_at IS NULL`, id, userID))
+	version, err := schemaVersion(ctx, s.db)
+	if err != nil {
+		return domain.FinancialEvent{}, err
+	}
+	return scanEvent(s.db.QueryRowContext(ctx, eventSelect(version)+` WHERE id=? AND user_id=? AND deleted_at IS NULL`, id, userID))
 }
 
 func (s *Store) ListEvents(ctx context.Context, userID uuid.UUID) ([]domain.FinancialEvent, error) {
-	rows, err := s.db.QueryContext(ctx, eventSelect+` WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at,id`, userID)
+	version, err := schemaVersion(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, eventSelect(version)+` WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at,id`, userID)
 	if err != nil {
 		return nil, err
 	}

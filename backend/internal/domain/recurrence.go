@@ -63,5 +63,6 @@ func OccursOn(rule RecurrenceRule, date CalendarDate) bool {
 
 func PlannedOccurrence(event FinancialEvent, date CalendarDate) EventOccurrence {
 	return EventOccurrence{EventID: event.ID, Date: date, Kind: event.Kind, Necessity: event.Necessity,
-		Amount: event.Amount, CategoryID: event.CategoryID, Comment: event.Comment, Status: OccurrencePlanned}
+		Amount: event.Amount, DateTo: event.DateTo, AmountMin: event.AmountMin,
+		CategoryID: event.CategoryID, Comment: event.Comment, Status: OccurrencePlanned}
 }

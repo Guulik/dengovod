@@ -23,7 +23,11 @@ func OperationDays(ctx context.Context, input Input) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
-	out := Output{Revision: input.Revision}
+	ongoing, err := ongoingRanges(ctx, input, index, states, input.RangeFrom)
+	if err != nil {
+		return Output{}, err
+	}
+	out := Output{Revision: input.Revision, OngoingRanges: ongoing}
 	for d := input.RangeFrom; !d.After(input.RangeTo); d = d.AddDays(1) {
 		if err := ctx.Err(); err != nil {
 			return Output{}, err
@@ -52,6 +56,32 @@ func indexOperations(input Input) (domain.OperationIndex, map[domain.OperationKe
 		states[o.OperationKey()] = o.Status
 	}
 	return domain.NewOperationIndex(input.Events, input.OperationExceptions, maps.Keys(states)), states
+}
+
+// ongoingRanges finds open expenses that started before the boundary and
+// still cover it. Only standalone events (including replacements) can have
+// an end date. Looking up the original key avoids expanding earlier days.
+func ongoingRanges(ctx context.Context, input Input, index domain.OperationIndex, states map[domain.OperationKey]domain.OccurrenceStatus, boundary domain.CalendarDate) ([]domain.EventOccurrence, error) {
+	var ranges []domain.EventOccurrence
+	for i := range input.Events {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		event := &input.Events[i]
+		if event.DateTo == nil || event.DateTo.Before(boundary) || !event.Recurrence.StartDate.Before(boundary) {
+			continue
+		}
+		o, active := index.ScheduledPlan(*event, event.Recurrence.StartDate)
+		if !active || states[o.OperationKey()] != "" {
+			continue
+		}
+		if len(ranges) == maxExpandedOccurrences {
+			return nil, expansionLimitError()
+		}
+		o.PlannedGoalID = input.PlanGoalIDs[o.OperationKey()]
+		ranges = append(ranges, o)
+	}
+	return ranges, nil
 }
 
 type dateWindow struct {

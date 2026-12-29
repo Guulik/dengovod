@@ -150,6 +150,8 @@ type FinancialEvent struct {
 	Recurrence RecurrenceRule
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	DateTo     *CalendarDate `json:",omitempty"`
+	AmountMin  *Money        `json:",omitempty"`
 }
 type DayCostOverride struct {
 	ID          uuid.UUID
@@ -178,8 +180,11 @@ type EventOccurrence struct {
 	PlannedGoalID         uuid.UUID `json:"-"` // Original plan source, independent of actual funding.
 	FundingGoalID         uuid.UUID `json:"-"` // Actual expense source only. uuid.Nil means free funds.
 	SeriesDeleted         bool
-	LegacyFact            bool `json:"-"`
-	PlanMissing           bool `json:"-"` // Calendar projection only.
+	LegacyFact            bool          `json:"-"`
+	PlanMissing           bool          `json:"-"` // Calendar projection only.
+	DateTo                *CalendarDate `json:",omitempty"`
+	AmountMin             *Money        `json:",omitempty"`
+	PlannedAmount         *Money        `json:",omitempty"`
 }
 type OccurrenceStatus string
 
@@ -282,6 +287,22 @@ func ValidateEvent(e FinancialEvent) error {
 	}
 	if e.Necessity != NecessityRequired && e.Necessity != NecessityOptional {
 		return Validation("necessity", "is invalid")
+	}
+	if e.DateTo != nil || e.AmountMin != nil {
+		if e.Kind != EventKindExpense || e.Recurrence.Type != RecurrenceNone {
+			return Validation("plan", "ranges require a single planned expense")
+		}
+		if e.Amount.Currency != "RUB" {
+			return Validation("amount", "expected RUB")
+		}
+		if end := e.DateTo; end != nil {
+			if _, err := ParseDate(end.String()); err != nil || !end.After(e.Recurrence.StartDate) {
+				return Validation("date_to", "expected a valid date after the start date")
+			}
+		}
+		if min := e.AmountMin; min != nil && (min.Currency != "RUB" || min.Amount < 1 || min.Amount >= e.Amount.Amount) {
+			return Validation("amount_min", "expected a positive RUB amount below the planned maximum")
+		}
 	}
 	switch e.Recurrence.Type {
 	case RecurrenceNone:

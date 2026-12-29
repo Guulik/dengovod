@@ -15,11 +15,17 @@ import (
 func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after domain.FinancialSnapshot, cmd domain.OperationCommand, current domain.EventOccurrence, now time.Time) error {
 	today := domain.DateFromTime(now)
 	var dates []domain.CalendarDate
+	addPlan := func(start domain.CalendarDate, end *domain.CalendarDate) {
+		dates = append(dates, start)
+		if end != nil && start.Before(today) && !end.Before(today) {
+			dates = append(dates, today)
+		}
+	}
 	if current.Status != "" && !current.PlanMissing {
-		dates = append(dates, current.PlanDate())
+		addPlan(current.PlanDate(), current.DateTo)
 	}
 	if cmd.Plan != nil {
-		dates = append(dates, cmd.Plan.Date)
+		addPlan(cmd.Plan.Date, cmd.Plan.DateTo)
 	}
 	at := current.EffectiveAt
 	if cmd.Fact != nil {
@@ -49,6 +55,11 @@ func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after doma
 		changed, err := forecast.ValidateDayTotalsChange(prior.Days[0], updated.Days[0])
 		if err != nil {
 			return err
+		}
+		if date == today && (len(prior.OngoingRanges) > 0 || len(updated.OngoingRanges) > 0) {
+			if err := forecast.ValidateCurrentPlanTotalsChange(prior, updated); err != nil {
+				return err
+			}
 		}
 		reserveChanged = reserveChanged || changed
 	}
