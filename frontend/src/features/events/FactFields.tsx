@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { Button, Field, Input } from '../../components/ui'
+import { firstCalendarDate } from './calendarTime'
 import { moscowDateTime } from '../../lib/occurrences'
 
 // Empty string represents the explicit "now" mode used by effectiveTimeToApi.
@@ -36,7 +37,7 @@ export function FactFields({ effectiveTime, onTimeChange, expense, countsTowardB
       <Field label="Фактические дата и время (Москва)" hint={now
         ? 'Без времени — исполнить сейчас, в момент нажатия.'
         : 'Дата исполнения определит день в календаре и месяц в аналитике.'}>
-        <Input className="min-w-0 px-2" type="datetime-local" min="0001-01-01T00:00" max={moscowDateTime()}
+        <Input className="min-w-0 px-2" type="datetime-local" min={firstCalendarDate + 'T00:00'} max={moscowDateTime()}
           step="1" value={effectiveTime ?? ''} onChange={event => onTimeChange(event.target.value || null)} />
       </Field>
       {expense && (

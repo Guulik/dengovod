@@ -183,3 +183,23 @@ it('pays a fixed December plan now and shows both the plan date and its January 
   expect(screen.getByText(/После сверки/)).toHaveTextContent('Расход уменьшит свободные деньги')
   expect((await submit('Подтвердить факт')).fact.effective_at).toBe(january + 'T11:00:00.000Z')
 })
+
+it.each(['Сохранить', 'Подтвердить факт'])('blocks a year the calendar would redirect into the 1900s before %s', async name => {
+  if (name === 'Сохранить') create()
+  else {
+    render(<QueryClientProvider client={client}><OccurrenceCard occurrence={expense} /></QueryClientProvider>)
+    fireEvent.click(button('Подтвердить исполнение'))
+  }
+  expect(time()).toHaveAttribute('min', '0100-01-01T00:00')
+  for (const value of ['0001-12-15T12:00', '0099-12-31T23:59']) {
+    enterTime(value)
+    fireEvent.click(button(name))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Календарь поддерживает даты с 0100 года')
+    expect(alert.parentElement).toHaveFocus()
+    expect(time()).toHaveValue(value)
+    expect(requests).toHaveLength(0)
+  }
+  enterTime('0100-01-01T00:00')
+  expect((await submit(name)).fact.effective_at).toBe('0099-12-31T21:00:00.000Z')
+})

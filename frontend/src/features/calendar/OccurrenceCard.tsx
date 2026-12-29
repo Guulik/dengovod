@@ -12,7 +12,8 @@ import { Button, ErrorNotice, Field, Input } from '../../components/ui'
 import { formatDate, moscowDate, today } from '../../lib/dates'
 import { formatMoney, parseRubles } from '../../lib/money'
 import { isOverdue, planDates, planPrice } from '../../lib/planRange'
-import { defaultEffectiveTime, effectiveTimeToApi, moscowDateTime } from '../../lib/occurrences'
+import { defaultEffectiveTime, moscowDateTime } from '../../lib/occurrences'
+import { calendarEffectiveTime } from '../events/calendarTime'
 import { useUIStore } from '../../stores/uiStore'
 import { FactFields } from '../events/FactFields'
 import { selectOperationDay, target, useOperationCommand } from '../events/useOperationCommand'
@@ -153,7 +154,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
     }
     try {
       void change({ action: 'confirm', ...target(item), fact: {
-        effective_at: effectiveTimeToApi(effectiveTime),
+        effective_at: calendarEffectiveTime(effectiveTime),
         ...(item.amount_min && { amount: { amount: actual, currency: 'RUB' } }),
         goal_id: expense ? goalId : null,
         counts_toward_day_budget: expense && !goalId && budget,

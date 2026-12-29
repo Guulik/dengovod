@@ -1,0 +1,140 @@
+import { useId, useState } from 'react'
+import { currentSession } from '../../api/session'
+import { Button, Field, Input, Select } from '../../components/ui'
+import { formatKopecks } from '../../lib/money'
+import { useBudgetStatus } from '../../pwa/budgetIdentity'
+import { useAuthStore } from '../../stores/authStore'
+import { accessTemplates, checkScope, type Change } from './storage'
+import { availableCategory, emptyPurchase, purchaseFields, templateValues, type Categories, type Draft, type PurchaseFields } from './templates'
+
+type Props = {
+  draft: Draft
+  categories: Categories
+  onApply: (values: PurchaseFields) => void
+}
+
+export function PurchaseTemplates(props: Props) {
+  const session = useAuthStore(s => s.sessionId)
+  const owner = useAuthStore(s => s.token && s.user?.id)
+  const dataset = useAuthStore(s => s.dataset)
+  const identityError = useBudgetStatus(s => s.identityError)
+  if (!owner || props.draft.kind !== 'EXPENSE') return null
+  if (identityError || typeof indexedDB === 'undefined') return <Unavailable />
+  return <Panel key={`${session}:${owner}:${dataset}`} {...props} />
+}
+
+function Unavailable() {
+  return <p className="text-sm text-stone-600">Шаблоны недоступны. Расход можно ввести вручную.</p>
+}
+
+function Panel({ draft, categories, onApply }: Props) {
+  const id = useId()
+  const [session] = useState(currentSession)
+  const [list, setList] = useState<Awaited<ReturnType<typeof accessTemplates>>>()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [selected, setSelected] = useState('')
+  const [name, setName] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [notice, setNotice] = useState('')
+  const item = list?.items.find(t => t.id === selected)
+  const values = templateValues(draft, categories)
+  const empty = emptyPurchase(draft)
+  const missing = item && !availableCategory(item.categoryId, categories)
+  const label = name.trim()
+
+  function choose(id: string) {
+    setSelected(id)
+    setName(list?.items.find(t => t.id === id)?.name ?? '')
+    setDeleting(false)
+    setNotice('')
+  }
+
+  function unavailable() {
+    setList(undefined)
+    setFailed(true)
+    choose('')
+  }
+
+  async function refresh(change?: Change) {
+    if (busy) return
+    setBusy(true)
+    setFailed(false)
+    try {
+      const next = await accessTemplates(session, change && list ? { scope: list.scope, change } : undefined)
+      checkScope(session, next.scope)
+      setList(next)
+      choose('')
+      if (change && change.action !== 'delete') {
+        setSelected(change.value.id)
+        setName(change.value.name)
+        setNotice('Шаблон сохранён на этом устройстве. Операция не записана.')
+      } else if (change) setNotice('Шаблон удалён.')
+    } catch { unavailable() }
+    finally { setBusy(false) }
+  }
+
+  function save(rename: boolean) {
+    const fields = rename ? item : values
+    if (!fields || !label) return
+    const value = { ...fields, name: label, id: item?.id ?? crypto.randomUUID(), revision: crypto.randomUUID() }
+    void refresh(item ? { action: 'update', previous: item, value } : { action: 'create', value })
+  }
+
+  function apply() {
+    if (!list || !item || !empty || missing) return
+    try { checkScope(session, list.scope) } catch { unavailable(); return }
+    onApply(purchaseFields(item))
+    setNotice('Проверьте покупку. Изменения в форме не меняют шаблон.')
+  }
+
+  return (
+    <div className="grid min-w-0 gap-2 rounded-xl bg-stone-100 p-3 text-sm wrap-anywhere">
+      <Button type="button" variant="secondary" disabled={busy} aria-controls={id} aria-expanded={!!list}
+        onClick={() => { if (list) { setList(undefined); choose('') } else void refresh() }}>
+        Шаблоны покупок
+      </Button>
+      {failed && <Unavailable />}
+      {busy && <p role="status">Загружаем шаблоны…</p>}
+      <div id={id} hidden={!list}>
+        {list && <fieldset disabled={busy} className="grid min-w-0 gap-3">
+          <p>Только в этом браузере. Шаблон не создаёт операцию.</p>
+          {list.items.length > 0 && <Field label="Выберите шаблон">
+            <Select value={selected} onChange={e => choose(e.target.value)}>
+              <option value="">Новый шаблон</option>
+              {list.items.map(t => <option key={t.id} value={t.id}>{t.name} · {formatKopecks(BigInt(t.amount))}</option>)}
+            </Select>
+          </Field>}
+          {item && <>
+            <p>{item.comment || 'Без комментария'} · {item.necessity === 'REQUIRED' ? 'Обязательный' : 'Необязательный'} · {item.categoryId
+              ? categories.find(c => c.id === item.categoryId)?.name ?? 'Категория недоступна'
+              : 'Без категории'}</p>
+            {missing && <p role="alert">Проверьте категорию и обновите шаблон вручную.</p>}
+            <Button type="button" disabled={!empty || missing} onClick={apply}>Подставить в расход</Button>
+            {!empty && <p>Подстановка доступна в пустой форме расхода без диапазонов.</p>}
+          </>}
+          <Field label="Название шаблона">
+            <Input value={name} autoComplete="off" maxLength={80} onChange={e => { setName(e.target.value); setNotice('') }}
+              onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} />
+          </Field>
+          {!values && <p>Для сохранения укажите точную сумму и проверьте категорию. Диапазоны не сохраняются.</p>}
+          {!deleting && <>
+            <Button type="button" variant="secondary" disabled={!values || !label} onClick={() => save(false)}>
+              {item ? 'Обновить шаблон из формы' : 'Сохранить шаблон'}
+            </Button>
+            {item && <>
+              {label !== item.name && <Button type="button" variant="secondary" disabled={!label} onClick={() => save(true)}>Переименовать шаблон</Button>}
+              <Button type="button" variant="danger" onClick={() => setDeleting(true)}>Удалить шаблон</Button>
+            </>}
+          </>}
+          {deleting && item && <>
+            <p>Удалить шаблон «{item.name}» с этого устройства?</p>
+            <Button type="button" variant="danger" onClick={() => void refresh({ action: 'delete', previous: item })}>Да, удалить шаблон</Button>
+            <Button type="button" variant="secondary" onClick={() => setDeleting(false)}>Оставить шаблон</Button>
+          </>}
+          {notice && <p role="status">{notice}</p>}
+        </fieldset>}
+      </div>
+    </div>
+  )
+}

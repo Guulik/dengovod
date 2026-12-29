@@ -8,7 +8,7 @@ import type { balanceSchema, Occurrence } from '../../api/schemas'
 import { snapshotTime } from '../../api/snapshots'
 import { moscowDateTime } from '../../lib/dates'
 import { formatKopecks } from '../../lib/money'
-import { effectiveTimeToApi } from '../../lib/occurrences'
+import { calendarEffectiveTime } from './calendarTime'
 import { usePwaState } from '../../pwa/state'
 import { goalLabel } from '../savings/goalNames'
 import { PurchaseSummary } from './Funding'
@@ -82,7 +82,7 @@ export function FactConsequences({ kind, amount, effectiveTime, goalId, countsTo
   if (effectiveTime === null) return null
   let fact: ReturnType<typeof instant>
   try {
-    fact = instant(effectiveTimeToApi(effectiveTime))
+    fact = instant(calendarEffectiveTime(effectiveTime))
   } catch {
     return null
   }

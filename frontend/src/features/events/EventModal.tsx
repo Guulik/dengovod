@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { usePwaState } from '../../pwa/state'
+import { PurchaseTemplates } from '../purchase-templates/PurchaseTemplates'
 import { CheckPrevious } from './CheckPrevious'
 import { useAuthStore } from '../../stores/authStore'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -23,19 +24,18 @@ import { isOverdue } from '../../lib/planRange'
 import { useUIStore } from '../../stores/uiStore'
 import { isSalaryCategory } from '../../lib/salary'
 import { SalaryCalculator } from './SalaryCalculator'
-import { defaultEffectiveTime, effectiveTimeToApi } from '../../lib/occurrences'
+import { defaultEffectiveTime } from '../../lib/occurrences'
+import { calendarEffectiveTime, calendarYearError, firstCalendarDate } from './calendarTime'
 import { FactFields } from './FactFields'
 
 function allowsRanges(data: { kind: OperationPlan['kind']; asFact: boolean }) {
   return data.kind === 'EXPENSE' && !data.asFact
 }
 
-// FullCalendar resolves years 0001–0099 as 1901–1999 when navigating to a saved plan.
-const firstCalendarDate = '0100-01-01'
 function calendarDate(message: string) {
   return z.iso.date(message)
     .refine(value => !value.startsWith('0000'), message)
-    .refine(value => value >= firstCalendarDate, 'Проверьте год. Календарь поддерживает даты с 0100 года.')
+    .refine(value => value >= firstCalendarDate, calendarYearError)
 }
 const validDate = calendarDate('Выберите корректную дату')
 const validEndDate = calendarDate('Выберите дату окончания периода')
@@ -212,7 +212,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
     if (existing) return save({ action: 'edit', ...target(existing), plan })
     try {
       const fact = purchase && effectiveTime !== null ? {
-        effective_at: effectiveTimeToApi(effectiveTime, submittedAt),
+        effective_at: calendarEffectiveTime(effectiveTime, submittedAt),
         goal_id: plan.goal_id,
         counts_toward_day_budget: data.kind === 'EXPENSE' && !plan.goal_id && budget,
       } : undefined
@@ -240,6 +240,15 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
               </label>
             ))}
           </div>
+          {!existing && kind === 'EXPENSE' && (
+            <PurchaseTemplates draft={data} categories={categories} onApply={values => {
+              const options = { shouldDirty: true, shouldValidate: true }
+              setValue('amount', values.amount, options)
+              setValue('categoryId', values.categoryId, options)
+              setValue('necessity', values.necessity, options)
+              setValue('comment', values.comment, options)
+            }} />
+          )}
           {kind === 'EXPENSE' && (
             <Field label="Важность">
               <Select {...register('necessity')}>
