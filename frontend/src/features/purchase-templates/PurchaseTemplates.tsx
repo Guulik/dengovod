@@ -19,7 +19,7 @@ export function PurchaseTemplates(props: Props) {
   const dataset = useAuthStore(s => s.dataset)
   const identityError = useBudgetStatus(s => s.identityError)
   if (!owner || props.draft.kind !== 'EXPENSE') return null
-  if (identityError || typeof indexedDB === 'undefined') return <Unavailable />
+  if (!dataset || identityError || typeof indexedDB === 'undefined') return <Unavailable />
   return <Panel key={`${session}:${owner}:${dataset}`} {...props} />
 }
 
@@ -90,8 +90,8 @@ function Panel({ draft, categories, onApply }: Props) {
 
   return (
     <div className="grid min-w-0 gap-2 rounded-xl bg-stone-100 p-3 text-sm wrap-anywhere">
-      <Button type="button" variant="secondary" disabled={busy} aria-controls={id} aria-expanded={!!list}
-        onClick={() => { if (list) { setList(undefined); choose('') } else void refresh() }}>
+      <Button type="button" variant="secondary" aria-disabled={busy} aria-controls={id} aria-expanded={!!list}
+        onClick={() => { if (busy) return; if (list) { setList(undefined); choose('') } else void refresh() }}>
         Шаблоны покупок
       </Button>
       {failed && <Unavailable />}

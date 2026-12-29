@@ -45,7 +45,7 @@ export function readHistory(key: string): History | null {
   return raw === null ? null : history.parse(JSON.parse(raw))
 }
 
-type Action = 'enable' | 'record' | 'disable' | 'erase'
+export type Action = 'enable' | 'record' | 'disable' | 'erase'
 
 // Re-read under the cross-tab lock so a pending observation cannot re-enable a
 // history another tab just stopped or erased.

@@ -397,7 +397,7 @@ describe('expense estimates', () => {
       expect(screen.getByLabelText('Начало периода')).toHaveValue(ranged.scheduled_date)
       change('Конец периода', ranged.date_to)
     }
-    expect(screen.getByRole('status')).toHaveTextContent('В прогнозе с 28 июля 2026 один раз учтём 1 800 ₽. Фактический остаток не изменится.')
+    expect(screen.getByText(/^В прогнозе с/).closest('[role="status"]')).toHaveTextContent('В прогнозе с 28 июля 2026 один раз учтём 1 800 ₽. Фактический остаток не изменится.')
     save()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(post).toHaveBeenCalledTimes(1)

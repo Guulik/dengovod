@@ -196,10 +196,19 @@ it.each(['Сохранить', 'Подтвердить факт'])('blocks a yea
     fireEvent.click(button(name))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Календарь поддерживает даты с 0100 года')
-    expect(alert.parentElement).toHaveFocus()
+    await waitFor(() => expect(alert.parentElement).toHaveFocus())
     expect(time()).toHaveValue(value)
     expect(requests).toHaveLength(0)
   }
   enterTime('0100-01-01T00:00')
   expect((await submit(name)).fact.effective_at).toBe('0099-12-31T21:00:00.000Z')
+})
+
+it('records a historical payment online without IndexedDB or a purchase template', async () => {
+  vi.stubGlobal('indexedDB', undefined)
+  create()
+  expect(screen.getByText(/Шаблоны недоступны/)).toBeVisible()
+  expect(button('Сохранить')).toBeEnabled()
+  expect((await submit('Сохранить')).fact.effective_at).toBe(december + 'T09:00:00.000Z')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })

@@ -88,6 +88,13 @@ test('preferences', async ({ page, request }) => {
   await expect(root(page)).toHaveCSS('color-scheme', 'dark')
   await capture(page, 'dark-settings')
   await contrast(dialog)
+  // The early script restores the override before the main bundle executes.
+  await page.route('**/assets/*.js', route => route.abort())
+  await page.reload()
+  await expect(root(page)).toHaveAttribute('data-theme', 'dark')
+  await page.unroute('**/assets/*.js')
+  // The app must still restore it if the early script cannot be loaded.
+  await page.route('**/theme-init.js', route => route.abort())
   await page.reload()
   await expect(calendar(page)).toBeVisible()
   await expect(root(page)).toHaveCSS('color-scheme', 'dark')
@@ -101,6 +108,11 @@ test('preferences', async ({ page, request }) => {
 
 test('storage failure', async ({ page, request }) => {
   await page.addInitScript(() => {
+    const get = Storage.prototype.getItem
+    Storage.prototype.getItem = function (key) {
+      if (key === 'dengovod.theme') throw new DOMException('Storage blocked')
+      return get.call(this, key)
+    }
     const set = Storage.prototype.setItem
     Storage.prototype.setItem = function (key, value) {
       if (key === 'dengovod.theme') throw new DOMException('Storage blocked')
@@ -146,6 +158,19 @@ test('screens', async ({ page, request }) => {
   await expect(calendar(page).locator('.fc-day-today')).toBeVisible()
   await expect(page.getByText(/Горизонт:/)).toBeVisible()
   await capture(page, 'calendar')
+  await calendar(page).scrollIntoViewIfNeeded()
+  await capture(page, 'month')
+  await page.getByRole('button', { name: 'Добавить операцию', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Новая операция' })
+  await expect(dialog).toBeVisible()
+  await capture(page, 'operation')
+  await contrast(dialog)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect(root(page)).toHaveCSS('color-scheme', 'light')
+  await capture(page, 'light-operation')
+  await contrast(dialog)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click()
   const nav = page.getByRole('navigation', { name: 'Разделы' })
   await nav.getByRole('link', { name: 'Цели' }).click()
   const game = page.getByRole('region', { name: 'Игровой режим' })
@@ -160,11 +185,10 @@ test('screens', async ({ page, request }) => {
   await capture(page, 'planning')
   await nav.getByRole('link', { name: 'Аналитика' }).click()
   await expect(page.getByRole('heading', { name: 'Расходы по категориям' })).toBeVisible()
-  await capture(page, 'report')
   for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: scheme })
     await expect(root(page)).toHaveCSS('color-scheme', scheme)
-    await page.evaluate(async () => { await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)) })
+    await capture(page, scheme + '-report')
     console.log(scheme, 'min text contrast', (await contrast(page.locator('body'))).toFixed(2))
   }
 })

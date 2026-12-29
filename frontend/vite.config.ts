@@ -28,7 +28,7 @@ export default defineConfig(() => ({
       cacheId: `dengovod-shell-${buildId}`,
       cleanupOutdatedCaches: false, skipWaiting: false, clientsClaim: false,
       importScripts: ['/pwa-runtime.js'],
-      globPatterns: ['index.html', 'assets/*.{js,css,png,svg,jpg,jpeg,webp,woff,woff2}', 'pwa-icons/*.png', 'favicon.svg'],
+      globPatterns: ['index.html', 'theme-init.js', 'assets/*.{js,css,png,svg,jpg,jpeg,webp,woff,woff2}', 'pwa-icons/*.png', 'favicon.svg'],
       globIgnores: ['**/*.map', '**/e2e/**', '**/*.json'],
       navigateFallback: '/index.html',
       navigateFallbackAllowlist: [/^\/$/, /^\/login\/?$/],

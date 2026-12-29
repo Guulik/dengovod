@@ -5,7 +5,7 @@ import type { Forecast } from '../../api/schemas'
 import { useBudgetStatus } from '../../pwa/budgetIdentity'
 import { usePwaState } from '../../pwa/state'
 import { useAuthStore } from '../../stores/authStore'
-import { userA, userB } from '../../test/fixtures'
+import { deferred, userA, userB } from '../../test/fixtures'
 import { ForecastHistory } from './ForecastHistory'
 import { changeHistory, historyKey, readHistory, valuesOf } from './history'
 
@@ -29,8 +29,8 @@ beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('navigator', { onLine: true, locks: { request: async (_key: string, fn: () => void) => fn() } })
   vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
-      intersect = visible => callback([{ isIntersecting: visible }])
+    constructor(callback: (entries: { isIntersecting: boolean; intersectionRatio: number; target: Element }[]) => void) {
+      intersect = visible => callback([{ isIntersecting: visible, intersectionRatio: visible ? 1 : 0, target: document.body }])
     }
     observe() {}
     disconnect() {}
@@ -161,4 +161,21 @@ it('отказывает после смены контекста и не выд
   fireEvent.click(button)
   expect(await screen.findByRole('alert')).toHaveTextContent('История недоступна')
   expect(readHistory(key)).toBeNull()
+})
+
+it('при ожидании другой вкладки заново проверяет видимость сводки', async () => {
+  const { rerender } = render(<ForecastHistory forecast={forecast(1)} />)
+  await enable()
+  const lock = deferred<void>()
+  vi.stubGlobal('navigator', { onLine: true, locks: { request: async (_key: string, fn: () => void) => {
+    await lock.promise
+    fn()
+  } } })
+  rerender(<ForecastHistory forecast={forecast(2, 700)} />)
+  await act(async () => {
+    intersect(true)
+    intersect(false)
+    lock.resolve()
+  })
+  expect(readHistory(key)?.entries).toHaveLength(1)
 })

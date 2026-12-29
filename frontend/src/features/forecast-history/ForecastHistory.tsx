@@ -9,7 +9,7 @@ import { formatKopecks } from '../../lib/money'
 import { useBudgetStatus } from '../../pwa/budgetIdentity'
 import { usePwaState } from '../../pwa/state'
 import { useAuthStore } from '../../stores/authStore'
-import { changeHistory, historyKey, readHistory, valuesOf, type History, type Observation } from './history'
+import { changeHistory, historyKey, readHistory, valuesOf, type Action, type History, type Observation } from './history'
 
 function viewedAt(at: number) {
   const [day, time] = moscowDateTime(new Date(at)).split('T')
@@ -40,7 +40,7 @@ function Comparison({ entries }: { entries: Observation[] }) {
     <div className="mt-3 rounded-2xl border border-stone-200 bg-white p-3 tabular-nums wrap-anywhere">
       <div className={`grid gap-3 ${columns}`}>
         {pair.map((entry, i) => <div key={i} className="min-w-0">
-          <p className="font-bold text-teal-800">{previous && i === 0 ? 'Предыдущий' : 'Просмотр'}</p>
+          <p className="font-bold text-teal-800">{previous && i === 0 ? 'Предыдущий' : 'Выбранный'}</p>
           <p className="text-xs text-stone-600">{viewedAt(entry.at)} МСК</p>
           <p className="mt-2 text-xs text-stone-600">{horizonPolicyLabels[entry.values.policy]}</p>
           <p className="font-semibold">{formatDate(entry.values.horizon)}</p>
@@ -58,7 +58,7 @@ function Comparison({ entries }: { entries: Observation[] }) {
         </div>)}
       </dl>
     </div>
-    {!previous && <p className="mt-2 text-xs text-stone-600">Это первое сохранённое наблюдение. Сравнить его с более ранним пока нельзя.</p>}
+    {!previous && <p className="mt-2 text-xs text-stone-600">Это первое сохранённое наблюдение. Более ранних просмотров нет.</p>}
   </div>
 }
 
@@ -74,6 +74,7 @@ function current(source: Source) {
 function HistoryPanel({ source, owner, dataset }: { source?: Source; owner: string; dataset: string }) {
   const id = useId()
   const panel = useRef<HTMLElement>(null)
+  const disclosure = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [key, setKey] = useState<string>()
   const [saved, setSaved] = useState<History | null>(null)
@@ -104,22 +105,32 @@ function HistoryPanel({ source, owner, dataset }: { source?: Source; owner: stri
     return () => window.removeEventListener('storage', refresh)
   }, [key, load])
 
-  const change = useCallback((action: Parameters<typeof changeHistory>[1], active: () => boolean = () => true) => {
+  const change = useCallback((action: Action, active: () => boolean = () => true) => {
     if (!key || !source) return
     void changeHistory(key, action, valuesOf(source.forecast), source.at, () => active() && current(source))
-      .then(load).catch(() => setFailed(true))
+      .then(() => {
+        load()
+        if (action === 'erase') disclosure.current?.focus()
+      }).catch(() => setFailed(true))
   }, [key, source, load])
 
   useEffect(() => {
     if (!enabled || failed || !source || typeof IntersectionObserver === 'undefined') return
-    let observing = true
+    // An observation can wait behind a write in another tab. Check that
+    // the same response is still visible when the lock becomes available.
+    let stopped = false
+    const visible = new Set<Element>()
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(item => item.isIntersecting)) change('record', () => observing)
-    })
+      for (const item of entries) {
+        if (item.isIntersecting && item.intersectionRatio >= 0.2) visible.add(item.target)
+        else visible.delete(item.target)
+      }
+      if (visible.size > 0) change('record', () => !stopped && visible.size > 0)
+    }, { threshold: 0.2 })
     const summary = document.getElementById('forecast-summary')
     if (summary) observer.observe(summary)
     if (open && panel.current) observer.observe(panel.current)
-    return () => { observing = false; observer.disconnect() }
+    return () => { stopped = true; observer.disconnect() }
   }, [change, enabled, failed, open, source])
 
   if (!source) return null
@@ -127,16 +138,17 @@ function HistoryPanel({ source, owner, dataset }: { source?: Source; owner: stri
     if (window.confirm('Удалить историю прогнозов этого профиля на устройстве и выключить запись? Операции и бюджет сохранятся.')) change('erase')
   }
   return <section ref={panel} aria-label="История прогноза" className="mt-5 rounded-3xl border border-stone-200 bg-[#fcfbf8] px-4 text-sm text-stone-800 sm:px-5">
-    <h2><button type="button" className="flex min-h-14 w-full items-center gap-3 rounded-lg text-left font-bold focus-visible:outline-2 focus-visible:outline-teal-700"
+    <h2><button ref={disclosure} type="button" className="flex min-h-14 w-full items-center gap-3 rounded-lg text-left font-bold focus-visible:outline-2 focus-visible:outline-teal-700"
       aria-controls={id} aria-expanded={open} onClick={() => setOpen(!open)}>
       <HistoryIcon aria-hidden size={18} className="shrink-0 text-teal-800" />
       <span className="grow">История прогноза</span>
+      {failed && <span className="text-xs text-red-700">Ошибка записи</span>}
       {enabled && !failed && <span aria-hidden className="rounded-full bg-teal-100 px-2 py-1 text-xs text-teal-900">{saved?.entries.length}</span>}
       <ChevronDown aria-hidden size={18} className={open ? 'rotate-180' : ''} />
     </button></h2>
     <div id={id} hidden={!open} className="pb-4">
       <p className="text-stone-600">Здесь видны изменения прогноза при просмотре онлайн. Между просмотрами могло пройти несколько операций.</p>
-      <p className="mt-2 text-stone-600">До 30 записей остаются в этом браузере после выхода. На общем устройстве их могут увидеть другие люди с доступом к профилю.</p>
+      <p className="mt-2 text-stone-600">Браузер хранит 30 последних изменений даже после выхода. На общем устройстве их могут увидеть другие люди с доступом к профилю.</p>
       {failed ? <div className="mt-3 grid gap-2">
         <ErrorNotice>История недоступна. Проверьте разрешения браузера и свободное место. Бюджет не изменился.</ErrorNotice>
         {key && <div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={load}>Повторить</Button><Button variant="danger" onClick={erase}>Удалить историю</Button></div>}

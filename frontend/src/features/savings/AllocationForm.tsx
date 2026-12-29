@@ -35,6 +35,7 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate, renderTempla
   const active = goals.filter(goal => !goal.archived)
   const [rows, setRows] = useState([emptyRow(0)])
   const [creating, setCreating] = useState<number>()
+  const firstRowKey = rows[0]?.key
   const nextKey = useRef(1)
   const [review, setReview] = useState<string | null>(null)
   const [notice, setNotice] = useState<'stale' | 'rejected' | null>(null)
@@ -55,7 +56,7 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate, renderTempla
     const invalid = editor.querySelector<HTMLElement>('[aria-invalid="true"]')
     if (invalid) invalid.focus()
     else if (!editor.contains(document.activeElement)) editor.querySelector<HTMLElement>('[data-template-action], select')?.focus()
-  }, [review, version, notice, creating, rows[0]?.key])
+  }, [review, version, notice, creating, firstRowKey])
 
   if (review !== null && review !== version) {
     if (pending) return <p role="status">Отправляем…</p>

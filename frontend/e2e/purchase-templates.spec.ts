@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { assertNoHorizontalOverflow, dayDetail, loginUI, moscowToday, seedProfile } from './helpers'
 import { selectDay, shiftDate } from './dv8-helpers'
@@ -12,8 +13,17 @@ async function newExpense(page: Page, date: string) {
   await button(dayDetail(page), 'Добавить').click()
   const form = page.getByRole('dialog', { name: 'Новая операция', exact: true })
   await expect(form.getByLabel('Дата операции')).toHaveValue(date)
-  await button(form, 'Шаблоны покупок').click()
-  await expect(nameField(form)).toBeVisible()
+  const toggle = button(form, 'Шаблоны покупок')
+  await toggle.focus()
+  await page.keyboard.press('Tab')
+  await expect(form.getByLabel('Важность')).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(toggle).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(nameField(form)).toBeEnabled()
+  await expect(toggle).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(await templates(form).count() ? templates(form) : nameField(form)).toBeFocused()
   return form
 }
 
@@ -21,8 +31,8 @@ async function saveTemplate(form: Locator) {
   await amount(form).fill('180,50')
   await form.getByLabel('Комментарий', { exact: true }).fill('Капучино')
   await form.getByLabel('Важность').selectOption('OPTIONAL')
-  const category = form.getByLabel('Категория', { exact: true })
-  await category.selectOption({ index: 1 })
+  const category = form.getByRole('combobox', { name: 'Категория', exact: true })
+  await category.selectOption({ label: 'Еда' })
   const categoryId = await category.inputValue()
   expect(categoryId).toBeTruthy()
   await form.getByLabel('Состояние').selectOption('CONFIRMED')
@@ -53,7 +63,7 @@ test('шаблон из факта подставляется на выбран�
   await expect(amount(form)).toHaveValue('180,5')
   await expect(form.getByLabel('Комментарий', { exact: true })).toHaveValue('Капучино')
   await expect(form.getByLabel('Важность')).toHaveValue('OPTIONAL')
-  await expect(form.getByLabel('Категория', { exact: true })).toHaveValue(categoryId)
+  await expect(form.getByRole('combobox', { name: 'Категория', exact: true })).toHaveValue(categoryId)
   await amount(form).fill('200')
   await expect(button(form, 'Подставить в расход')).toBeDisabled()
   await assertNoHorizontalOverflow(page)
@@ -115,6 +125,24 @@ test('другой владелец не видит шаблон, возвращ
   await button(page, 'Выйти').click()
   await loginUI(page, a.login)
   await expect(templates(await newExpense(page, today))).toContainText('Кофе')
+})
+
+test('тот же владелец в другом наборе не получает прежние шаблоны', async ({ page, request }) => {
+  const { login } = await seedProfile(request, 10000)
+  await loginUI(page, login)
+  const today = moscowToday()
+  const form = await newExpense(page, today)
+  await saveTemplate(form)
+  const dataset = randomUUID()
+  await page.route('**/api/v1/sync/identity', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), dataset_id: dataset } })
+  })
+  await page.reload()
+  await expect(page.getByText(/База изменилась/).first()).toBeVisible()
+  const other = await newExpense(page, today)
+  await expect(templates(other)).toHaveCount(0)
+  await expect(other).not.toContainText('Кофе')
 })
 
 test('отказ IndexedDB не мешает ручному вводу', async ({ page, request }) => {
