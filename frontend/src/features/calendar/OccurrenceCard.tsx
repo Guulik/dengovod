@@ -4,7 +4,8 @@ import { useSavings, activeSource, useForecastForPlan } from '../../api/savings'
 import { useUpdateBlocker } from '../../pwa/updateGuard'
 import { goalLabel } from '../savings/goalNames'
 import { useDraftGuard } from '../savings/useSavingsCommand'
-import { FundingSelect, PurchaseSummary } from '../events/Funding'
+import { FundingSelect } from '../events/Funding'
+import { FactConsequences } from '../events/FactConsequences'
 import { PlanForecast } from '../events/PlanForecast'
 import type { CalendarDay, Occurrence } from '../../api/schemas'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
@@ -46,7 +47,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const [discard, setDiscard] = useState(false)
   const [submitted, setSubmitted] = useState<{ item: Occurrence; command: OperationCommand }>()
   const [review, setReview] = useState<Review>()
-  const [effectiveTime, setEffectiveTime] = useState(() => initialTime(occurrence))
+  const [effectiveTime, setEffectiveTime] = useState<string | null>(() => initialTime(occurrence))
   const [price, setPrice] = useState('')
   const [budget, setBudget] = useState(false)
   const [validationError, setValidationError] = useState('')
@@ -83,8 +84,8 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const outsidePrice = item.amount_min && validPrice && (actual < item.amount_min.amount || actual > item.amount.amount)
   const attempt = retry ?? submitted?.command
   const displayTime = attempt?.action === 'confirm' ? moscowDateTime(new Date(attempt.fact.effective_at)) : effectiveTime
-  const actualDate = displayTime.slice(0, 10) || today()
-  const outsidePeriod = item.date_to && actualDate <= today() && (actualDate < item.scheduled_date || actualDate > item.date_to)
+  const actualDate = displayTime?.slice(0, 10) || today()
+  const outsidePeriod = displayTime !== null && item.date_to && actualDate <= today() && (actualDate < item.scheduled_date || actualDate > item.date_to)
   const future = item.scheduled_date > today()
   const unavailable = !item.plan_available
   const error = validationError || message
@@ -146,7 +147,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const confirm = () => {
     setValidationError('')
     if (!validPrice) return
-    if (fields.current?.querySelector<HTMLInputElement>('input[type="datetime-local"]')?.validity.badInput) {
+    if (effectiveTime === null || fields.current?.querySelector<HTMLInputElement>('input[type="datetime-local"]')?.validity.badInput) {
       setValidationError('Завершите ввод даты и времени исполнения')
       return
     }
@@ -209,17 +210,18 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
             setBudget(false)
           }} />
         </>}
-        <FactFields effectiveTime={displayTime} onTimeChange={value => { setEffectiveTime(value); setValidationError('') }} expense={expense && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />
+        <FactFields scheduledDate={item.scheduled_date} effectiveTime={displayTime} onTimeChange={value => { setEffectiveTime(value); setValidationError('') }} expense={expense && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />
         {(outsidePrice || outsidePeriod) && <div role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
           {outsidePrice && <p>Сумма вне диапазона {planPrice(item)}. Учтём фактическую цену.</p>}
           {outsidePeriod && <p>Дата вне запланированного периода. Покупку можно подтвердить за фактическую дату.</p>}
         </div>}
-        {!pending && !retry && validPrice && expense && state && (!goalId || source) &&
-          <PurchaseSummary state={state} amount={actual} source={source} planned={planned} effectiveTime={effectiveTime} />}
+        {!pending && !retry && <FactConsequences kind={item.kind} amount={actual} goalId={expense ? goalId : null}
+          effectiveTime={effectiveTime} countsTowardBudget={budget} state={savings.isFetching ? undefined : state}
+          anchor={anchor} planned={planned} confirming />}
       </fieldset>}
       {error && <div tabIndex={-1} ref={alert}><ErrorNotice>
         {error} {retry && 'Результат неизвестен. Повтор отправит те же данные.'}
-        {retry?.action === 'confirm' && ` Время исполнения: ${displayTime.replace('T', ' ')} (Москва).`}
+        {retry?.action === 'confirm' && ` Время исполнения: ${displayTime?.replace('T', ' ')} (Москва).`}
       </ErrorNotice></div>}
       <div className="flex flex-wrap gap-2">
         {discard ? <div role="alert" className="grid gap-2">

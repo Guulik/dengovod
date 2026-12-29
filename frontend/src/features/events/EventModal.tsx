@@ -10,13 +10,14 @@ import { z } from 'zod'
 import { queryKeys, useCategories, type OperationCommand, type OperationPlan } from '../../api/hooks'
 import { useDraftGuard } from '../savings/useSavingsCommand'
 import { useSavings, activeSource, isPlanForecastOverflow, useForecastForPlan } from '../../api/savings'
-import { FundingSelect, PurchaseSummary } from './Funding'
+import { FundingSelect } from './Funding'
+import { FactConsequences } from './FactConsequences'
 import { PlanForecast } from './PlanForecast'
 import type { Occurrence } from '../../api/schemas'
 import { commandId, selectOperationDay, target, useOperationCommand } from './useOperationCommand'
 import { errorMessage } from '../../api/client'
 import { Button, ErrorNotice, Field, Input, Modal, Select } from '../../components/ui'
-import { formatDate, moscowDate, today } from '../../lib/dates'
+import { formatDate, moscowDate, moscowDateTime, today } from '../../lib/dates'
 import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
 import { isOverdue } from '../../lib/planRange'
 import { useUIStore } from '../../stores/uiStore'
@@ -133,7 +134,8 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
   const { kind, categoryId, date, asFact } = data
   const setAsFact = (value: boolean) => setValue('asFact', value, { shouldDirty: true })
   const future = !date || date > today()
-  const [effectiveTime, setEffectiveTime] = useState(() => defaultEffectiveTime(date))
+  const [effectiveTime, setEffectiveTime] = useState<string | null>(() => defaultEffectiveTime(date))
+  const timeChosen = useRef(false)
   const savings = useSavings(kind === 'EXPENSE')
   const state = savings.error ? undefined : savings.data
   const selectedGoalId = kind === 'EXPENSE' ? goalId : null
@@ -184,13 +186,17 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
     closeEvent()
   }
 
-  const submit = (data: FormData) => {
+  const submit = (data: FormData, submittedAt: Date) => {
     if (pending || retry || stale || unavailable || waitingForSource || discard || offlineUnavailable) return
     setValidationError('')
     // Exclude the salary calculator's independent month editor.
     const inputs = formRef.current?.querySelectorAll<HTMLInputElement>('input[name], input[type="datetime-local"]')
     if (inputs && [...inputs].some(input => input.validity.badInput)) {
       setValidationError('Завершите ввод даты или числа операции')
+      return
+    }
+    if (purchase && effectiveTime === null) {
+      setValidationError('Укажите дату и время исполнения или выберите «Сейчас»')
       return
     }
     const plan: OperationPlan = {
@@ -205,8 +211,8 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
     }
     if (existing) return save({ action: 'edit', ...target(existing), plan })
     try {
-      const fact = asFact && !future ? {
-        effective_at: effectiveTimeToApi(effectiveTime),
+      const fact = purchase && effectiveTime !== null ? {
+        effective_at: effectiveTimeToApi(effectiveTime, submittedAt),
         goal_id: plan.goal_id,
         counts_toward_day_budget: data.kind === 'EXPENSE' && !plan.goal_id && budget,
       } : undefined
@@ -218,7 +224,11 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
 
   return (
     <Modal open title={existing ? 'Изменить операцию' : 'Новая операция'} onClose={pending ? undefined : requestClose}>
-      <form ref={formRef} noValidate className="grid min-w-0 grid-cols-1 gap-5" onSubmit={handleSubmit(submit)}>
+      <form ref={formRef} noValidate className="grid min-w-0 grid-cols-1 gap-5" onSubmit={event => {
+        // Capture the instant before the asynchronous form validation can cross midnight.
+        const submittedAt = new Date()
+        void handleSubmit(values => submit(values, submittedAt))(event)
+      }}>
         <fieldset className="grid min-w-0 grid-cols-1 gap-5" disabled={pending || Boolean(retry) || discard}>
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-stone-100 p-1">
             {(['EXPENSE', 'INCOME'] as const).map((value) => (
@@ -243,8 +253,9 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
             setBudget(false)
           }} />}
           <EstimateFields form={form} onDateChange={value => {
-            if (!spendingGoalId || value > today()) setAsFact(false)
-            setEffectiveTime(defaultEffectiveTime(value))
+            if (value > today()) setAsFact(false)
+            if (!timeChosen.current && value) setEffectiveTime(defaultEffectiveTime(value))
+            setValidationError('')
           }} />
           {showEffects && validEstimate && allowsRanges(data) && (data.amountRange || data.dateRange) &&
             <RangeSummary data={data} fromGoal={!!goalId} financialDate={state?.financial_date ?? today()} />}
@@ -272,11 +283,17 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
               </Select>
             </Field>
             {future && <p className="text-xs text-stone-500">Будущая операция сохраняется как план.</p>}
-            {!future && asFact && <FactFields effectiveTime={effectiveTime} onTimeChange={setEffectiveTime} expense={kind === 'EXPENSE' && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />}
+            {!future && !asFact && date < today() && <p className="text-sm text-stone-700">Для записи в историю выберите «Факт — уже исполнено». План сам по себе не меняет остаток.</p>}
+            {purchase && <FactFields scheduledDate={date} effectiveTime={retry?.action === 'create' && retry.fact
+              ? moscowDateTime(new Date(retry.fact.effective_at)) : effectiveTime} onTimeChange={value => {
+              timeChosen.current = true
+              setEffectiveTime(value)
+              setValidationError('')
+            }} expense={kind === 'EXPENSE' && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />}
           </div>}
           {draft && source && state && <PlanForecast forecast={preview} goal={source} draft={draft} date={state.financial_date} />}
-          {showEffects && purchase && state && amount > 0 && kind === 'EXPENSE' && (!selectedGoalId || source) &&
-            <PurchaseSummary state={state} source={source} amount={amount} effectiveTime={effectiveTime} />}
+          {showEffects && purchase && <FactConsequences kind={kind} amount={amount} goalId={selectedGoalId}
+            effectiveTime={effectiveTime} countsTowardBudget={budget} state={savings.isFetching ? undefined : state} />}
         </fieldset>
         {!existing && (offline || queuedRetry) && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
           {offlineUnavailable ? 'Для автономной записи сначала подключитесь к серверу и обновите данные профиля.'
