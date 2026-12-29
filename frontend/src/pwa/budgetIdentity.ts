@@ -22,6 +22,14 @@ export function storedScope(session: Session): Scope | null {
 let verification: Promise<Scope | null> | undefined
 export function resetVerification() { verification = undefined }
 
+export function replaceDataset(session: Session, dataset: string | null) {
+  assertCurrentSession(session)
+  // Changing the session ID clears React Query, unmounts drafts, aborts pending
+  // reads and purges snapshots. The old outbox remains bound to its own UUID.
+  useUIStore.getState().reset()
+  useAuthStore.setState({ dataset, sessionId: session.sessionId + 1 })
+}
+
 useAuthStore.subscribe((state, previous) => {
   if (state.token === previous.token && state.sessionId === previous.sessionId) return
   resetVerification()
@@ -42,9 +50,7 @@ async function verify(session: Session, retry = true): Promise<Scope | null> {
     const dataset = response.dataset_id
     const previous = storedScope(session)
     if (previous && previous.dataset !== dataset) {
-      // Remount the private UI so stale amounts and in-flight commands cannot cross datasets.
-      useUIStore.getState().reset()
-      useAuthStore.setState({ dataset, sessionId: session.sessionId + 1 })
+      replaceDataset(session, dataset)
       assertCurrentSession(session)
     }
     if (!previous) useAuthStore.setState({ dataset })
@@ -68,7 +74,14 @@ export function budgetScope(session: Session) {
   assertCurrentSession(session)
   if (typeof indexedDB === 'undefined') return null
   if (!navigator.onLine) return storedScope(session)
-  return verification ??= verify(session)
+  // Share one identity GET only across simultaneous requests. A later refresh
+  // can discover a restore even if connectivity and credentials never changed.
+  if (verification) return verification
+  const pending = verify(session).finally(() => {
+    if (verification === pending) resetVerification()
+  })
+  verification = pending
+  return pending
 }
 
 export function assertScope(session: Session, scope: Scope) {

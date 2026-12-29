@@ -72,7 +72,8 @@ export function useCalendar(from: string, to: string) {
   })
   const error = calculated.error instanceof ApiError ? calculated.error : null
   const tooMany = error?.status === 400 && error.code === 'VALIDATION_ERROR' && error.details.some(detail => detail.field === 'range')
-  const reason = distant ? 'distance' : tooMany ? 'limit' : error?.code === 'CALCULATION_OVERFLOW' ? 'overflow' : null
+  const reason = distant ? 'distance' : tooMany ? 'limit' : error?.code === 'CALCULATION_OVERFLOW' ? 'overflow'
+    : error?.code === 'NO_SNAPSHOT' ? 'saved-operations' : null
   // Keep the normal query active after a calculation failure so invalidation can restore totals.
   const operations = useQuery({ networkMode: 'always', queryKey: [...queryKey, 'operations'],
     structuralSharing: false, queryFn: ({ signal }) => snapshotRequest(`/calendar?${new URLSearchParams({ view: 'operations', from, to })}`, operationsCalendarSchema, { session, signal }, data => completeInterval(data.days, from, to)),

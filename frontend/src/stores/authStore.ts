@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import type { User } from '../api/schemas'
 import { useUIStore } from './uiStore'
 import { usePwaState } from '../pwa/state'
@@ -12,6 +12,14 @@ type AuthState = {
   dataset: string | null
   setAuth: (token: string, user: User) => void
   logout: () => void
+}
+
+// A storage event already contains the replacement login. Closing this tab's
+// private session must not write its empty credentials back to the other tab.
+let detaching = false
+export function closeLocalSession() {
+  detaching = true
+  try { useAuthStore.getState().logout() } finally { detaching = false }
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -33,6 +41,14 @@ export const useAuthStore = create<AuthState>()(
         set({ token: null, user: null, dataset: null, sessionId: get().sessionId + 1 })
       },
     }),
-    { name: 'dengovod-auth', partialize: ({ token, user, dataset }) => ({ token, user, dataset }) },
+    {
+      name: 'dengovod-auth',
+      partialize: ({ token, user, dataset }) => ({ token, user, dataset }),
+      storage: createJSONStorage(() => ({
+        getItem: key => localStorage.getItem(key),
+        removeItem: key => localStorage.removeItem(key),
+        setItem: (key, value) => { if (!detaching) localStorage.setItem(key, value) },
+      })),
+    },
   ),
 )

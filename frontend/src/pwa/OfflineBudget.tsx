@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { currentSession, isCurrentSession } from '../api/session'
-import { queryKeys, useCategories } from '../api/hooks'
+import { queryKeys } from '../api/hooks'
 import { dismissRejection, observeQueue, readQueue, syncQueue } from '../api/outbox'
-import { snapshotTime } from '../api/snapshots'
+import { categoriesSchema } from '../api/schemas'
+import { snapshotRequest, snapshotTime } from '../api/snapshots'
 import { Button } from '../components/ui'
 import { formatMoney } from '../lib/money'
 import { formatDate, moscowDateTime } from '../lib/dates'
@@ -18,7 +19,8 @@ function updateTimes(client: QueryClient, offline: boolean) {
     const time = snapshotTime(query.state.data, offline)
     if (!time || query.state.error) continue
     const kind = String(query.queryKey[2])
-    const title = ({ balance: 'Остаток', forecast: 'Прогноз', calendar: 'Календарь' } as Record<string, string>)[kind]
+    const title = query.queryKey[5] === 'operations' ? 'Календарь без итогов'
+      : ({ balance: 'Остаток', forecast: 'Прогноз', calendar: 'Календарь' } as Record<string, string>)[kind]
     if (!title) continue
     const date = moscowDateTime(new Date(time))
     stamps.add(title + ' · ' + date.slice(0, 10).split('-').reverse().join('.') + ' ' + date.slice(11, 16))
@@ -37,11 +39,10 @@ export function OfflineBudget() {
   const [attempt, setAttempt] = useState(0)
   const times = useSyncExternalStore(cache.subscribe, () => updateTimes(client, offline))
   useUpdateBlocker(busy)
-  useCategories(typeof indexedDB !== 'undefined')
 
   useEffect(() => {
-    if (typeof indexedDB === 'undefined') return
     const session = currentSession()
+    const controller = new AbortController()
     let stopped = false
     let revision = 0
     const active = () => !stopped && isCurrentSession(session)
@@ -64,6 +65,8 @@ export function OfflineBudget() {
       if (!scope || !active()) return
       await refreshQueue()
       if (!offline && active() && !useBudgetStatus.getState().identityError) {
+        // Warm only the offline copy. An editor must fetch its own live options.
+        void snapshotRequest('/categories', categoriesSchema, { session, signal: controller.signal }).catch(() => undefined)
         setBusy(true)
         if (attempt > 0) await refreshData()
         await syncQueue(session, scope, refreshData)
@@ -79,6 +82,7 @@ export function OfflineBudget() {
       .finally(() => { if (active()) setBusy(false) })
     return () => {
       stopped = true
+      controller.abort()
       stop()
       window.removeEventListener('online', reconnect)
     }

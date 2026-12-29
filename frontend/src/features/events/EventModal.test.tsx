@@ -143,6 +143,25 @@ describe('single operation editor', () => {
     expect(posts[0][0]).toBe('/api/v1/operations/create')
     expect(JSON.parse(posts[0][1].body as string).plan).toMatchObject({ amount: { amount: 1234567, currency: 'RUB' }, comment: '', kind: 'INCOME' })
   })
+  it.each([408, 429])('сохраняет UUID и исходное время факта при повторе после HTTP %i', async status => {
+    const post = vi.fn().mockResolvedValueOnce(new Response('', { status })).mockResolvedValueOnce(Response.json(receipt))
+    vi.stubGlobal('fetch', post)
+    show()
+    fireEvent.change(screen.getByLabelText('Сумма, ₽'), { target: { value: '123,45' } })
+    fireEvent.change(screen.getByLabelText('Состояние'), { target: { value: 'CONFIRMED' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    const retry = await screen.findByRole('button', { name: 'Повторить сохранение' })
+    expect(screen.getByLabelText('Сумма, ₽')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).not.toBeInTheDocument()
+    fireEvent.click(retry)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(post.mock.calls[0][1].body)).toMatchObject({
+      command_id: expect.any(String), fact: { effective_at: expect.any(String) },
+    })
+    expect(post.mock.calls[1][1].body).toBe(post.mock.calls[0][1].body)
+  })
+
   it.each(['save after midnight', 'POST crosses midnight'])('materializes now before POST and preserves the same instant on retry: %s', async (scenario) => {
     const before = '2026-11-30T20:59:00.000Z'
     const after = '2026-11-30T21:01:00.000Z'

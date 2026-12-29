@@ -8,7 +8,10 @@ import { useAuthStore } from './stores/authStore'
 function ProtectedRoute() {
   const token = useAuthStore((state) => state.token)
   const sessionId = useAuthStore((state) => state.sessionId)
-  return token ? <><OfflineBudget key={'sync' + sessionId} /><Outlet key={sessionId} /></> : <Navigate to="/login" replace />
+  return token ? <>
+    {typeof indexedDB !== 'undefined' && <OfflineBudget key={sessionId} />}
+    <Outlet key={'view' + sessionId} />
+  </> : <Navigate to="/login" replace />
 }
 
 function App() {

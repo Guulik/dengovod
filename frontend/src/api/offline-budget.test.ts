@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { createElement, type ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderHook, waitFor } from '@testing-library/react'
+import { useCalendar, useForecast } from './hooks'
 import { ApiError } from './client'
 import { createOperation, parseQueue, rejectedStatus, syncQueue, type Entry } from './outbox'
-import { completeInterval, snapshotRequest, snapshotTime } from './snapshots'
+import { completeInterval, onlineSnapshot, snapshotRequest, snapshotTime } from './snapshots'
 import { budgetScope } from '../pwa/budgetIdentity'
 import { currentSession } from './session'
 import { useAuthStore } from '../stores/authStore'
@@ -67,7 +71,9 @@ describe('финансовый снимок устройства', () => {
       value => completeInterval(value.days, '2026-02-28', '2026-03-01'))
     const valid = { days: [{ date: '2026-02-28' }, { date: '2026-03-01' }] }
     fetchMock.mockResolvedValueOnce(Response.json({ user_id: scope.owner, dataset_id: scope.dataset }))
-      .mockResolvedValueOnce(Response.json(valid)).mockResolvedValueOnce(Response.json({ days: [valid.days[0]] }))
+      .mockResolvedValueOnce(Response.json(valid))
+      .mockResolvedValueOnce(Response.json({ user_id: scope.owner, dataset_id: scope.dataset }))
+      .mockResolvedValueOnce(Response.json({ days: [valid.days[0]] }))
     const original = await load()
     expect(snapshotTime(original, false)).toBeUndefined()
     await expect(load()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
@@ -75,6 +81,8 @@ describe('финансовый снимок устройства', () => {
     const copy = await load()
     expect(copy.days).toEqual(valid.days)
     expect(snapshotTime(copy, false)).toBe(snapshotTime(original, true))
+    expect(onlineSnapshot(copy)).toBeUndefined()
+    expect(onlineSnapshot(original)).toEqual({ ...scope, at: snapshotTime(original, true), sessionId: session.sessionId })
     expect(write).toHaveBeenCalledOnce()
   })
   it('не использует данные другого профиля при несовпадении токена и UUID', async () => {
@@ -142,8 +150,91 @@ describe('доставка команды создания', () => {
   it.each([
     [401, 'UNAUTHORIZED', 'unknown'], [409, 'DATASET_CHANGED', 'changed'],
     [400, 'VALIDATION_ERROR', 'rejected'], [409, 'COMMAND_ID_REUSED', 'rejected'],
+    [408, 'UNKNOWN_ERROR', 'unknown'], [429, 'UNKNOWN_ERROR', 'unknown'],
     [503, 'UNKNOWN_ERROR', 'unknown'], [200, 'INVALID_RESPONSE', 'unknown'],
   ] as const)('классифицирует %s %s', (status, code, state) => {
     expect(rejectedStatus(new ApiError(status, code, 'Ошибка'))).toBe(state)
   })
+})
+
+describe('смена базы в открытой сессии', () => {
+  it('после 409 очищает идентификатор до любой следующей попытки и не переносит команду на новую базу', async () => {
+    online(true)
+    const session = currentSession()
+    fetchMock.mockResolvedValueOnce(Response.json({ user_id: scope.owner, dataset_id: scope.dataset }))
+      .mockResolvedValueOnce(Response.json({ error: { code: 'DATASET_CHANGED', message: 'База изменилась' } }, { status: 409 }))
+    await expect(createOperation(command, session)).rejects.toMatchObject({ code: 'DATASET_CHANGED' })
+    expect(useAuthStore.getState().dataset).toBeNull()
+    expect([...db.values()]).toMatchObject([{ status: 'changed', body: item.body }])
+    await expect(createOperation(command, session)).rejects.toMatchObject({ name: 'AbortError' })
+    online(false)
+    await expect(createOperation(command, currentSession())).rejects.toMatchObject({ code: 'NO_SCOPE' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    online(true)
+    fetchMock.mockResolvedValueOnce(Response.json({ user_id: scope.owner, dataset_id: userB.id }))
+    const next = await budgetScope(currentSession())
+    expect(next?.dataset).toBe(userB.id)
+    await syncQueue(currentSession(), next!, vi.fn())
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('повторное чтение обнаруживает восстановление без выхода или сетевого события', async () => {
+    online(true)
+    const session = currentSession()
+    const schema = z.object({ balance: z.number() })
+    const load = () => snapshotRequest('/balance', schema, { session, signal: new AbortController().signal })
+    fetchMock.mockResolvedValueOnce(Response.json({ user_id: scope.owner, dataset_id: scope.dataset }))
+      .mockResolvedValueOnce(Response.json({ balance: 10000 }))
+      .mockResolvedValueOnce(Response.json({ user_id: scope.owner, dataset_id: userB.id }))
+    expect((await load()).balance).toBe(10000)
+    await expect(load()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/sync/identity')
+    expect(write).toHaveBeenCalledOnce()
+    expect(useAuthStore.getState().dataset).toBe(userB.id)
+  })
+})
+
+it('находит локальные операции без итогов при отсутствии полного календаря после перезапуска', async () => {
+  const date = '2026-02-27'
+  const path = '/calendar?view=operations&from=' + date + '&to=' + date
+  const day = { date, day_cost: { amount: 400, currency: 'RUB' }, events: [] }
+  db.set(JSON.stringify([scope.owner, scope.dataset, path]), {
+    at: 1000, format: 1, value: { version: '7', summary: null, days: [day] },
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const hook = renderHook(() => useCalendar(date, date), {
+    wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+  })
+  await waitFor(() => expect(hook.result.current.data?.days).toEqual([day]))
+  expect(hook.result.current.reason).toBe('saved-operations')
+  expect(hook.result.current.data?.summary).toBeNull()
+  expect(fetchMock).not.toHaveBeenCalled()
+  hook.unmount()
+  client.clear()
+})
+
+it('React Query сохраняет происхождение прогноза при равных суммах и смене источника', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const money = { amount: 0, currency: 'RUB' }
+  const forecast = {
+    current_balance: money, money_for_life: money, horizon_date: '2026-02-28',
+    horizon_policy: 'END_OF_MONTH', required_remaining: money, day_cost_remaining: money,
+    optional_remaining: money, days_until_horizon: 1,
+  }
+  fetchMock.mockImplementation(async (path: string) => Response.json(path === '/api/v1/forecast'
+    ? forecast : { user_id: scope.owner, dataset_id: scope.dataset }))
+  online(true)
+  const hook = renderHook(useForecast, {
+    wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+  })
+  await waitFor(() => expect(onlineSnapshot(hook.result.current.data)).toMatchObject(scope))
+  online(false)
+  const local = await hook.result.current.refetch()
+  expect(local.data?.current_balance).toEqual(money)
+  expect(onlineSnapshot(local.data)).toBeUndefined()
+  online(true)
+  const refreshed = await hook.result.current.refetch()
+  expect(onlineSnapshot(refreshed.data)).toMatchObject({ ...scope, sessionId: currentSession().sessionId })
+  hook.unmount()
+  client.clear()
 })

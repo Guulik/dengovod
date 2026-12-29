@@ -4,7 +4,7 @@ import type { OperationCommand } from './hooks'
 import { moneySchema, operationReceiptSchema, planRangeFields } from './schemas'
 import { assertCurrentSession, type Session } from './session'
 import { ownerRange, transaction } from '../pwa/budgetDB'
-import { assertScope, budgetScope, storageFailure, type Scope } from '../pwa/budgetIdentity'
+import { assertScope, budgetScope, replaceDataset, storageFailure, useBudgetStatus, type Scope } from '../pwa/budgetIdentity'
 
 type Create = Extract<OperationCommand, { action: 'create' }>
 const payload = z.strictObject({
@@ -83,9 +83,14 @@ function exclusive<T>(scope: Scope, action: () => Promise<T>): Promise<T> {
   return navigator.locks ? navigator.locks.request('dengovod-outbox-' + scope.owner, action) : action()
 }
 
+// The editor and the outbox must agree whether a new UUID could duplicate an effect.
+export function uncertainOperation(error: unknown) {
+  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429 ||
+    error.code === 'NETWORK_ERROR' || error.code === 'INVALID_RESPONSE'
+}
+
 export function rejectedStatus(error: unknown): Entry['status'] {
-  if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500 ||
-    [401, 408, 429].includes(error.status)) return 'unknown'
+  if (uncertainOperation(error) || !(error instanceof ApiError) || error.status < 400 || error.status === 401) return 'unknown'
   return error.code === 'DATASET_CHANGED' ? 'changed' : 'rejected'
 }
 
@@ -103,6 +108,7 @@ async function deliver(session: Session, scope: Scope, item: Entry) {
     })
   } catch (error) {
     const status = rejectedStatus(error)
+    if (status === 'changed') replaceDataset(session, null)
     if (status !== 'unknown' && error instanceof ApiError) {
       await write({ ...item, status, reason: error.code })
     }
@@ -122,7 +128,7 @@ export async function createOperation(command: Create, session: Session) {
     return apiRequest('/operations/create', operationReceiptSchema, { method: 'POST', session, body })
   }
   const scope = await budgetScope(session)
-  if (!scope) throw new ApiError(0, 'NO_SCOPE', 'Сначала подключитесь к серверу и обновите данные профиля.')
+  if (!scope || navigator.onLine && useBudgetStatus.getState().identityError) throw new ApiError(0, 'NO_SCOPE', 'Сначала подключитесь к серверу и обновите данные профиля.')
   return exclusive(scope, async () => {
     assertScope(session, scope)
     const item: Entry = {
