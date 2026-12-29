@@ -153,6 +153,24 @@ func TestIndependentConsentAndReplay(t *testing.T) {
 	if n.Load() != 2 {
 		t.Fatal("invalid callback")
 	}
+	planID := uuid.NewString()
+	var fields map[string]any
+	if json.Unmarshal(op, &fields) != nil {
+		t.Fatal("invalid test plan")
+	}
+	fields["command_id"] = planID
+	current, _ := json.Marshal(fields)
+	g.Owner = profile.ID
+	g.Approve = func(context.Context, string) bool { return true }
+	another := connect(t, db, g)
+	v := call(t, another, "budget_read", map[string]string{}, true)
+	create := change{v["budget_key"].(string), v["version"].(string), "operation.create", string(current)}
+	call(t, another, "budget_change", create, true)
+	create.Version = strings.Repeat("0", 64)
+	mismatch, err := another.CallTool(ctx, &mcp.CallToolParams{Name: "budget_change", Arguments: create})
+	if err != nil || !mismatch.IsError || !strings.Contains(mismatch.Content[0].(*mcp.TextContent).Text, "COMMAND_ID_REUSED") {
+		t.Fatal("expected conflict after change of version", err)
+	}
 	g.DatasetID = uuid.New()
 	if _, err := New(db, g); err == nil {
 		t.Fatal("wrong dataset")

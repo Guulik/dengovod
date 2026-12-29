@@ -116,8 +116,12 @@ func (s *session) write(ctx context.Context, _ *mcp.CallToolRequest, c change) (
 	// the live grant that authorized the same request.
 	fingerprint := sha256.Sum256([]byte(c.Action + "\x00" + c.Version + "\x00" + c.Command))
 	if result.Replay {
-		if prior, ok := s.receipts[id]; !ok || prior != fingerprint {
+		prior, ok := s.receipts[id]
+		if !ok {
 			return nil, nil, denied
+		}
+		if prior != fingerprint {
+			return nil, nil, errors.New("COMMAND_ID_REUSED")
 		}
 	} else {
 		preview := describe(c, result)
