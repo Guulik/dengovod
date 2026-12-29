@@ -37,7 +37,7 @@ export function SalaryTemplate({ apply }: { apply: (lines: AllocationLine[]) => 
   }
   return (
     <div className="grid gap-2">
-      <Button type="button" variant="secondary" disabled={loading} onClick={load}>
+      <Button data-template-action type="button" variant="secondary" aria-disabled={loading} aria-busy={loading} onClick={load}>
         {loading ? 'Загружаем…' : 'По шаблону зарплаты'}
       </Button>
       <p className="text-sm text-stone-600">Подставим месячные взносы из планов целей. Их можно поправить на этот раз. Перевод только после подтверждения.</p>

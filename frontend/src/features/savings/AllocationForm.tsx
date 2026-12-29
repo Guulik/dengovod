@@ -54,7 +54,7 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate, renderTempla
     if (!editor) return
     const invalid = editor.querySelector<HTMLElement>('[aria-invalid="true"]')
     if (invalid) invalid.focus()
-    else if (!editor.contains(document.activeElement)) editor.querySelector('select')?.focus()
+    else if (!editor.contains(document.activeElement)) editor.querySelector<HTMLElement>('[data-template-action], select')?.focus()
   }, [review, version, notice, creating, rows[0]?.key])
 
   if (review !== null && review !== version) {
@@ -186,9 +186,9 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate, renderTempla
         return (
           <fieldset key={row.key} className="grid min-w-0 grid-cols-1 gap-3 rounded-2xl bg-stone-100 p-3">
             <Field label={`Цель ${index + 1}`}>
-              <Select className="min-w-0" autoFocus={!row.goal && !row.goalTouched} value={goal?.id ?? ''} required
+              <Select className="min-w-0" autoFocus={!(renderTemplate && rows.length === 1 && !row.value) && !row.goal && !row.goalTouched} value={goal?.id ?? ''} required
                 aria-invalid={!!goalError} aria-describedby={goalError ? errorId : undefined}
-                onBlur={() => { if (!row.goal) update({ goalTouched: true }) }}
+                onBlur={() => { if (!row.goal && (!renderTemplate || row.value || rows.length > 1)) update({ goalTouched: true }) }}
                 onChange={e => update({ goal: e.target.value })}>
                 <option value="">Выберите цель</option>
                 {active.map(g => (
