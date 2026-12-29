@@ -4,7 +4,7 @@ import { addDays, parseISO } from 'date-fns'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys, useCalendar } from '../../api/hooks'
-import { today, toApiDate } from '../../lib/dates'
+import { formatDate, today, toApiDate } from '../../lib/dates'
 import { useAuthStore } from '../../stores/authStore'
 import { useUIStore } from '../../stores/uiStore'
 import { deferred, occurrenceFixture, receipt, userA } from '../../test/fixtures'
@@ -291,8 +291,7 @@ it.each([false, true])('reads ongoing, cancelled and confirmed ranges through th
   expect(fetcher).toHaveBeenCalledTimes(fallback ? 2 : 1)
 })
 
-it('returns to the start after cancellation in the middle, keeping the bounds and identity on restore', async () => {
-  const start = '2026-11-14'
+it.each(['2026-11-14', '2026-10-15'])('returns to the start %s after mid-period cancellation and preserves keyboard navigation and restore', async start => {
   const plan = {
     ...occurrenceFixture, kind: 'EXPENSE', comment: 'Warcraft', scheduled_date: start, date_to: '2026-11-16',
     amount_min: { amount: 130000, currency: 'RUB' }, amount: { amount: 180000, currency: 'RUB' },
@@ -307,22 +306,39 @@ it('returns to the start after cancellation in the middle, keeping the bounds an
     }
     if (!url.includes('/calendar?')) return failure('ANCHOR_REQUIRED')
     const item = { ...plan, version: version(), status: actions.length === 1 ? 'CANCELLED' : 'PLANNED' }
-    return Response.json({ version: version(), summary: null, days: [
-      { date: start, ...totals, day_cost: cost, events: [item] },
-      { date: today(), ...totals, day_cost: cost, events: [] },
-    ] })
+    const params = new URLSearchParams(url.split('?')[1])
+    const from = params.get('from')!
+    const to = params.get('to')!
+    return Response.json({
+      version: version(), summary: null,
+      ongoing_ranges: start < from && item.status === 'PLANNED' ? [item] : [],
+      days: [
+        ...(start >= from ? [{ date: start, ...totals, day_cost: cost, events: [item] }] : []),
+        ...(today() <= to ? [{ date: today(), ...totals, day_cost: cost, events: [] }] : []),
+      ],
+    })
   }))
   useUIStore.getState().setSelectedDate(today())
   render(<Dashboard />, { wrapper })
-  fireEvent.click(await screen.findByRole('button', { name: 'Отменить план' }))
-  const restore = await screen.findByRole('button', { name: 'Восстановить план' })
+  const cancel = await screen.findByRole('button', { name: 'Отменить план' })
+  cancel.focus()
+  fireEvent.click(cancel)
+  await screen.findByRole('button', { name: 'Восстановить план' })
   expect(useUIStore.getState().selectedDate).toBe(start)
   const cancelled = screen.getByRole('article', { name: /Warcraft/ })
   expect(cancelled).toHaveTextContent('1 300–1 800 ₽')
-  expect(cancelled).toHaveTextContent('14 ноября 2026 – 16 ноября 2026')
-  fireEvent.click(restore)
+  expect(cancelled).toHaveTextContent(formatDate(start) + ' – 16 ноября 2026')
+  const notice = screen.getByText('План отменён. Восстановить его можно в записях за ' + formatDate(start) + '.')
+  expect(notice.closest('[role="status"]')).toHaveFocus()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByRole('complementary')).toBeNull()
+  const selected = document.querySelector('td[data-date="' + start + '"] button')!
+  expect(selected).toHaveFocus()
+  fireEvent.click(selected)
+  fireEvent.click(await screen.findByRole('button', { name: 'Восстановить план' }))
   await screen.findByRole('button', { name: 'Отменить план' })
+  expect(await screen.findByText('План восстановлен.')).toBeVisible()
   expect(actions).toEqual(['cancel:' + plan.operation_id + ':17', 'restore:' + plan.operation_id + ':18'])
   act(() => useUIStore.getState().setSelectedDate(today()))
-  expect(screen.getAllByRole('article', { name: /Warcraft/ })).toHaveLength(1)
+  expect(await screen.findAllByRole('article', { name: /Warcraft/ })).toHaveLength(1)
 })

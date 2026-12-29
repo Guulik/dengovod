@@ -61,19 +61,33 @@ function StatCard({
   )
 }
 
+const compactRubles = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 2 })
+
+function cellBalance(balance: Money) {
+  const rubles = balance.amount / 100
+  if (Math.abs(rubles) >= 100_000) return compactRubles.format(rubles).replace('\u00a0', ' ')
+  const [whole, fraction] = rubles.toLocaleString('ru-RU').split(',')
+  return fraction ? <>{whole}<wbr />,{fraction}</> : whole
+}
+
 function DayCell({ arg, day, currentDate, ranges }: { ranges: Occurrence[]; arg: DayCellContentArg; day?: CalendarDay; currentDate: string }) {
   if (arg.date.getFullYear() > 9999) return null
   const date = toApiDate(arg.date)
   const isToday = date === currentDate
+  const balance = day && 'expected_balance' in day ? day.expected_balance : null
+  const exactBalance = balance ? formatMoney(balance) : undefined
   const ongoing = day && ranges.some(item => continuesOn(item, date))
+  const description = ongoing ? 'Продолжается период расхода' : exactBalance && `Баланс на конец дня ${exactBalance}`
   return (
-    <button type="button" aria-label={`Открыть ${formatDate(date)}`} aria-description={ongoing ? 'Продолжается период расхода' : undefined} onClick={() => selectDay(date)} className="flex min-h-[4.5rem] w-full flex-col p-1 text-left focus-visible:outline-2 focus-visible:outline-teal-700 sm:min-h-[5.25rem]">
+    <button type="button" aria-label={`Открыть ${formatDate(date)}`} aria-description={description} onClick={() => selectDay(date)} className="flex min-h-[4.5rem] w-full flex-col px-0.5 py-1 text-left sm:px-1 focus-visible:outline-2 focus-visible:outline-teal-700 sm:min-h-[5.25rem]">
       <span className={isToday ? 'grid size-6 place-items-center rounded-full bg-teal-800 text-xs font-bold text-white' : 'text-xs font-bold text-stone-500'}>{arg.dayNumberText}</span>
       {day ? (
         <span className="mt-1 grid w-full flex-1 gap-0.5">
-          <span className="flex items-baseline gap-1 truncate text-[10px] leading-tight sm:text-[11px]">
-            <span className="shrink-0 font-bold uppercase tracking-wide text-stone-400">Б</span>
-            <span className="truncate font-semibold text-stone-700">{'expected_balance' in day && day.expected_balance ? formatMoney(day.expected_balance, true) : '—'}</span>
+          <span className="flex items-baseline gap-1 text-[10px] leading-tight max-[380px]:text-[9px] max-[380px]:tracking-tighter sm:text-[11px]">
+            <span className="hidden font-bold uppercase tracking-wide text-stone-400 sm:inline">Б</span>
+            <span className="whitespace-normal font-semibold text-stone-700" title={exactBalance}>
+              {balance ? <>{cellBalance(balance)}<span className="hidden sm:inline"> ₽</span></> : '—'}
+            </span>
           </span>
           <span className="mt-auto flex min-h-[10px] items-center gap-1">
             {ongoing && <i className="h-1 w-2 shrink-0 rounded-full bg-teal-700" />}
@@ -109,7 +123,7 @@ function CalendarView({ days, onRange, currentDate, ranges }: { ranges: Occurren
     onRange(toApiDate(info.start), toApiDate(subDays(info.end, 1)))
   }, [onRange])
   return (
-    <div className="money-calendar overflow-hidden rounded-3xl border border-white/80 bg-[#fcfbf8] p-2 shadow-sm sm:p-4">
+    <div className="money-calendar max-sm:[&_.fc-daygrid-day-number]:px-0! overflow-hidden rounded-3xl border border-white/80 bg-[#fcfbf8] p-2 shadow-sm sm:p-4">
       <FullCalendar
         ref={calendar}
         key={currentDate}
@@ -128,7 +142,7 @@ function CalendarView({ days, onRange, currentDate, ranges }: { ranges: Occurren
         dayCellContent={(arg) => <DayCell ranges={ranges} arg={arg} day={byDate.get(toApiDate(arg.date))} currentDate={currentDate} />}
       />
       <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-stone-100 px-2 pt-3 text-[11px] text-stone-500">
-        <span><strong className="text-stone-400">Б</strong> — баланс на конец дня</span>
+        <span><strong className="hidden text-stone-400 sm:inline">Б — </strong>Баланс на конец дня, ₽</span>
         <span>₽/д — стоимость дня</span>
         <span><i className="mr-1.5 inline-block size-2 rounded-full bg-emerald-500" />Доход</span>
         <span><i className="mr-1.5 inline-block size-2 rounded-full bg-red-400" />Обязательный расход</span>

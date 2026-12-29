@@ -489,6 +489,32 @@ describe('variable expense confirmation', () => {
     expect(screen.queryByText(/Просрочено/)).toBeNull()
   })
 
+  it('shows the original payment time and period on retry across Moscow midnight', async () => {
+    const instant = '2026-07-10T20:59:58.123Z'
+    vi.setSystemTime(new Date(instant))
+    post = vi.fn().mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(Response.json(receipt))
+    show({ ...game, planned_goal_id: null })
+    fireEvent.click(button('Подтвердить исполнение'))
+    fireEvent.change(screen.getByRole('textbox', { name: /Фактическая сумма/ }), { target: { value: '1500' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(screen.getByLabelText(/Фактические дата/)).toHaveValue('')
+    fireEvent.click(button('Подтвердить факт'))
+    await screen.findByRole('button', { name: 'Повторить подтверждение' })
+    expect((await command('confirm')).fact).toEqual({
+      amount: money(150000), effective_at: instant, goal_id: null, counts_toward_day_budget: true,
+    })
+
+    vi.setSystemTime(new Date('2026-07-10T21:00:03Z'))
+    fireEvent.click(button('Закрыть форму'))
+    fireEvent.click(button('Продолжить ввод'))
+    expect(screen.queryByText(/Дата вне запланированного периода/)).toBeNull()
+    expect(screen.getByText(/2026-07-10 23:59:58 \(Москва\)/)).toBeVisible()
+    expect(screen.getByLabelText(/Фактические дата/)).toHaveValue('2026-07-10T23:59:58.000')
+    fireEvent.click(button('Повторить подтверждение'))
+    await waitFor(() => expect(commands).toHaveLength(2))
+    expect(commands[1]).toEqual(commands[0])
+  })
+
   it('requires a precise price, accepts an overrun and repeats the original source, amount and time', async () => {
     post = vi.fn().mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(Response.json(receipt))
     show(game)

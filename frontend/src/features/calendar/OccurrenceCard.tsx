@@ -8,7 +8,7 @@ import { FundingSelect, PurchaseSummary } from '../events/Funding'
 import { PlanForecast } from '../events/PlanForecast'
 import type { CalendarDay, Occurrence } from '../../api/schemas'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
-import { moscowDate, today } from '../../lib/dates'
+import { formatDate, moscowDate, today } from '../../lib/dates'
 import { formatMoney, parseRubles } from '../../lib/money'
 import { isOverdue, planDates, planPrice } from '../../lib/planRange'
 import { defaultEffectiveTime, effectiveTimeToApi, moscowDateTime } from '../../lib/occurrences'
@@ -44,7 +44,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const [confirming, setConfirming] = useState(start ? occurrence : undefined)
   const [goalId, setGoalId] = useState(occurrence.planned_goal_id)
   const [discard, setDiscard] = useState(false)
-  const [submitted, setSubmitted] = useState<Occurrence>()
+  const [submitted, setSubmitted] = useState<{ item: Occurrence; command: OperationCommand }>()
   const [review, setReview] = useState<Review>()
   const [effectiveTime, setEffectiveTime] = useState(() => initialTime(occurrence))
   const [price, setPrice] = useState('')
@@ -53,7 +53,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const card = useRef<HTMLElement>(null)
   const fields = useRef<HTMLFieldSetElement>(null)
   const alert = useRef<HTMLDivElement>(null)
-  const draft = confirming ?? review?.operation ?? submitted ?? (retry ? occurrence : undefined)
+  const draft = confirming ?? review?.operation ?? submitted?.item ?? (retry ? occurrence : undefined)
   const paymentStatus = pending ? 'pending' : retry ? 'unknown' : 'draft'
   useEffect(() => {
     if (draft) return keepDraft?.(draft, paymentStatus)
@@ -81,7 +81,9 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const actual = item.amount_min ? parseRubles(price) : item.amount.amount
   const validPrice = Number.isSafeInteger(actual) && actual > 0
   const outsidePrice = item.amount_min && validPrice && (actual < item.amount_min.amount || actual > item.amount.amount)
-  const actualDate = effectiveTime.slice(0, 10) || today()
+  const attempt = retry ?? submitted?.command
+  const displayTime = attempt?.action === 'confirm' ? moscowDateTime(new Date(attempt.fact.effective_at)) : effectiveTime
+  const actualDate = displayTime.slice(0, 10) || today()
   const outsidePeriod = item.date_to && actualDate <= today() && (actualDate < item.scheduled_date || actualDate > item.date_to)
   const future = item.scheduled_date > today()
   const unavailable = !item.plan_available
@@ -92,7 +94,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
   const change = async (command: OperationCommand) => {
     const action = interaction?.current
     const origin = document.activeElement
-    setSubmitted(item)
+    setSubmitted({ item, command })
     const result = await send(command)
     setSubmitted(undefined)
     // DayOperations remounts on navigation, including a return to the same date.
@@ -110,9 +112,10 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
     }
     if (command.action === 'confirm') selectOperationDay(moscowDate(new Date(command.fact.effective_at)), card.current)
     if (command.action === 'cancel' && item.date_to && ui.selectedDate !== item.scheduled_date) {
-      // After cancellation the interval links disappear. Restore remains available at the start.
       selectOperationDay(item.scheduled_date, card.current)
+      ui.setNotice(`План отменён. Восстановить его можно в записях за ${formatDate(item.scheduled_date)}.`)
     }
+    if (command.action === 'restore' && item.date_to) ui.setNotice('План восстановлен.')
     if (command.action === 'unconfirm') {
       if (result.plan_restored) selectOperationDay(item.scheduled_date, card.current)
       ui.setNotice(result.plan_restored ? 'Подтверждение снято. План восстановлен.' : 'Подтверждение снято. Исходного плана больше нет.')
@@ -205,7 +208,7 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
             setBudget(false)
           }} />
         </>}
-        <FactFields effectiveTime={effectiveTime} onTimeChange={value => { setEffectiveTime(value); setValidationError('') }} expense={expense && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />
+        <FactFields effectiveTime={displayTime} onTimeChange={value => { setEffectiveTime(value); setValidationError('') }} expense={expense && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />
         {(outsidePrice || outsidePeriod) && <div role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
           {outsidePrice && <p>Сумма вне диапазона {planPrice(item)}. Учтём фактическую цену.</p>}
           {outsidePeriod && <p>Дата вне запланированного периода. Покупку можно подтвердить за фактическую дату.</p>}
@@ -213,7 +216,10 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
         {!pending && !retry && validPrice && expense && state && (!goalId || source) &&
           <PurchaseSummary state={state} amount={actual} source={source} planned={planned} effectiveTime={effectiveTime} />}
       </fieldset>}
-      {error && <div tabIndex={-1} ref={alert}><ErrorNotice>{error} {retry && 'Результат неизвестен. Повтор отправит те же данные.'}</ErrorNotice></div>}
+      {error && <div tabIndex={-1} ref={alert}><ErrorNotice>
+        {error} {retry && 'Результат неизвестен. Повтор отправит те же данные.'}
+        {retry?.action === 'confirm' && ` Время исполнения: ${displayTime.replace('T', ' ')} (Москва).`}
+      </ErrorNotice></div>}
       <div className="flex flex-wrap gap-2">
         {discard ? <div role="alert" className="grid gap-2">
           <p>Отказаться от ввода?{retry && ' Выход не отменяет отправленную операцию. Сначала сверьте календарь.'}</p>
