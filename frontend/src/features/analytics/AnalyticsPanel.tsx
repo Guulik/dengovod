@@ -1,6 +1,6 @@
 import { format, parseISO } from 'date-fns'
 import { ru } from 'date-fns/locale'
-import { ChartNoAxesColumn, ChevronDown } from 'lucide-react'
+import { ChartNoAxesColumn, ChevronDown, RefreshCw } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useSession } from '../../api/hooks'
 import { Button, ErrorNotice, Field, Input } from '../../components/ui'
@@ -38,18 +38,22 @@ function Panel({ standalone }: { standalone: boolean }) {
 
 function MonthlyReport() {
   const [selection, setSelection] = useState<string | null>(null)
-  const { query, valid } = useReport(selection)
+  const { query, valid, offline } = useReport(selection)
   const current = (query.data?.today ?? today()).slice(0, 7)
   return <div className="grid min-w-0 grid-cols-1 gap-3 px-3 pb-4 tabular-nums sm:px-4">
     <div className="flex flex-wrap items-end gap-2">
       <Field label="Месяц отчёта">
-        <Input type="month" className="min-w-0" min="0001-01" max={current} placeholder="ГГГГ-ММ"
+        <Input type="month" className="min-w-0 px-2" min="0001-01" max={current} placeholder="ГГГГ-ММ"
           value={selection ?? current} aria-invalid={!valid} onChange={event => setSelection(event.target.value)} />
       </Field>
-      <Button type="button" variant="secondary" onClick={() => setSelection(null)}>Текущий месяц</Button>
-      <Button type="button" variant="ghost" disabled={!valid} onClick={() => void query.refetch()}>Обновить отчёт</Button>
+      <Button type="button" variant="secondary" className="min-h-11 px-2 text-xs sm:text-sm" onClick={() => setSelection(null)}>Текущий месяц</Button>
+      <Button type="button" variant="ghost" aria-label="Обновить отчёт" title="Обновить отчёт"
+        className="min-h-11 min-w-11 px-2" disabled={!valid || offline} onClick={() => void query.refetch()}>
+        <RefreshCw size={17} aria-hidden="true" /><span className="hidden max-[370px]:inline sm:inline">Обновить отчёт</span>
+      </Button>
     </div>
     {!valid ? <ErrorNotice>Укажите месяц и год.</ErrorNotice>
+      : offline ? <p role="status">Для отчёта нужно подключение к сети.</p>
       : query.isFetching || query.isPending ? <p role="status">Собираем отчёт…</p>
       : query.isError ? <ErrorNotice>{reportError(query.error)}</ErrorNotice>
       : <Results report={query.data} />}
@@ -65,8 +69,8 @@ function Results({ report: r }: { report: Report }) {
   ]
   return <>
     <div>
-      <h3 className="font-semibold" aria-live="polite">По записям за {monthName(r.month)} · по {formatDate(r.through)} включительно</h3>
-      <p className={note}>Только подтверждённые операции по московскому времени, включая покупки из целей. Переводы, сверки и оценка стоимости дня сюда не входят.</p>
+      <h3 className="font-semibold" aria-live="polite">{r.days === 1 ? '' : '1–'}{formatDate(r.through)} · Москва</h3>
+      <p className={note}>Учитываем подтверждённые операции, включая покупки из целей. Исключаем переводы, сверки и плановую стоимость дня.</p>
     </div>
     <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
       {stats.map(([label, value], index) => <div key={label} className={'rounded-2xl p-3 ' + (index ? 'bg-teal-50 text-teal-950' : 'bg-teal-800 text-white')}>
@@ -74,9 +78,8 @@ function Results({ report: r }: { report: Report }) {
       </div>)}
     </dl>
     <p className={note}>
-      Среднее считаем за все дни с начала месяца, включая дни без покупок. Дней в расчёте — {r.days}.
-      {' '}Разница доходов и расходов — {money(r.surplus_kopecks)}. Её доля в доходах показывает, сколько удалось сберечь по записям.
-      {' '}Минус означает перерасход. Пропущенные записи могут исказить результат.
+      В среднем учтены все дни с начала месяца. Доходы за вычетом расходов — {money(r.surplus_kopecks)}.
+      {' '}Доля сбережений показывает, какая часть доходов осталась по записям. Минус означает перерасход. Пропуски влияют на результат.
     </p>
     {r.categories.length === 0 ? <p className={box}>Пока нет подтверждённых расходов за этот месяц.</p> :
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -125,7 +128,7 @@ function Plan({ report: r }: { report: Report }) {
     <p className={note}>В плане весь месяц по дате начала и верхней цене, включая оплаченные операции. Отменённые планы исключены. Факт отнесён к дате исполнения.</p>
     <p className="font-semibold text-teal-900">Точность плана расходов · {plan.accuracy_percent === null ? 'Нет покупок с планом' :
       percent(plan.accuracy_percent) + ' (' + plan.matched + ' из ' + plan.compared + ')'}</p>
-    <p className={note}>Среди покупок месяца с сохранившимся планом считаем совпадения по сроку и сумме с учётом диапазонов.
+    <p className={note}>Сравниваем дату и сумму покупки с планом. Попадание в диапазон считаем совпадением.
       {' '}Покупок без плана — {plan.without_plan}. Если занести план вместе с оплатой, точность может оказаться завышенной.</p>
   </section>
 }

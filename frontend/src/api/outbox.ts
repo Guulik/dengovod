@@ -38,22 +38,24 @@ export function parseQueue(values: unknown[], scope: Scope) {
 }
 
 const changedEvent = 'dengovod-outbox'
+// One channel per document. Local changes are already invalidated by the mutation.
+let channel: BroadcastChannel | undefined
 function notify(confirmed: boolean) {
   window.dispatchEvent(new Event(changedEvent))
-  if (typeof BroadcastChannel !== 'undefined') {
-    const channel = new BroadcastChannel(changedEvent)
-    channel.postMessage(confirmed ? 'confirmed' : 'refresh')
-    channel.close()
-  }
+  channel?.postMessage(confirmed ? 'confirmed' : 'refresh')
 }
 export function observeQueue(refresh: () => void, confirmed: () => void) {
-  const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(changedEvent) : null
-  channel?.addEventListener('message', event => {
+  if (typeof BroadcastChannel !== 'undefined') channel ??= new BroadcastChannel(changedEvent)
+  const onMessage = (event: MessageEvent) => {
     refresh()
     if (event.data === 'confirmed') confirmed()
-  })
+  }
+  channel?.addEventListener('message', onMessage)
   window.addEventListener(changedEvent, refresh)
-  return () => { channel?.close(); window.removeEventListener(changedEvent, refresh) }
+  return () => {
+    channel?.removeEventListener('message', onMessage)
+    window.removeEventListener(changedEvent, refresh)
+  }
 }
 
 export async function readQueue(session: Session, scope: Scope) {
@@ -68,9 +70,8 @@ function key(item: Entry) {
 
 async function write(item: Entry, remove = false) {
   try {
-    await transaction('outbox', 'readwrite', store => remove
-      ? store.delete(key(item)) as IDBRequest<unknown>
-      : store.put(item, key(item)) as IDBRequest<unknown>)
+    if (remove) await transaction('outbox', 'readwrite', store => store.delete(key(item)))
+    else await transaction('outbox', 'readwrite', store => store.put(item, key(item)))
   } catch {
     storageFailure()
     throw new ApiError(0, 'STORAGE', 'Не удалось записать данные на устройстве. Проверьте свободное место и доступ к хранилищу.')

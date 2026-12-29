@@ -106,7 +106,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
   const dataset = useAuthStore(state => state.dataset)
   const { send, pending, retry, message, stale } = useOperationCommand()
   const queuedRetry = retry?.action === 'create' && !!dataset
-  const offlineUnavailable = !existing && offline && !dataset
+  const offlineUnavailable = !existing && offline && (!dataset || typeof indexedDB === 'undefined')
   const [goalId, setGoalId] = useState(existing?.planned_goal_id ?? spendingGoalId)
   const [discard, setDiscard] = useState(false)
   const [budget, setBudget] = useState(false)
@@ -280,7 +280,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
         </fieldset>
         {!existing && (offline || queuedRetry) && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
           {offlineUnavailable ? 'Для автономной записи сначала подключитесь к серверу и обновите данные профиля.'
-            : queuedRetry ? 'Команда осталась на устройстве. После закрытия формы её можно повторить из очереди.'
+            : queuedRetry ? 'Операция сохранена на устройстве. Можно закрыть форму и проверить очередь синхронизации.'
             : 'Операция останется на этом устройстве до подключения. Баланс и календарь обновятся после синхронизации.'}
         </p>}
         {error && <div ref={alert} tabIndex={-1}><ErrorNotice>{error} {retry && 'Результат неизвестен. Повтор отправит те же данные.'}</ErrorNotice></div>}

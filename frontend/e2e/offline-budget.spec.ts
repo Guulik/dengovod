@@ -174,3 +174,36 @@ test('после истечения сессии очередь доступна
   await expect(balance(page)).toContainText(/9\s*876,55/)
   expect(await operationsOn(request, profile.headers)).toHaveLength(1)
 })
+
+test('смена UUID базы блокирует старый план до отправки и скрывает его содержимое', async ({ page, context, request, deployment }) => {
+  await deployment({ version: 'A' })
+  const profile = await seedProfile(request, 10000)
+  await startProfile(page, profile.login)
+  await expect(balance(page)).toContainText(/10\s*000/)
+  await context.setOffline(true)
+  // Simulate the UUID remembered on a device before an independent database restore.
+  await page.evaluate(() => {
+    const key = 'dengovod-auth'
+    const data = JSON.parse(localStorage.getItem(key)!)
+    data.state.dataset = crypto.randomUUID()
+    localStorage.setItem(key, JSON.stringify(data))
+  })
+  await page.reload()
+  await expect(balance(page)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Добавить операцию' }).click()
+  const form = page.getByRole('dialog', { name: 'Новая операция' })
+  await form.getByLabel('Сумма, ₽', { exact: true }).fill('15')
+  await form.getByLabel('Комментарий').fill('Запланированный музей')
+  await form.getByRole('button', { name: 'Сохранить на устройстве' }).click()
+  await expect(queue(page)).toContainText('Запланированный музей')
+  const posts: string[] = []
+  page.on('request', req => { if (req.url().endsWith('/operations/create')) posts.push(req.url()) })
+  await context.setOffline(false)
+  await expect(queue(page)).toContainText('База изменилась')
+  await expect(page.getByText('Запланированный музей', { exact: false })).toHaveCount(0)
+  await page.reload()
+  await expect(balance(page)).toContainText(/10\s*000/)
+  await expect(queue(page)).toContainText('База изменилась')
+  expect(posts).toHaveLength(0)
+  expect(await operationsOn(request, profile.headers)).toHaveLength(0)
+})

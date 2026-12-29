@@ -4,7 +4,7 @@ import { toApiDate } from '../lib/dates'
 import { assertScope, budgetScope, storageFailure } from '../pwa/budgetIdentity'
 import { transaction } from '../pwa/budgetDB'
 import { ApiError, apiRequest } from './client'
-import { assertCurrentSession, type Session } from './session'
+import type { Session } from './session'
 
 export function completeInterval(days: { date: string }[], from: string, to: string) {
   const start = parseISO(from)
@@ -28,10 +28,9 @@ export async function snapshotRequest<T extends object>(
   const scope = await budgetScope(session)
   if (!scope) return apiRequest(path, schema, options)
   const key = [scope.owner, scope.dataset, path]
-  function check() {
+  const check = () => {
     signal.throwIfAborted()
-    assertCurrentSession(session)
-    if (scope) assertScope(session, scope)
+    assertScope(session, scope)
   }
   check()
   let value: T

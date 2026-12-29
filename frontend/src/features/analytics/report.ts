@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ApiError, apiRequest } from '../../api/client'
 import { queryKeys, useSession } from '../../api/hooks'
+import { usePwaState } from '../../pwa/state'
 
 const month = z.string().regex(/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/)
 const amount = z.int().nonnegative()
@@ -29,16 +30,17 @@ export type Report = z.infer<typeof reportSchema>
 
 export function useReport(selection: string | null) {
   const session = useSession()
+  const offline = usePwaState(state => state.offline)
   const valid = selection === null || month.safeParse(selection).success
   const query = useQuery({
-    queryKey: [...queryKeys.session(session.sessionId), 'analytics', selection],
+    queryKey: [...queryKeys.session(session.sessionId), 'analytics', selection, offline],
     queryFn: ({ signal }) => apiRequest('/analytics' + (selection ? '?month=' + selection : ''),
       reportSchema.refine(r => r.month === (selection ?? r.today.slice(0, 7)) &&
         r.through.startsWith(r.month) && r.through <= r.today && r.trend.at(-1)?.month === r.month),
       { signal, session }),
-    networkMode: 'always', enabled: valid && !!session.token, retry: false, staleTime: 0,
+    networkMode: 'always', enabled: !offline && valid && !!session.token, retry: false, staleTime: 0, gcTime: 0,
   })
-  return { query, valid }
+  return { query, valid, offline }
 }
 
 export function reportError(error: unknown) {

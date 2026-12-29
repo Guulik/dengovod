@@ -41,8 +41,12 @@ export function installSessionIsolation(client: QueryClient) {
   const syncLogin = (event: StorageEvent) => {
     if (event.key !== null && event.key !== 'dengovod-auth') return
     const { token, user } = useAuthStore.getState()
-    const saved = JSON.parse(localStorage.getItem('dengovod-auth') ?? 'null')?.state
-    if (token && (token !== saved?.token || user?.id !== saved?.user?.id)) window.location.reload()
+    if (!token) return
+    try {
+      const saved = JSON.parse(localStorage.getItem('dengovod-auth') ?? 'null')?.state
+      if (token === saved?.token && user?.id === saved?.user?.id) return
+    } catch { /* A malformed persisted session must close the private view too. */ }
+    window.location.reload()
   }
   window.addEventListener('storage', syncLogin)
   const unsubscribe = useAuthStore.subscribe((state, previous) => {

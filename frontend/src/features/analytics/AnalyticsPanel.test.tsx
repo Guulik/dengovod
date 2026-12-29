@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { queryKeys } from '../../api/hooks'
 import { installSessionIsolation } from '../../api/session'
+import { usePwaState } from '../../pwa/state'
 import { useAuthStore } from '../../stores/authStore'
 import { deferred, userA, userB } from '../../test/fixtures'
 import { AnalyticsPanel } from './AnalyticsPanel'
@@ -53,6 +54,7 @@ afterEach(() => {
   stop()
   client.clear()
   act(() => useAuthStore.getState().logout())
+  act(() => usePwaState.setState({ offline: false }))
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -171,4 +173,21 @@ it('does not show an older online report as fresh offline data', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('нужно подключение к сети')
   expect(screen.queryByText('Такси')).toBeNull()
   expect(reads).toHaveLength(1)
+})
+
+it('hides the previous result on network loss and refreshes the selected month on reconnect', async () => {
+  openReport()
+  await screen.findByText('Такси')
+  respond = async () => Response.json(empty)
+  select('2026-01')
+  await screen.findByText('Нет доходов')
+  act(() => usePwaState.setState({ offline: true }))
+  expect(screen.queryByText('Нет доходов')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent('нужно подключение к сети')
+  expect(button('Обновить отчёт')).toBeDisabled()
+  expect(reads).toHaveLength(2)
+  act(() => usePwaState.setState({ offline: false }))
+  expect(await screen.findByText('Нет доходов')).toBeVisible()
+  expect(reads.at(-1)).toBe('/api/v1/analytics?month=2026-01')
+  expect(reads).toHaveLength(3)
 })

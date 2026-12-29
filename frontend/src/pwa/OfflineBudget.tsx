@@ -1,6 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useAuthStore } from '../stores/authStore'
 import { currentSession, isCurrentSession } from '../api/session'
 import { queryKeys, useCategories } from '../api/hooks'
 import { dismissRejection, observeQueue, readQueue, syncQueue } from '../api/outbox'
@@ -36,7 +35,6 @@ export function OfflineBudget() {
   const [queue, setQueue] = useState<Queue>()
   const [busy, setBusy] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const dataset = useAuthStore(state => state.dataset)
   const times = useSyncExternalStore(cache.subscribe, () => updateTimes(client, offline))
   useUpdateBlocker(busy)
   useCategories(typeof indexedDB !== 'undefined')
@@ -120,7 +118,7 @@ export function OfflineBudget() {
         </li>)}</ul>
       </>}
       {!offline && (identityError || times || entries.some(item => item.status !== 'rejected')) &&
-        <Button className="justify-self-start" type="button" variant="secondary" disabled={busy || !dataset && !identityError} onClick={retry}>
+        <Button className="justify-self-start" type="button" variant="secondary" disabled={busy} onClick={retry}>
           {busy ? 'Синхронизация…' : 'Повторить синхронизацию'}
         </Button>}
     </div>
