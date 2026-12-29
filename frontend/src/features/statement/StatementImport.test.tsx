@@ -90,6 +90,9 @@ it('keeps keyboard focus inside the dialog during preview and after the response
   button('Проверить выписку').focus()
   fireEvent.click(button('Проверить выписку'))
   expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+  for (const shiftKey of [false, true]) {
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey })).toBe(false)
+  }
   request.resolve(Response.json(preview))
   expect(await screen.findByLabelText('Выбрать строку 2')).toHaveFocus()
 })

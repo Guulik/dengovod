@@ -36,7 +36,21 @@ test('select historical facts, lose the final response and safely retry that lin
   await expect(preview).toBeDisabled()
   await modal.getByLabel(/Разрешаю отправить/).check()
   expect(previews).toHaveLength(0)
-  await preview.click()
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/v1/import/preview', async route => {
+    await gate
+    await route.continue()
+  })
+  try {
+    await preview.press('Enter')
+    await expect(modal.locator('[aria-busy=true]')).toBeFocused()
+    for (const key of ['Shift+Tab', 'Tab']) {
+      await page.keyboard.press(key)
+      await expect(modal.locator('[aria-busy=true]')).toBeFocused()
+    }
+  } finally { release() }
+  await expect(modal.getByLabel('Выбрать строку 2')).toBeFocused()
   await expect(modal.getByText('Возможный повтор')).toHaveCount(2)
   expect(previews).toEqual([JSON.stringify({ csv })])
   await expect(modal.getByRole('checkbox', { checked: true })).toHaveCount(0)
