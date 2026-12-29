@@ -23,7 +23,8 @@ function check(row: Row, budget: Budget) {
 
 export function PurchaseForm({ budget, blocked, reset }: { budget: Budget; blocked: boolean; reset: () => void }) {
   const session = useSession()
-  const [rows, setRows] = useState(() => [empty(0, budget.today)])
+  const [draft, setDraft] = useState<Row[]>()
+  const rows = draft ?? [empty(0, budget.today)]
   const id = useRef(0)
   const request = useRef<AbortController | null>(null)
   const [pending, setPending] = useState(false)
@@ -33,7 +34,7 @@ export function PurchaseForm({ budget, blocked, reset }: { budget: Budget; block
   const form = useRef<HTMLFormElement>(null)
   const feedback = useRef<HTMLDivElement>(null)
   const focusRow = useRef<number | null>(null)
-  useDraftGuard(rows.length > 1 || !!rows[0].amount || !!rows[0].goal || rows[0].date !== budget.today)
+  useDraftGuard(!!draft)
   const checks = rows.map(row => check(row, budget))
 
   function clear() {
@@ -53,7 +54,7 @@ export function PurchaseForm({ budget, blocked, reset }: { budget: Budget; block
     if (focusRow.current === null) return
     form.current?.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')[focusRow.current]?.focus()
     focusRow.current = null
-  }, [rows])
+  })
 
   useLayoutEffect(() => {
     if ((error || outcome) && form.current?.contains(document.activeElement)) feedback.current?.focus()
@@ -66,7 +67,8 @@ export function PurchaseForm({ budget, blocked, reset }: { budget: Budget; block
   function edit(next: Row[], focus: number | null = null) {
     clear()
     focusRow.current = focus
-    setRows(next)
+    const first = next[0]
+    setDraft(next.length === 1 && !first.amount && !first.goal && first.date === budget.today ? undefined : next)
   }
 
   async function calculate(event: FormEvent) {

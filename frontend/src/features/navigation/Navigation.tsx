@@ -6,7 +6,7 @@ export function Navigation({ active, open }: Pick<ReturnType<typeof useNavigatio
     {sections.map(({ id, label, Icon }) => <a key={id} href={'#' + id}
       aria-current={id === active ? 'location' : undefined}
       onClick={event => { event.preventDefault(); open(id) }}
-      className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-semibold text-stone-600 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-700 aria-current:bg-teal-800 aria-current:text-white lg:flex-row lg:gap-2 lg:text-sm">
+      className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-semibold text-stone-600 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-700 aria-[current=location]:bg-teal-800 aria-[current=location]:text-white lg:flex-row lg:gap-2 lg:text-sm">
       <Icon size={19} aria-hidden />{label}
     </a>)}
   </nav>

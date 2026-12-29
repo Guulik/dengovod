@@ -4,7 +4,7 @@ import type { DayCellContentArg, DatesSetArg } from '@fullcalendar/core'
 import { endOfMonth, format, parseISO, startOfMonth, subDays } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import { CalendarDays, Clock3, Coins, Plus, TrendingUp, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { useBalance, useCalendar, useForecast } from '../../api/hooks'
 import type { CalendarDay, Money, Occurrence } from '../../api/schemas'
@@ -117,7 +117,9 @@ function DayCell({ arg, day, currentDate, ranges }: { ranges: Occurrence[]; arg:
 // FullCalendar takes an exclusive upper bound and includes trailing days of the next month.
 const calendarLimit = { end: new Date(10000, 0, 1) }
 
-function CalendarView({ days, onRange, currentDate, ranges }: { ranges: Occurrence[]; days: CalendarDay[]; onRange: (from: string, to: string) => void; currentDate: string }) {
+// Section changes and planning reads do not change calendar cells.
+const emptyDays: CalendarDay[] = []
+const CalendarView = memo(function CalendarView({ days, onRange, currentDate, ranges }: { ranges: Occurrence[]; days: CalendarDay[]; onRange: (from: string, to: string) => void; currentDate: string }) {
   const calendar = useRef<FullCalendar>(null)
   const visibleMonth = useRef(useUIStore.getState().visibleMonth ?? currentDate)
   const selectedDate = useUIStore(state => state.selectedDate)
@@ -159,7 +161,7 @@ function CalendarView({ days, onRange, currentDate, ranges }: { ranges: Occurren
       </div>
     </div>
   )
-}
+})
 
 function DayOperations({ day, anchor, interaction }: { day?: CalendarDay; anchor?: string; interaction: RefObject<number> }) {
   // A background refresh may move a plan off this day while the user is still
@@ -275,7 +277,7 @@ export function Dashboard() {
   const currentDate = useFinancialDateRefresh()
   const savings = useSavings()
   const navigation = useNavigation()
-  const planning = usePlanning(currentDate, !savings.isLoading)
+  const planning = usePlanning(currentDate)
   const [range, setRange] = useState(() => {
     const now = parseISO(today())
     return { from: toApiDate(startOfMonth(now)), to: toApiDate(endOfMonth(now)) }
@@ -351,7 +353,7 @@ export function Dashboard() {
               />
           )}
           <div className={`mt-5 grid gap-5 ${selectedDate ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
-            <CalendarView ranges={ranges} days={calendar.data?.days ?? []} onRange={onRange} currentDate={currentDate} />
+            <CalendarView ranges={ranges} days={calendar.data?.days ?? emptyDays} onRange={onRange} currentDate={currentDate} />
             <DayDetail day={selectedDay} explanation={explanation} anchor={currentBalance?.anchor?.anchored_at} />
           </div>
         </div>

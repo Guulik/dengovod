@@ -27,8 +27,10 @@ export function JointGoals({ goals, through, known, before }: Props) {
   const gap = goals.first_gap
   const originals = new Map(before?.items.map(goal => [goal.goal_id, goal]))
   return <div className="grid min-w-0 grid-cols-1 gap-3">
-    <p className="text-base font-semibold">По известным срокам в месяц · {before && money(before.required_kopecks) + ' → '}
-      <strong>{money(goals.required_kopecks)}</strong></p>
+    {goals.items.some(item => item.required_kopecks !== null)
+      ? <p className="text-base font-semibold">По известным срокам в месяц · {before && money(before.required_kopecks) + ' → '}
+        <strong>{money(goals.required_kopecks)}</strong></p>
+      : <p>Ежемесячных ориентиров пока нет.</p>}
     {!known ? <p>Сверьте свободный остаток, чтобы проверить все взносы вместе.</p> :
       gap ? <>
         <Shortfall gap={gap} through={through} />

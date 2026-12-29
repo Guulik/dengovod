@@ -5,7 +5,7 @@ import { queryKeys, useSession } from '../../api/hooks'
 import { usePwaState } from '../../pwa/state'
 import { baselineSchema, planningError } from './contract'
 
-export function usePlanning(date: string, enabled = true) {
+export function usePlanning(date: string) {
   const session = useSession()
   const { sessionId } = session
   const offline = usePwaState(state => state.offline)
@@ -13,7 +13,7 @@ export function usePlanning(date: string, enabled = true) {
   const query = useQuery({
     queryKey: [...queryKeys.session(sessionId), 'planning'],
     queryFn: ({ signal }) => apiRequest('/planning', baselineSchema, { session, signal }),
-    enabled: !!session.token && enabled && !offline, retry: false, networkMode: 'always', gcTime: 0,
+    enabled: !!session.token && !offline, staleTime: 0, retry: false, networkMode: 'always', gcTime: 0,
   })
 
   // Target and plan settings have their own revisions and do not update the financial version.
