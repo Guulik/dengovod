@@ -1,4 +1,5 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
+import { commandId } from '../events/useOperationCommand'
 import { currentSession } from '../../api/session'
 import { Button, Field, Input, Select } from '../../components/ui'
 import { formatKopecks } from '../../lib/money'
@@ -19,8 +20,12 @@ export function PurchaseTemplates(props: Props) {
   const dataset = useAuthStore(s => s.dataset)
   const identityError = useBudgetStatus(s => s.identityError)
   if (!owner || props.draft.kind !== 'EXPENSE') return null
-  if (!dataset || identityError || typeof indexedDB === 'undefined') return <Unavailable />
+  if (!dataset || identityError || !hasStorage()) return <Unavailable />
   return <Panel key={`${session}:${owner}:${dataset}`} {...props} />
+}
+
+function hasStorage() {
+  try { return !!globalThis.indexedDB } catch { return false }
 }
 
 function Unavailable() {
@@ -29,6 +34,9 @@ function Unavailable() {
 
 function Panel({ draft, categories, onApply }: Props) {
   const id = useId()
+  // Return focus before a button is disabled or removed inside the operation dialog.
+  const panel = useRef<HTMLDivElement>(null)
+  const focusToggle = () => panel.current?.querySelector('button')?.focus()
   const [session] = useState(currentSession)
   const [list, setList] = useState<Awaited<ReturnType<typeof accessTemplates>>>()
   const [busy, setBusy] = useState(false)
@@ -58,6 +66,7 @@ function Panel({ draft, categories, onApply }: Props) {
 
   async function refresh(change?: Change) {
     if (busy) return
+    if (change) focusToggle()
     setBusy(true)
     setFailed(false)
     try {
@@ -77,19 +86,20 @@ function Panel({ draft, categories, onApply }: Props) {
   function save(rename: boolean) {
     const fields = rename ? item : values
     if (!fields || !label) return
-    const value = { ...fields, name: label, id: item?.id ?? crypto.randomUUID(), revision: crypto.randomUUID() }
+    const value = { ...fields, name: label, id: item?.id ?? commandId(), revision: commandId() }
     void refresh(item ? { action: 'update', previous: item, value } : { action: 'create', value })
   }
 
   function apply() {
     if (!list || !item || !empty || missing) return
     try { checkScope(session, list.scope) } catch { unavailable(); return }
+    focusToggle()
     onApply(purchaseFields(item))
     setNotice('Проверьте покупку. Изменения в форме не меняют шаблон.')
   }
 
   return (
-    <div className="grid min-w-0 gap-2 rounded-xl bg-stone-100 p-3 text-sm wrap-anywhere">
+    <div ref={panel} className="grid min-w-0 gap-2 rounded-xl bg-stone-100 p-3 text-sm wrap-anywhere">
       <Button type="button" variant="secondary" aria-disabled={busy} aria-controls={id} aria-expanded={!!list}
         onClick={() => { if (busy) return; if (list) { setList(undefined); choose('') } else void refresh() }}>
         Шаблоны покупок
@@ -124,13 +134,13 @@ function Panel({ draft, categories, onApply }: Props) {
             </Button>
             {item && <>
               {label !== item.name && <Button type="button" variant="secondary" disabled={!label} onClick={() => save(true)}>Переименовать шаблон</Button>}
-              <Button type="button" variant="danger" onClick={() => setDeleting(true)}>Удалить шаблон</Button>
+              <Button type="button" variant="danger" onClick={() => { focusToggle(); setDeleting(true) }}>Удалить шаблон</Button>
             </>}
           </>}
           {deleting && item && <>
             <p>Удалить шаблон «{item.name}» с этого устройства?</p>
             <Button type="button" variant="danger" onClick={() => void refresh({ action: 'delete', previous: item })}>Да, удалить шаблон</Button>
-            <Button type="button" variant="secondary" onClick={() => setDeleting(false)}>Оставить шаблон</Button>
+            <Button type="button" variant="secondary" onClick={() => { focusToggle(); setDeleting(false) }}>Оставить шаблон</Button>
           </>}
           {notice && <p role="status">{notice}</p>}
         </fieldset>}

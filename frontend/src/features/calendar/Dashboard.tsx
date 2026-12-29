@@ -18,6 +18,7 @@ import { useUIStore } from '../../stores/uiStore'
 import { useSavings } from '../../api/savings'
 import { CushionCalculator } from '../cushion/CushionCalculator'
 import { ForecastHistory } from '../forecast-history/ForecastHistory'
+import { StatementImport } from '../statement/StatementImport'
 import { AnalyticsPanel } from '../analytics/AnalyticsPanel'
 import { useNavigation } from '../navigation/useNavigation'
 import { Navigation } from '../navigation/Navigation'
@@ -367,7 +368,7 @@ export function Dashboard() {
           <PlanningPanel planning={planning} />
         </div>
         <div id="analytics" tabIndex={-1} className="budget-anchor" aria-label="Отчёты" role="group">
-          {navigation.analyticsOpen ? <AnalyticsPanel standalone /> :
+          {navigation.analyticsOpen ? <><AnalyticsPanel standalone /><StatementImport /></> :
             <Button className="mt-4 w-full" variant="secondary" onClick={() => navigation.open('analytics')}>Открыть аналитику</Button>}
         </div>
       </main>

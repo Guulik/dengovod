@@ -30,7 +30,7 @@ function applyTheme() {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#111817' : '#f4f1e9')
 }
 
-// Also runs when the early, network-only script is unavailable in the offline shell.
+// Restore the choice even if the early script failed to load.
 applyTheme()
 system?.addEventListener('change', applyTheme)
 
