@@ -8,10 +8,14 @@ else
     TAILSCALE_URL = ./scripts/tailscale-url.sh
 endif
 
-.PHONY: dev dev-backend dev-frontend dev-remote tailscale-setup tailscale-url test build
+.PHONY: demo dev dev-backend dev-frontend dev-remote tailscale-setup tailscale-url test build
 
 dev:
 	$(MAKE) -j2 dev-backend dev-frontend
+
+# Reuse the prepared production build and the private demo directory.
+demo:
+	@exec ./scripts/demo.sh serve
 
 # Read the address only after setup. Never fall back to a bare --host.
 dev-remote: remote_ip = $(firstword $(shell tailscale ip -4))
