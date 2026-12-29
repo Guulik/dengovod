@@ -5,6 +5,7 @@ import { SignedAmount } from '../events/Funding'
 import type { CalendarDay, Occurrence } from '../../api/schemas'
 import { Button, ErrorNotice, Modal } from '../../components/ui'
 import { formatDate, moscowDate, today } from '../../lib/dates'
+import { planDates, planPrice } from '../../lib/planRange'
 import { formatMoney } from '../../lib/money'
 import { useUIStore } from '../../stores/uiStore'
 import { selectOperationDay, target, useOperationCommand } from '../events/useOperationCommand'
@@ -48,7 +49,7 @@ function CorrectionEffects({ snapshot }: { snapshot: Review }) {
   const { plan, planName, payment, paymentName } = correctionSources(snapshot)
   const amount = formatMoney(operation.amount)
   const returned = payment?.id === plan?.id && payment ? operation.amount.amount : 0
-  const planned = operation.necessity === 'REQUIRED' ? operation.amount.amount : 0
+  const planned = operation.necessity === 'REQUIRED' ? (operation.planned_amount ?? operation.amount).amount : 0
   return <>
     {payment && <>
       {payment.archived_at && <p>Цель «{paymentName}» снова станет активной.</p>}
@@ -60,7 +61,7 @@ function CorrectionEffects({ snapshot }: { snapshot: Review }) {
       {plan && plan.id !== payment?.id && <p>Цель плана «{planName}» {plan.archived_at ? 'останется в архиве' : 'не изменится'}. Остаток <SignedAmount value={plan.balance} />.</p>}
     </> : operation.plan_available ? <>
       {plan?.archived_at && plan.id !== payment?.id && <p>Цель «{planName}» снова станет активной.</p>}
-      <p>Вернётся план на {formatDate(operation.scheduled_date)} · {amount} · {operation.necessity === 'OPTIONAL' ? 'необязательный' : 'обязательный'} · {plan ? `из цели «${planName}»` : 'из свободных денег'}.</p>
+      <p>Вернётся план на {planDates(operation)} · {planPrice(operation)} · {operation.necessity === 'OPTIONAL' ? 'необязательный' : 'обязательный'} · {plan ? `из цели «${planName}»` : 'из свободных денег'}.</p>
       {plan && plan.id !== payment?.id && <p>В цели «{planName}» останется <SignedAmount value={plan.balance} />.</p>}
       {/* Archived goals have no open plans. This will be the only one. */}
       {plan?.archived_at && <p>Прогноз на {formatDate(operation.scheduled_date)} · <SignedAmount value={plan.balance} delta={returned - planned} /></p>}
@@ -83,7 +84,7 @@ export function OperationReview({ snapshot, onClose, onResolved }: {
   useEffect(() => { if (message) alert.current?.focus() }, [message])
   const fact = operation.status === 'CONFIRMED'
   const date = operation.effective_at ? moscowDate(new Date(operation.effective_at)) : operation.scheduled_date
-  const amount = formatMoney(operation.amount)
+  const amount = fact ? formatMoney(operation.amount) : planPrice(operation)
   const beforeAnchor = operation.effective_at && anchor && Date.parse(operation.effective_at) < Date.parse(anchor)
   const estimate = fact && operation.counts_toward_day_budget && day ? dayEstimate(day, operation) : null
   const confirmLabel = action === 'delete'
@@ -119,7 +120,7 @@ export function OperationReview({ snapshot, onClose, onResolved }: {
   return (
     <Modal open title={reviewTitles[action]} onClose={pending ? undefined : onClose}>
       <div ref={panel} data-day-draft={pending || retry ? '' : undefined} className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere text-stone-700">
-        <p className="font-bold">{title} · {operation.kind === 'EXPENSE' ? 'Расход' : 'Доход'} {amount} · {formatDate(date)}</p>
+        <p className="font-bold">{title} · {operation.kind === 'EXPENSE' ? 'Расход' : 'Доход'} {amount} · {fact ? formatDate(date) : planDates(operation)}</p>
         {operation.kind === 'EXPENSE' && <p>Источник {fact ? 'оплаты' : 'плана'} · {(fact ? paymentName : planName) ?? 'Свободные деньги'}</p>}
         {fact ? <>
           {action === 'delete' && <p>Факт будет удалён без возврата плана. Баланс и прогноз пересчитаются.</p>}

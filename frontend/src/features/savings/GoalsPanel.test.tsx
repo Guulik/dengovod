@@ -331,3 +331,34 @@ it.each(['card', 'dialog'])('requires verification after abandoning a lost goal 
   expect(card().getByRole('button', { name: 'Потратить' })).toBeEnabled()
   expect(post).toHaveBeenCalledTimes(1)
 })
+
+it('shows a period through its last day in the goal, including archive blockers and payment', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date(asOf))
+  const plan = {
+    operation_id: occurrenceFixture.operation_id, goal_id: rent.id,
+    scheduled_date: '2026-11-13', date_to: initial.financial_date,
+    amount: money(180000), amount_min: money(130000), comment: 'Warcraft',
+    category_id: null, necessity: 'REQUIRED' as const,
+  }
+  const item = { ...occurrenceFixture, ...plan, planned_goal_id: rent.id, kind: 'EXPENSE' }
+  const calendar = queryKeys.calendar(currentSession().sessionId, plan.scheduled_date, plan.scheduled_date)
+  client.setQueryData(calendar, { days: [{ date: plan.scheduled_date, events: [item] }] })
+  show({ plans: [plan] })
+  expect(card().getByRole('button', { name: /Какие платежи учтены/ })).not.toHaveTextContent('Просрочено')
+  fireEvent.click(card().getByRole('button', { name: 'Архивировать' }))
+  const blocker = dialog().getByRole('button', { name: /Warcraft/ })
+  expect(blocker).toHaveTextContent('1 300–1 800 ₽')
+  expect(blocker).toHaveTextContent('13 ноября 2026 – 15 ноября 2026')
+  expect(blocker).not.toHaveTextContent('Просрочено')
+  click('Закрыть')
+  fireEvent.click(card().getByRole('button', { name: 'Потратить' }))
+  click(/Warcraft/)
+  const price = dialog().getByLabelText(/Фактическая сумма/)
+  expect(price).toHaveFocus()
+  change(price, '1500')
+  click('Подтвердить факт')
+  await waitFor(() => expect(post).toHaveBeenCalledOnce())
+  expect(JSON.parse(post.mock.calls[0][1])).toMatchObject({
+    operation_id: plan.operation_id, fact: { goal_id: rent.id, amount: money(150000), counts_toward_day_budget: false },
+  })
+})

@@ -5,6 +5,7 @@ import { savingsStateSchema } from '../../api/savings'
 import { operationsCalendarSchema } from '../../api/schemas'
 import { Button, ErrorNotice, Modal } from '../../components/ui'
 import { formatDate } from '../../lib/dates'
+import { planDates, planPrice } from '../../lib/planRange'
 import { formatMoney } from '../../lib/money'
 
 // Read only the affected day and balances. Never replay an abandoned POST.
@@ -31,7 +32,8 @@ export function CheckPrevious({ date, cancel, checked }: { date: string; cancel:
       {data && <>
         {data.items.length === 0 && <p>На эту дату операций нет.</p>}
         <ul>{data.items.map(item => <li key={item.operation_id}>
-          {{ CONFIRMED: 'Факт', PLANNED: 'План', CANCELLED: 'Отменено' }[item.status]} · {item.comment || (item.kind === 'INCOME' ? 'Доход' : 'Расход')} · {formatMoney(item.amount)}
+          {{ CONFIRMED: 'Факт', PLANNED: 'План', CANCELLED: 'Отменено' }[item.status]} · {item.comment || (item.kind === 'INCOME' ? 'Доход' : 'Расход')} · {item.status === 'CONFIRMED' ? formatMoney(item.amount) : planPrice(item)}
+          {item.date_to && item.status !== 'CONFIRMED' && ' · ' + planDates(item)}
         </li>)}</ul>
         <p>Свободно сейчас · {data.state.free ? formatMoney(data.state.free) : 'остаток неизвестен'}</p>
         <ul>{data.state.goals.map(goal => <li key={goal.id}>{goal.name} · {formatMoney(goal.balance)}</li>)}</ul>

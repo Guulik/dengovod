@@ -104,10 +104,12 @@ function useInvalidateFinancials(session: Session) {
 
 export type OperationPlan = Pick<Occurrence, 'kind' | 'necessity' | 'category_id' | 'comment'> & {
   date: string
+  date_to?: string
   amount: Money
+  amount_min?: Money
   goal_id: string | null
 }
-type Fact = { goal_id: string | null; effective_at: string; counts_toward_day_budget: boolean }
+type Fact = { amount?: Money; goal_id: string | null; effective_at: string; counts_toward_day_budget: boolean }
 type Target = { operation_id: string; expected_version: string }
 export type OperationCommand = { command_id: string } & (
   | { action: 'create'; plan: OperationPlan; fact?: Fact }
@@ -122,7 +124,7 @@ export function useOperation() {
   const invalidate = useInvalidateFinancials(session)
   return useMutation({ networkMode: 'always', retry: false,
     mutationFn: ({ action, ...body }: OperationCommand) => apiRequest(
-      `/operations/${action}`, operationReceiptSchema, { method: 'POST', body: { ...body, funding_aware: true }, session },
+      `/operations/${action}`, operationReceiptSchema, { method: 'POST', body: { ...body, funding_aware: true, range_aware: action === 'edit' ? true : undefined }, session },
     ),
     onSuccess: invalidate,
     onError: (error) => {

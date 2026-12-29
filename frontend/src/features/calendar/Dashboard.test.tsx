@@ -6,14 +6,14 @@ import { Dashboard } from './Dashboard'
 import { useUIStore } from '../../stores/uiStore'
 import { useCalendar } from '../../api/hooks'
 import { ApiError } from '../../api/client'
-import type { CalendarDay, Forecast } from '../../api/schemas'
+import type { CalendarDay, Forecast, Occurrence } from '../../api/schemas'
 import { useAuthStore } from '../../stores/authStore'
 import { deferred, occurrenceFixture, receipt, userA } from '../../test/fixtures'
 
 const state = vi.hoisted(() => ({
   forecast: { data: undefined as Forecast | undefined, error: null as Error | null, isLoading: true },
   balance: { data: undefined as { computed_balance: { amount: number; currency: 'RUB' }; needs_balance_review: boolean } | undefined, error: null as Error | null, isLoading: true },
-  calendar: { data: undefined as { days: CalendarDay[]; summary: Forecast | null } | undefined, error: null as Error | null, isLoading: true },
+  calendar: { data: undefined as { days: CalendarDay[]; ongoing_ranges?: Occurrence[]; summary: Forecast | null } | undefined, error: null as Error | null, isLoading: true },
 }))
 vi.mock('../../api/hooks', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../api/hooks')>(),
@@ -331,4 +331,40 @@ describe('calendar remains available during financial loading', () => {
     expect(view.container.querySelector<HTMLElement>('.fc-day-today')?.dataset.date).toBe('2026-12-07')
     expect(useUIStore.getState().selectedDate).toBe('2026-10-10')
   })
+})
+
+it('shows both overlapping plans once through the last day, keeping a changed price until the user leaves', () => {
+  vi.useFakeTimers().setSystemTime(new Date('2026-08-02T10:00:00Z'))
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  vi.stubGlobal('confirm', confirm)
+  const july = {
+    ...occurrenceFixture, kind: 'EXPENSE' as const, comment: 'Warcraft', scheduled_date: '2026-07-30',
+    date_to: '2026-08-02', amount_min: { amount: 130000, currency: 'RUB' as const },
+    amount: { amount: 180000, currency: 'RUB' as const },
+  }
+  const august = { ...july, operation_id: 'august', comment: 'Книги', scheduled_date: '2026-08-01', date_to: '2026-08-03' }
+  const days = ['01', '02', '03'].map(day => ({
+    date: '2026-08-' + day, day_cost: occurrenceFixture.amount, events: day === '01' ? [august] : [],
+  }))
+  state.calendar.data = { summary: null, days, ongoing_ranges: [july, july] }
+  const view = showDashboard()
+  const dateButton = (day: string) => view.container.querySelector(`td[data-date="2026-08-${day}"] button`)!
+  expect(dateButton('02')).toHaveAccessibleDescription('Продолжается период расхода')
+  fireEvent.click(dateButton('02'))
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+  expect(days[1].events).toEqual([])
+  const game = within(screen.getByRole('article', { name: /Warcraft/ }))
+  expect(game.getByText(/Срок/)).toHaveTextContent('30 июля 2026 – 2 августа 2026')
+  expect(game.queryByText('Просрочено')).toBeNull()
+  fireEvent.click(game.getByRole('button', { name: /Подтвердить исполнение/ }))
+  const price = game.getByRole('textbox', { name: /Фактическая сумма/ })
+  expect(price).toHaveFocus()
+  fireEvent.change(price, { target: { value: '1350,99' } })
+  fireEvent.click(dateButton('03'))
+  expect(price).toHaveValue('1350,99')
+  expect(useUIStore.getState().selectedDate).toBe('2026-08-02')
+  fireEvent.click(dateButton('03'))
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+  expect(screen.getByRole('article', { name: /Книги/ })).toBeVisible()
 })

@@ -465,3 +465,106 @@ it('allows correcting a separate optional plan even when the goal forecast is be
     plan: { goal_id: vacation.id, comment: 'Другая поездка', necessity: 'OPTIONAL' },
   })
 })
+
+describe('variable expense confirmation', () => {
+  const game = {
+    ...expense, comment: 'Warcraft', scheduled_date: '2026-07-08', date_to: date,
+    amount_min: money(130000), amount: money(180000),
+  }
+  it('keeps both preview ranges in the UI, sending just the start and maximum, and dates overdue by the end', async () => {
+    const previousRange = { ...previous, amount_min: money(155000), date_to: date }
+    state = savingsStateSchema.parse({ ...snapshot, plans: [previousRange] })
+    expect(state.plans[0]).toEqual(previousRange)
+    preview = async () => Response.json({ forecast: money(-10000), plans: [previousRange] })
+    show(game)
+    await screen.findByText(/К дате платежа не хватает/)
+    expect(previews).toEqual([{
+      expected_version: snapshot.version, operation_id: game.operation_id, goal_id: vacation.id,
+      scheduled_date: game.scheduled_date, amount: game.amount.amount, necessity: 'REQUIRED',
+    }])
+    fireEvent.click(screen.getByText('Какие платежи учтены'))
+    const [old, current] = screen.getAllByRole('listitem')
+    expect(old).toHaveTextContent('Отель · 9 июля 2026 – 10 июля 2026 · 1 550–3 000 ₽')
+    expect(current).toHaveTextContent('Warcraft · 8 июля 2026 – 10 июля 2026 · 1 300–1 800 ₽')
+    expect(screen.queryByText(/Просрочено/)).toBeNull()
+  })
+
+  it('requires a precise price, accepts an overrun and repeats the original source, amount and time', async () => {
+    post = vi.fn().mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(Response.json(receipt))
+    show(game)
+    fireEvent.click(button(/^Подтвердить исполнение/))
+    const price = screen.getByRole('textbox', { name: /Фактическая сумма/ })
+    const submit = button('Подтвердить факт')
+    expect(price).toHaveFocus()
+    for (const value of ['', '0', '-1', '0,001', '90071992547409,92']) {
+      fireEvent.change(price, { target: { value } })
+      expect(submit).toBeDisabled()
+      expect(screen.queryByText(/После покупки/)).toBeNull()
+    }
+    expect(commands).toHaveLength(0)
+    fireEvent.change(price, { target: { value: '1950,01' } })
+    expect(screen.getByText(/Сумма вне диапазона/)).toBeVisible()
+    expect(screen.getByText(/В цели «Отпуск»/)).toHaveTextContent('30 000 ₽ → 28 049,99 ₽')
+    expect(screen.getByText(/Бюджет дня/)).toBeVisible()
+    expect(screen.getByLabelText(/Фактические дата/)).toHaveValue('')
+    fireEvent.keyDown(price, { key: 'Escape' })
+    fireEvent.click(button('Продолжить ввод'))
+    expect(price).toHaveFocus()
+    expect(price).toHaveValue('1950,01')
+    fireEvent.click(button('Подтвердить факт'))
+    const retry = await screen.findByRole('button', { name: 'Повторить подтверждение' })
+    const payload = await command('confirm')
+    expect(payload.range_aware).toBeUndefined()
+    expect(payload.fact).toEqual({
+      amount: money(195001), goal_id: vacation.id, effective_at: snapshot.as_of.replace('Z', '.000Z'), counts_toward_day_budget: false,
+    })
+    expect(price).toBeDisabled()
+    vi.setSystemTime(new Date('2026-07-11T13:30:00Z'))
+    fireEvent.click(retry)
+    await waitFor(() => expect(commands).toHaveLength(2))
+    expect(commands[1]).toEqual(commands[0])
+  })
+
+  it.each(['1200', '1300', '1800'])('accepts %s with only a price range and allows switching to free money', async value => {
+    show({ ...game, scheduled_date: date, date_to: undefined })
+    fireEvent.click(button(/^Подтвердить исполнение/))
+    input('Откуда оплатить', '')
+    fireEvent.change(screen.getByRole('textbox', { name: /Фактическая сумма/ }), { target: { value } })
+    expect(!!screen.queryByText(/Сумма вне диапазона/)).toBe(value === '1200')
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(button('Подтвердить факт'))
+    expect((await command('confirm')).fact).toMatchObject({
+      goal_id: null, amount: money(Number(value) * 100), counts_toward_day_budget: true,
+    })
+  })
+
+  it('keeps a fixed price and permits a real date before the period but never in the future', async () => {
+    show({ ...game, amount_min: undefined })
+    fireEvent.click(button(/^Подтвердить исполнение/))
+    expect(screen.queryByRole('textbox', { name: /Фактическая сумма/ })).toBeNull()
+    const time = screen.getByLabelText(/Фактические дата/)
+    fireEvent.change(time, { target: { value: '2026-07-11T11:00' } })
+    fireEvent.click(button('Подтвердить факт'))
+    expect(screen.getByText(/не может быть в будущем/)).toBeVisible()
+    expect(commands).toHaveLength(0)
+    fireEvent.change(time, { target: { value: '2026-07-07T11:00' } })
+    expect(screen.getByText(/Дата вне запланированного периода/)).toBeVisible()
+    fireEvent.click(button('Подтвердить факт'))
+    expect((await command('confirm')).fact).toEqual({
+      goal_id: vacation.id, effective_at: '2026-07-07T08:00:00.000Z', counts_toward_day_budget: false,
+    })
+  })
+
+  it('shows the real refund and original projection separately when restoring an archived goal', async () => {
+    state = archivedState
+    show({ ...game, status: 'CONFIRMED', effective_at: '2026-07-10T08:00:00Z', amount: money(155000),
+      planned_amount: game.amount, funded_goal_id: vacation.id })
+    fireEvent.click(button(/^Снять подтверждение/))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/вернутся/)).toHaveTextContent('1 550 ₽')
+    expect(dialog.getByText(/Вернётся план/)).toHaveTextContent('8 июля 2026 – 10 июля 2026 · 1 300–1 800 ₽')
+    expect(dialog.getByText(/Прогноз на/)).toHaveTextContent('−250 ₽')
+    fireEvent.click(dialog.getByRole('button', { name: 'Восстановить цель и снять подтверждение' }))
+    expect((await command('unconfirm')).restore_archived_goal_ids).toEqual([vacation.id])
+  })
+})

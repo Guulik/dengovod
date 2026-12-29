@@ -314,7 +314,7 @@ describe('single operation editor', () => {
     expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/operations/edit')
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-      funding_aware: true, command_id: expect.any(String), operation_id: selected.operation_id, expected_version: '17',
+      funding_aware: true, range_aware: true, command_id: expect.any(String), operation_id: selected.operation_id, expected_version: '17',
       plan: { goal_id: null, amount: { amount: 160001, currency: 'RUB' }, date: '2026-11-19', comment: 'Зарплата', category_id: null, kind: 'INCOME', necessity: 'REQUIRED' },
     })
   })
@@ -339,5 +339,186 @@ describe('single operation editor', () => {
     fireEvent.change(screen.getByLabelText('Дата операции'), { target: { value: '9999-12-31' } })
     expect(screen.queryByRole('option', { name: 'Факт — уже исполнено' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Фактические дата и время (Москва)')).not.toBeInTheDocument()
+  })
+})
+
+describe('expense estimates', () => {
+  const amount = { amount: 180000, currency: 'RUB' as const }
+  const amountMin = { amount: 130000, currency: 'RUB' as const }
+  const ranged = {
+    ...occurrenceFixture, kind: 'EXPENSE' as const, comment: 'Warcraft',
+    amount, amount_min: amountMin, scheduled_date: '2026-07-28', date_to: '2026-07-31',
+  }
+  const change = (field: string, value: string) => fireEvent.change(screen.getByLabelText(field), { target: { value } })
+  const toggle = (field: string) => fireEvent.click(screen.getByLabelText(field))
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-07-27T10:00:00Z'))
+    useUIStore.getState().setSelectedDate(ranged.scheduled_date)
+  })
+
+  it.each([
+    { price: true, period: false },
+    { price: false, period: true },
+    { price: true, period: true },
+  ])('saves one expense with price range $price and period $period', async ({ price, period }) => {
+    const post = vi.fn().mockResolvedValue(Response.json(receipt))
+    vi.stubGlobal('fetch', post)
+    show()
+    change('Сумма, ₽', '1 800')
+    change('Комментарий', 'Warcraft')
+    if (price) {
+      toggle('Диапазон суммы')
+      expect(screen.getByLabelText('Сумма до, ₽')).toHaveValue('1 800')
+      change('Сумма от, ₽', '1300')
+    }
+    if (period) {
+      toggle('Период')
+      expect(screen.getByLabelText('Начало периода')).toHaveValue(ranged.scheduled_date)
+      change('Конец периода', ranged.date_to)
+    }
+    expect(screen.getByRole('status')).toHaveTextContent('В прогнозе с 28 июля 2026 один раз учтём 1 800 ₽. Фактический остаток не изменится.')
+    save()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0][0]).toBe('/api/v1/operations/create')
+    expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({
+      command_id: expect.any(String), funding_aware: true,
+      plan: {
+        date: ranged.scheduled_date, amount, kind: 'EXPENSE', necessity: 'REQUIRED',
+        ...(price && { amount_min: amountMin }), ...(period && { date_to: ranged.date_to }),
+        category_id: null, comment: 'Warcraft', goal_id: null,
+      },
+    })
+  })
+
+  it.each([
+    ['Сумма от, ₽', '', /Введите положительную/],
+    ['Сумма от, ₽', '0', /Введите положительную/],
+    ['Сумма от, ₽', '0.001', /Введите положительную/],
+    ['Сумма от, ₽', '90071992547409,92', /Введите положительную/],
+    ['Сумма от, ₽', '1800', /Минимум должен/],
+    ['Сумма от, ₽', '1800,01', /Минимум должен/],
+    ['Конец периода', '', /Выберите дату окончания/],
+    ['Конец периода', '2026-02-29', /Выберите дату окончания/],
+    ['Конец периода', '2026-07-28', /Конец периода должен/],
+    ['Конец периода', '2026-07-27', /Конец периода должен/],
+  ] as const)('rejects invalid %s = %s, hides estimate and focuses the error', async (field, value, error) => {
+    const post = vi.fn()
+    vi.stubGlobal('fetch', post)
+    useUIStore.getState().openEvent(ranged)
+    show()
+    const input = screen.getByLabelText(field)
+    change(field, value)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    save()
+    expect(await screen.findByText(error)).toBeVisible()
+    await waitFor(() => expect(input).toHaveFocus())
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('revalidates both comparisons after changing the start and maximum, retries the same edit down to a kopeck', async () => {
+    const post = vi.fn().mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(Response.json(receipt))
+    vi.stubGlobal('fetch', post)
+    useUIStore.getState().openEvent(ranged)
+    show()
+    change('Сумма от, ₽', '90071992547409,90')
+    change('Конец периода', '2026-07-27')
+    save()
+    expect(await screen.findByText(/Минимум должен/)).toBeVisible()
+    expect(screen.getByText(/Конец периода должен/)).toBeVisible()
+    change('Сумма до, ₽', '90071992547409.91')
+    change('Начало периода', '2026-07-26')
+    await waitFor(() => expect(screen.queryByText(/Минимум должен|Конец периода должен/)).not.toBeInTheDocument())
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Продолжить ввод' }))
+    save()
+    const retry = await screen.findByRole('button', { name: 'Повторить сохранение' })
+    expect(screen.getByLabelText('Сумма от, ₽')).toBeDisabled()
+    expect(screen.getByLabelText('Конец периода')).toBeDisabled()
+    expect(post.mock.calls[0][0]).toBe('/api/v1/operations/edit')
+    expect(JSON.parse(post.mock.calls[0][1].body)).toMatchObject({
+      range_aware: true, expected_version: ranged.version, operation_id: ranged.operation_id,
+      plan: { date: '2026-07-26', date_to: '2026-07-27', amount: { amount: Number.MAX_SAFE_INTEGER }, amount_min: { amount: Number.MAX_SAFE_INTEGER - 1 } },
+    })
+    fireEvent.click(retry)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(post.mock.calls[1][1].body).toBe(post.mock.calls[0][1].body)
+  })
+
+  it('can remove both bounds on edit, retaining the start and maximum', async () => {
+    const post = vi.fn().mockResolvedValue(Response.json(receipt))
+    vi.stubGlobal('fetch', post)
+    useUIStore.getState().openEvent(ranged)
+    show()
+    expect(screen.getByLabelText('Сумма от, ₽')).toHaveValue('1300')
+    expect(screen.getByLabelText('Конец периода')).toHaveValue('2026-07-31')
+    toggle('Период')
+    toggle('Диапазон суммы')
+    save()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    const body = JSON.parse(post.mock.calls[0][1].body)
+    expect(body.range_aware).toBe(true)
+    expect(body.plan).toEqual({ date: ranged.scheduled_date, amount, comment: 'Warcraft', kind: 'EXPENSE', necessity: 'REQUIRED', goal_id: null, category_id: null })
+  })
+
+  it.each(['INCOME', 'CONFIRMED'])('retains draft bounds across switches and omits them for %s', async mode => {
+    const post = vi.fn().mockResolvedValue(Response.json(receipt))
+    vi.stubGlobal('fetch', post)
+    useUIStore.getState().setSelectedDate(today())
+    show()
+    toggle('Диапазон суммы')
+    toggle('Период')
+    change('Сумма от, ₽', '1300,01')
+    change('Сумма до, ₽', '1800')
+    change('Конец периода', ranged.date_to)
+    const switchMode = () => mode === 'INCOME' ? toggle('Доход') : change('Состояние', 'CONFIRMED')
+    switchMode()
+    expect(screen.queryByLabelText('Период')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Диапазон суммы')).not.toBeInTheDocument()
+    if (mode === 'INCOME') toggle('Расход')
+    else change('Состояние', 'PLANNED')
+    expect(screen.getByLabelText('Сумма от, ₽')).toHaveValue('1300,01')
+    expect(screen.getByLabelText('Конец периода')).toHaveValue(ranged.date_to)
+    change('Сумма от, ₽', '0')
+    switchMode()
+    save()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    const body = JSON.parse(post.mock.calls[0][1].body)
+    expect(body.plan).toMatchObject({ amount, kind: mode === 'INCOME' ? 'INCOME' : 'EXPENSE' })
+    expect(body.plan).not.toHaveProperty('amount_min')
+    expect(body.plan).not.toHaveProperty('date_to')
+    expect(Boolean(body.fact)).toBe(mode === 'CONFIRMED')
+  })
+
+  it('previews a goal using only the start and maximum, then saves both bounds with the same source', async () => {
+    const fetchMock = vi.fn(async (url: string, _init: RequestInit) => url.endsWith('/savings/preview')
+      ? Response.json({ forecast: { ...amount, amount: 120000 }, plans: [] })
+      : Response.json(receipt))
+    vi.stubGlobal('fetch', fetchMock)
+    client.setQueryData(queryKeys.savings(currentSession().sessionId), {
+      version: 'state:17', financial_date: today(),
+      goals: [{ id: userA.id, name: 'Игры', balance: { ...amount, amount: 300000 }, archived_at: null }],
+    })
+    useUIStore.getState().openEvent({ ...ranged, planned_goal_id: userA.id })
+    show()
+    expect(await screen.findByText(/Прогноз на 28 июля/)).toHaveTextContent('1 200 ₽')
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/savings/preview')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+      goal_id: userA.id, expected_version: 'state:17', operation_id: ranged.operation_id,
+      scheduled_date: ranged.scheduled_date, amount: amount.amount, necessity: 'REQUIRED',
+    })
+    change('Сумма от, ₽', '1300,05')
+    change('Конец периода', '2026-08-01')
+    expect(screen.getByText(/План ·/)).toHaveTextContent(/1 августа 2026.*1 300,05/)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    save()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const edits = fetchMock.mock.calls.filter(([url]) => url.endsWith('/operations/edit'))
+    expect(edits).toHaveLength(1)
+    expect(JSON.parse(edits[0][1].body as string).plan).toMatchObject({
+      goal_id: userA.id, amount, amount_min: { amount: 130005 }, date: ranged.scheduled_date, date_to: '2026-08-01',
+    })
   })
 })

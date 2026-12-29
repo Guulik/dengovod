@@ -3,8 +3,7 @@ import { useCalendar, useCategories } from '../../api/hooks'
 import type { Occurrence } from '../../api/schemas'
 import type { SavingsPlan, SavingsState } from '../../api/savings'
 import { Button, ErrorNotice } from '../../components/ui'
-import { formatDate } from '../../lib/dates'
-import { formatMoney } from '../../lib/money'
+import { isOverdue, planDates, planPrice } from '../../lib/planRange'
 import { OccurrenceCard, type KeepPayment } from '../calendar/OccurrenceCard'
 
 type Draft = { pinned?: Occurrence; keepDraft: KeepPayment }
@@ -49,11 +48,11 @@ export function GoalPlans({ plans, state, refresh, confirm, finish, pinned, keep
             <button type="button" aria-expanded={expanded} disabled={!!pinned} onClick={() => setSelected(expanded ? undefined : plan)}
               className="grid min-w-0 gap-1 rounded-xl border border-stone-200 bg-white p-3 text-left text-sm hover:border-teal-600 focus-visible:outline-teal-700">
               <span className="flex flex-wrap justify-between gap-x-2 font-semibold text-teal-900">
-                <span>{title}</span><span>{formatMoney(plan.amount)}</span>
+                <span>{title}</span><span>{planPrice(plan)}</span>
               </span>
               {plan.comment.trim() && category && <span>{category}</span>}
-              <span>{formatDate(plan.scheduled_date)} · {plan.necessity === 'REQUIRED' ? 'Обязательный' : 'Необязательный'}</span>
-              {plan.scheduled_date < state.financial_date && <strong className="text-amber-900">Просрочено</strong>}
+              <span>{planDates(plan)} · {plan.necessity === 'REQUIRED' ? 'Обязательный' : 'Необязательный'}</span>
+              {isOverdue(plan, state.financial_date) && <strong className="text-amber-900">Просрочено</strong>}
             </button>
             {expanded && <SelectedPlan plan={plan} pinned={pinned} keepDraft={keepDraft} revision={state.revision} confirm={confirm} resolved={abandoned => {
               if (confirm || abandoned) return finish(abandoned)
