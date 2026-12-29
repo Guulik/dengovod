@@ -65,6 +65,7 @@ func NewRouter(app *service.App) http.Handler {
 			r.Use(noStore, h.auth)
 			r.Get("/sync/identity", h.syncIdentity)
 			r.Get("/analytics", h.getAnalytics)
+			r.Post("/import/preview", h.previewStatement)
 			r.Get("/planning", h.planning)
 			r.Post("/planning", h.planning)
 			r.Get("/play", h.getPlay)
