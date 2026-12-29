@@ -384,3 +384,41 @@ func TestExpenseRangesIndependentOverflowByExtension(t *testing.T) {
 	businessMoney(t, row, "amount", 180_000)
 	playFields(t, row, opBody{"date_to": rangeMid})
 }
+
+// A single old rule can supply both an ongoing plan and its exact sibling
+// today. Posting and correcting one must not hide or charge the other.
+func TestExpenseRangesIndependentSiblingOnPaymentDay(t *testing.T) {
+	q := newOpQA(t, rangeMid)
+	q.setup(1_000_000, rangeMid+"T09:00:00Z", 0, rangeMid)
+	q.oldRule(domain.EventKindExpense, 60_000, rangeMid, rangeEnd)
+	sibling := q.one(rangeMid, "PLANNED", 60_000)
+	moved := q.one(rangeEnd, "PLANNED", 60_000)
+	edit := awareGoalCommand(moved.edit(warcraftPlan(nil)))
+	edit["range_aware"] = true
+	q.send("edit", edit)
+	checkPlan := func() opEntry {
+		t.Helper()
+		q.totals(1_000_000, 760_000)
+		rows := q.rangeWindow(rangeMid, rangeEnd, map[string]string{sibling.ID: rangeMid, moved.ID: "ongoing"})
+		warcraftBounds(t, rows[moved.ID], moved.ID, 180_000)
+		_, day := q.day(rangeMid, 1)
+		businessMoney(t, day, "required_total", 60_000)
+		businessMoney(t, day, "expected_balance", 760_000)
+		q.rangeCushion(opBody{"reserve_kopecks": 200_000}, opBody{"target_kopecks": "240000", "deficit_kopecks": "40000"})
+		return opEntry{ID: moved.ID, Version: businessField[string](t, rows[moved.ID], "version")}
+	}
+	q.send("confirm", rangePayment(checkPlan(), rangeMid+"T11:00:00Z", 135_001, nil, false))
+	q.reopen()
+	q.totals(864_999, 804_999)
+	rows := q.rangeWindow(rangeStart, rangeEnd, map[string]string{sibling.ID: rangeMid, moved.ID: rangeMid})
+	playFields(t, rows[sibling.ID], opBody{"status": "PLANNED"})
+	playFields(t, rows[moved.ID], opBody{"status": "CONFIRMED"})
+	warcraftBounds(t, rows[moved.ID], moved.ID, 135_001)
+	_, day := q.day(rangeMid, 2)
+	businessMoney(t, day, "required_total", 195_001)
+	paid := opEntry{ID: moved.ID, Version: businessField[string](t, rows[moved.ID], "version")}
+	q.send("unconfirm", awareGoalCommand(paid.command()))
+	q.send("delete", awareGoalCommand(checkPlan().command()))
+	q.rangeWindow(rangeStart, rangeEnd, map[string]string{sibling.ID: rangeMid})
+	q.totals(1_000_000, 940_000)
+}

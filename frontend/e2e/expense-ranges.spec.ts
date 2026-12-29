@@ -385,7 +385,7 @@ test('пересекающиеся периоды не дублируют рас
   await one.getByRole('button', { name: /^Отменить план/ }).click()
   await expect(life(page)).toContainText(rublesPattern(8200))
   expect((await owner.read(first, tomorrow)).ongoing).toEqual([])
-  await selectDay(page, earlier)
+  await expect(dayDetail(page).getByRole('heading', { name: displayedDate(earlier), exact: true })).toBeVisible()
   await expect(one).toContainText('Отменено · Обязательный расход')
   await expect(one).toContainText(rangePrice)
   await expect(one).toContainText(displayedDate(today))
@@ -437,4 +437,54 @@ test('календарь без итогов показывает продолж
   }])
   expect(data.days).toMatchObject([{ events: [] }, { events: [] }, { events: [] }])
   await assertNoHorizontalOverflow(page)
+})
+
+test('крайние цены включены в диапазон, подушка до оплаты считает максимум один раз', async ({ page, request }) => {
+  const owner = await profile(request)
+  const { today } = owner
+  const start = shiftDate(today, -2)
+  const end = shiftDate(today, 1)
+  const id = await owner.seed('Страховка', start, end)
+  await loginUI(page, owner.login)
+  const title = 'На сколько хватит подушки?'
+  await page.getByRole('button', { name: title, exact: true }).click()
+  const modal = page.getByRole('dialog', { name: title, exact: true })
+  await modal.getByRole('textbox', { name: /^Сумма подушки/ }).fill('1500')
+  await modal.getByRole('textbox', { name: 'Срок, дней', exact: true }).fill('2')
+  await modal.getByRole('button', { name: 'Рассчитать', exact: true }).click()
+  const result = modal.getByRole('status')
+  await expect(result).toContainText('0 полных дней')
+  await expect(result).toContainText('Первая нехватка — ' + displayedDate(today))
+  await expect(result).toContainText(/Не хватает 300\s*₽/)
+  await expect(result.getByRole('listitem').filter({ hasText: 'Страховка' })).toHaveCount(1)
+  await expect(result.getByText(/^На 2 дня нужно/)).toContainText(rublesPattern(1800))
+  await page.keyboard.press('Escape')
+  await expect(modal).toBeHidden()
+
+  const row = rowFor(page, 'Страховка')
+  for (const amount of [1300, 1800]) {
+    await selectDay(page, today)
+    await visiblePlan(row, start, end)
+    await row.getByRole('button', { name: /^Подтвердить исполнение/ }).click()
+    const price = actualPrice(row)
+    await price.fill('1299,99')
+    await expect(row).toContainText('Сумма вне диапазона')
+    await expect(confirm(row)).toBeEnabled()
+    await price.fill(String(amount))
+    await expect(row).not.toContainText('Сумма вне диапазона')
+    const sent = page.waitForResponse('**/api/v1/operations/confirm')
+    await confirm(row).click()
+    const response = await sent
+    expect(response.status()).toBe(200)
+    expect(response.request().postDataJSON()).toMatchObject({ operation_id: id, fact: { amount: money(amount * 100) } })
+    await expect(row).toContainText('Факт · Обязательный расход')
+    await expect(row).toContainText(rublesPattern(-amount))
+    await expect(balance(page)).toContainText(rublesPattern(10000 - amount))
+    expect((await owner.read(start, end)).events).toMatchObject([{
+      operation_id: id, displayed_on: today, amount: money(amount * 100), amount_min: money(130000), planned_amount: money(180000),
+    }])
+    await row.getByRole('button', { name: /^Снять подтверждение/ }).click()
+    await visiblePlan(row, start, end)
+    await expect(balance(page)).toContainText(rublesPattern(10000))
+  }
 })
