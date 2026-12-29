@@ -418,6 +418,26 @@ describe('expense estimates', () => {
     expect(post).not.toHaveBeenCalled()
   })
 
+  it('rejects a partially typed native end date even when the previous date is still valid', async () => {
+    const post = vi.fn()
+    vi.stubGlobal('fetch', post)
+    useUIStore.getState().openEvent(ranged)
+    show()
+    const end = screen.getByLabelText('Конец периода') as HTMLInputElement
+    vi.spyOn(end.validity, 'badInput', 'get').mockReturnValue(true)
+    save()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Завершите ввод даты или числа операции')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('uses the end date for overdue free-money plans and does not promise a future deduction', () => {
+    useUIStore.getState().openEvent({ ...ranged, scheduled_date: '2026-07-24', date_to: today() })
+    show()
+    expect(screen.getByRole('status')).toHaveTextContent('один раз учтём 1 800 ₽')
+    change('Конец периода', '2026-07-26')
+    expect(screen.getByRole('status')).toHaveTextContent('Прогноз свободных денег не учитывает этот расход')
+  })
+
   it('revalidates both comparisons after changing the start and maximum, retries the same edit down to a kopeck', async () => {
     const post = vi.fn().mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(Response.json(receipt))
     vi.stubGlobal('fetch', post)

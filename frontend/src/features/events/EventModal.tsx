@@ -17,24 +17,29 @@ import { errorMessage } from '../../api/client'
 import { Button, ErrorNotice, Field, Input, Modal, Select } from '../../components/ui'
 import { formatDate, moscowDate, today } from '../../lib/dates'
 import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
+import { isOverdue } from '../../lib/planRange'
 import { useUIStore } from '../../stores/uiStore'
 import { isSalaryCategory } from '../../lib/salary'
 import { SalaryCalculator } from './SalaryCalculator'
 import { defaultEffectiveTime, effectiveTimeToApi } from '../../lib/occurrences'
 import { FactFields } from './FactFields'
 
-const validDate = z.iso.date().refine(value => !value.startsWith('0000'))
+function allowsRanges(data: { kind: OperationPlan['kind']; asFact: boolean }) {
+  return data.kind === 'EXPENSE' && !data.asFact
+}
+
+const validDate = z.iso.date('Выберите корректную дату').refine(value => !value.startsWith('0000'), 'Выберите корректную дату')
 const estimateSchema = z.object({
   kind: z.enum(['INCOME', 'EXPENSE']),
   asFact: z.boolean(),
   amount: z.string().refine(value => parseRubles(value) > 0, 'Введите положительную сумму в допустимом диапазоне'),
-  date: z.string().refine(value => validDate.safeParse(value).success, 'Выберите корректную дату'),
+  date: validDate,
   amountRange: z.boolean(),
   amountMin: z.string(),
   dateRange: z.boolean(),
   dateTo: z.string(),
 }).superRefine((data, ctx) => {
-  if (data.kind !== 'EXPENSE' || data.asFact) return
+  if (!allowsRanges(data)) return
   if (data.amountRange) {
     const min = parseRubles(data.amountMin)
     const max = parseRubles(data.amount)
@@ -60,7 +65,7 @@ const schema = estimateSchema.safeExtend({
 type FormData = z.infer<typeof schema>
 
 function planBounds(data: FormData): Pick<OperationPlan, 'amount_min' | 'date_to'> {
-  if (data.kind !== 'EXPENSE' || data.asFact) return {}
+  if (!allowsRanges(data)) return {}
   return {
     amount_min: data.amountRange ? { amount: parseRubles(data.amountMin), currency: 'RUB' } : undefined,
     date_to: data.dateRange ? data.dateTo : undefined,
@@ -145,7 +150,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
 
   const requestClose = () => {
     if (discard) return setDiscard(false)
-    const hasRange = data.amountRange || data.dateRange || existing?.amount_min || existing?.date_to
+    const hasRange = data.amountRange || data.dateRange || data.amountMin || data.dateTo || existing?.amount_min || existing?.date_to
     if (retry || ((goalId || existing?.planned_goal_id || spendingGoalId || hasRange) && dirty)) return setDiscard(true)
     closeEvent()
   }
@@ -226,7 +231,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
             if (!spendingGoalId || value > today()) setAsFact(false)
             setEffectiveTime(defaultEffectiveTime(value))
           }} />
-          {showEffects && validEstimate && kind === 'EXPENSE' && !purchase && (data.amountRange || data.dateRange) &&
+          {showEffects && validEstimate && allowsRanges(data) && (data.amountRange || data.dateRange) &&
             <RangeSummary data={data} fromGoal={!!goalId} financialDate={state?.financial_date ?? today()} />}
           <Field label="Категория">
             <Select {...register('categoryId')} value={categoryId} disabled={categoryQuery.isLoading}
@@ -277,8 +282,9 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
 
 function EstimateFields({ form, onDateChange }: { form: UseFormReturn<FormData>; onDateChange: (date: string) => void }) {
   const { register, watch, formState: { errors } } = form
-  const { kind, asFact, amountRange, dateRange, date } = watch()
-  const canRange = kind === 'EXPENSE' && !asFact
+  const data = watch()
+  const { amountRange, dateRange, date } = data
+  const canRange = allowsRanges(data)
   const variable = canRange && amountRange
   const period = canRange && dateRange
   return (
@@ -319,7 +325,7 @@ function EstimateFields({ form, onDateChange }: { form: UseFormReturn<FormData>;
 
 function RangeSummary({ data, fromGoal, financialDate }: { data: FormData; fromGoal: boolean; financialDate: string }) {
   const maximum = formatMoney({ amount: parseRubles(data.amount), currency: 'RUB' })
-  const overdue = (data.dateRange ? data.dateTo : data.date) < financialDate
+  const overdue = isOverdue({ scheduled_date: data.date, date_to: data.dateRange ? data.dateTo : undefined }, financialDate)
   return (
     <p role="status" className="rounded-xl bg-teal-50 p-3 text-sm text-teal-950 wrap-anywhere">
       {fromGoal && data.necessity === 'OPTIONAL'
