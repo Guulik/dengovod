@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, ErrorNotice, Field, Input, Select } from '../../components/ui'
 import { SignedAmount } from '../events/Funding'
-import { formatMoney, parseRubles } from '../../lib/money'
+import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
 
 export type AllocationLine = { goal_id: string; amount: number }
 export type AllocationSnapshot = {
@@ -12,6 +12,7 @@ export type AllocationSnapshot = {
 export type AllocationFormProps = {
   snapshot: AllocationSnapshot
   onConfirm: (lines: AllocationLine[]) => Promise<void | boolean>
+  renderTemplate?: (fill: (lines: AllocationLine[]) => void) => ReactNode
   renderCreate?: (finish: (id?: string) => void) => ReactNode
 }
 
@@ -29,11 +30,12 @@ function Change({ label, before, delta }: { label: string; before: number; delta
   )
 }
 
-export function AllocationForm({ snapshot, onConfirm, renderCreate }: AllocationFormProps) {
+export function AllocationForm({ snapshot, onConfirm, renderCreate, renderTemplate }: AllocationFormProps) {
   const { free, goals } = snapshot
   const active = goals.filter(goal => !goal.archived)
   const [rows, setRows] = useState([emptyRow(0)])
   const [creating, setCreating] = useState<number>()
+  const firstRowKey = rows[0]?.key
   const nextKey = useRef(1)
   const [review, setReview] = useState<string | null>(null)
   const [notice, setNotice] = useState<'stale' | 'rejected' | null>(null)
@@ -53,8 +55,8 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate }: Allocation
     if (!editor) return
     const invalid = editor.querySelector<HTMLElement>('[aria-invalid="true"]')
     if (invalid) invalid.focus()
-    else if (!editor.contains(document.activeElement)) editor.querySelector('select')?.focus()
-  }, [review, version, notice, creating])
+    else if (!editor.contains(document.activeElement)) editor.querySelector<HTMLElement>('[data-template-action], select')?.focus()
+  }, [review, version, notice, creating, firstRowKey])
 
   if (review !== null && review !== version) {
     if (pending) return <p role="status">Отправляем…</p>
@@ -169,6 +171,11 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate }: Allocation
     }}>
       <p className="font-semibold">Свободно сейчас {money(free)}</p>
       {feedback}
+      {rows.length === 1 && !rows[0].goal && !rows[0].value && renderTemplate?.(items => {
+        if (items.length) edit(items.map(line => ({
+          ...emptyRow(nextKey.current++), goal: line.goal_id, value: kopecksToInput(line.amount), goalTouched: true,
+        })))
+      })}
       {rows.map((row, index) => {
         const { goal, error } = lines[index]
         const label = goal?.name ?? String(index + 1)
@@ -180,9 +187,9 @@ export function AllocationForm({ snapshot, onConfirm, renderCreate }: Allocation
         return (
           <fieldset key={row.key} className="grid min-w-0 grid-cols-1 gap-3 rounded-2xl bg-stone-100 p-3">
             <Field label={`Цель ${index + 1}`}>
-              <Select className="min-w-0" autoFocus={!row.goal && !row.goalTouched} value={goal?.id ?? ''} required
+              <Select className="min-w-0" autoFocus={!(renderTemplate && rows.length === 1 && !row.value) && !row.goal && !row.goalTouched} value={goal?.id ?? ''} required
                 aria-invalid={!!goalError} aria-describedby={goalError ? errorId : undefined}
-                onBlur={() => { if (!row.goal) update({ goalTouched: true }) }}
+                onBlur={() => { if (!row.goal && (!renderTemplate || row.value || rows.length > 1)) update({ goalTouched: true }) }}
                 onChange={e => update({ goal: e.target.value })}>
                 <option value="">Выберите цель</option>
                 {active.map(g => (

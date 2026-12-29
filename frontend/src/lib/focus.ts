@@ -5,7 +5,7 @@ export function containTab(event: KeyboardEvent<HTMLElement>) {
   const controls = [...candidates].filter(control => !control.closest('[hidden], [inert]') && !control.matches(':disabled'))
   const first = controls[0]
   const last = controls[controls.length - 1]
-  if (event.target === event.currentTarget || event.target === (event.shiftKey ? first : last)) {
+  if (!first || event.target === event.currentTarget || event.target === (event.shiftKey ? first : last)) {
     event.preventDefault()
     const next = event.shiftKey ? last : first
     next?.focus()

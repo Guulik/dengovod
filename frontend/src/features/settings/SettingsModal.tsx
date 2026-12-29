@@ -1,5 +1,6 @@
 import { Pencil, Plus, Save, Trash2 } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
+import { ThemeControl } from '../theme/ThemeControl'
 import { useDeleteOverride, useOverrides, useSaveOverride, useSaveSettings, useSettings } from '../../api/hooks'
 import type { DayCostOverride } from '../../api/schemas'
 import { errorMessage } from '../../api/client'
@@ -78,6 +79,7 @@ export function SettingsModal() {
 
   return (
     <Modal open={open} title="Настройки прогноза" onClose={() => setOpen(false)} wide>
+      <ThemeControl />
       {isLoading ? <LoadingBlock /> : (
         <div className="grid gap-8 md:grid-cols-[1fr_1.1fr]">
           <form className="grid content-start gap-5" onSubmit={(event) => void submitSettings(event).catch(() => undefined)}>

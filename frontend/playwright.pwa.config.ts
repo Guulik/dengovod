@@ -7,7 +7,7 @@ const runToken = randomUUID()
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: '**/pwa*.spec.ts',
+  testMatch: ['**/pwa*.spec.ts', '**/offline*.spec.ts'],
   globalTeardown: './e2e/teardown.ts',
   metadata: { e2eRunToken: runToken, e2ePort: port, e2eDevPort: devPort },
   outputDir: './e2e/.artifacts/pwa-results',

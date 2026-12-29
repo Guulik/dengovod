@@ -4,7 +4,7 @@ import type { DayCellContentArg, DatesSetArg } from '@fullcalendar/core'
 import { endOfMonth, format, parseISO, startOfMonth, subDays } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import { CalendarDays, Clock3, Coins, Plus, TrendingUp, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import { useBalance, useCalendar, useForecast } from '../../api/hooks'
 import type { CalendarDay, Money, Occurrence } from '../../api/schemas'
@@ -17,6 +17,13 @@ import { moscowDateTime } from '../../lib/occurrences'
 import { useUIStore } from '../../stores/uiStore'
 import { useSavings } from '../../api/savings'
 import { CushionCalculator } from '../cushion/CushionCalculator'
+import { ForecastHistory } from '../forecast-history/ForecastHistory'
+import { StatementImport } from '../statement/StatementImport'
+import { AnalyticsPanel } from '../analytics/AnalyticsPanel'
+import { useNavigation } from '../navigation/useNavigation'
+import { Navigation } from '../navigation/Navigation'
+import { GapNotice, PlanningPanel } from '../planning/PlanningPanel'
+import { usePlanning } from '../planning/usePlanning'
 import { PlayPanel } from '../play/PlayPanel'
 import { EventModal } from '../events/EventModal'
 import { OnboardingModal } from '../balance/OnboardingModal'
@@ -112,7 +119,9 @@ function DayCell({ arg, day, currentDate, ranges }: { ranges: Occurrence[]; arg:
 // FullCalendar takes an exclusive upper bound and includes trailing days of the next month.
 const calendarLimit = { end: new Date(10000, 0, 1) }
 
-function CalendarView({ days, onRange, currentDate, ranges }: { ranges: Occurrence[]; days: CalendarDay[]; onRange: (from: string, to: string) => void; currentDate: string }) {
+// Section changes and planning reads do not change calendar cells.
+const emptyDays: CalendarDay[] = []
+const CalendarView = memo(function CalendarView({ days, onRange, currentDate, ranges }: { ranges: Occurrence[]; days: CalendarDay[]; onRange: (from: string, to: string) => void; currentDate: string }) {
   const calendar = useRef<FullCalendar>(null)
   const visibleMonth = useRef(useUIStore.getState().visibleMonth ?? currentDate)
   const selectedDate = useUIStore(state => state.selectedDate)
@@ -154,7 +163,7 @@ function CalendarView({ days, onRange, currentDate, ranges }: { ranges: Occurren
       </div>
     </div>
   )
-}
+})
 
 function DayOperations({ day, anchor, interaction }: { day?: CalendarDay; anchor?: string; interaction: RefObject<number> }) {
   // A background refresh may move a plan off this day while the user is still
@@ -246,7 +255,7 @@ function Summary({
   onEditBalance: () => void
 }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div id="forecast-summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard
         label="Деньги на жизнь"
         value={formatMoney(forecast.money_for_life)}
@@ -269,6 +278,8 @@ function Summary({
 export function Dashboard() {
   const currentDate = useFinancialDateRefresh()
   const savings = useSavings()
+  const navigation = useNavigation()
+  const planning = usePlanning(currentDate)
   const [range, setRange] = useState(() => {
     const now = parseISO(today())
     return { from: toApiDate(startOfMonth(now)), to: toApiDate(endOfMonth(now)) }
@@ -310,41 +321,55 @@ export function Dashboard() {
 
   return (
     <>
-      <main className="mx-auto max-w-[1480px] px-4 py-5 sm:px-6 sm:py-7">
-        <div className="mb-5">
-          <p className="text-sm font-semibold text-teal-700">Финансовый календарь</p>
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-2xl font-black tracking-tight sm:text-3xl">План на месяц</h1>
-            <CushionCalculator financialDate={currentDate} goals={savings.error ? undefined : savings.data?.goals}
-              calendarVersion={JSON.stringify([calendar.data?.version, savings.data?.version, !!savings.error])} dayCost={calendar.data?.days.find(day => day.date === currentDate)?.day_cost} />
+      <main className="budget-workspace mx-auto max-w-[1480px] px-4 py-5 sm:px-6 sm:py-7">
+        <Navigation {...navigation} />
+        <div id="calendar" tabIndex={-1} className="budget-anchor" aria-label="Календарь" role="group">
+          <div className="mb-5">
+            <p className="text-sm font-semibold text-teal-700">Финансовый календарь</p>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+              <h1 className="text-2xl font-black tracking-tight sm:text-3xl">План на месяц</h1>
+              <CushionCalculator financialDate={currentDate} goals={savings.error ? undefined : savings.data?.goals}
+                calendarVersion={JSON.stringify([calendar.data?.version, savings.data?.version, !!savings.error])} dayCost={calendar.data?.days.find(day => day.date === currentDate)?.day_cost} />
+            </div>
+            {currentForecast && (
+              <button
+                type="button"
+                onClick={() => setHorizonOpen(true)}
+                className="mt-1 text-left text-sm text-stone-500 underline decoration-stone-300 underline-offset-2 transition hover:text-teal-800 hover:decoration-teal-400"
+              >
+                Горизонт: {horizonPolicyLabels[currentForecast.horizon_policy].toLowerCase()} · {formatDate(currentForecast.horizon_date)} ({currentForecast.days_until_horizon} дн.)
+              </button>
+            )}
           </div>
-          {currentForecast && (
-            <button
-              type="button"
-              onClick={() => setHorizonOpen(true)}
-              className="mt-1 text-left text-sm text-stone-500 underline decoration-stone-300 underline-offset-2 transition hover:text-teal-800 hover:decoration-teal-400"
-            >
-              Горизонт: {horizonPolicyLabels[currentForecast.horizon_policy].toLowerCase()} · {formatDate(currentForecast.horizon_date)} ({currentForecast.days_until_horizon} дн.)
-            </button>
+          <GapNotice planning={planning} open={() => navigation.open('planning')} />
+          {[...messages].map(message => <div key={message} className="mb-4"><ErrorNotice>{message}</ErrorNotice></div>)}
+          {explanation && !selectedDate && <p role="status" className="mb-4 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">{explanation}</p>}
+          {needsAnchor && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm"><p>Баланс пока неизвестен — операции и прошлые даты доступны.</p><Button variant="secondary" onClick={() => setOnboardingOpen(true)}>Указать текущий остаток</Button></div>}
+          {currentBalance?.needs_balance_review && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm"><p>Расчёт обновлён. Сверьте текущий остаток. Планы учитываются отдельно от фактов, поэтому прежние расчётные суммы могли измениться.</p><Button variant="secondary" onClick={() => setBalanceOpen(true)}>Сверить остаток</Button></div>}
+          {loadingSummary && !needsAnchor ? <LoadingBlock /> : currentForecast && currentBalance && (
+              <Summary
+                forecast={currentForecast}
+                balance={currentBalance.computed_balance}
+                onEditHorizon={() => setHorizonOpen(true)}
+                onEditBalance={() => setBalanceOpen(true)}
+              />
           )}
+          <div className={`mt-5 grid gap-5 ${selectedDate ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
+            <CalendarView ranges={ranges} days={calendar.data?.days ?? emptyDays} onRange={onRange} currentDate={currentDate} />
+            <DayDetail day={selectedDay} explanation={explanation} anchor={currentBalance?.anchor?.anchored_at} />
+          </div>
         </div>
-        {[...messages].map(message => <div key={message} className="mb-4"><ErrorNotice>{message}</ErrorNotice></div>)}
-        {explanation && !selectedDate && <p role="status" className="mb-4 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">{explanation}</p>}
-        {needsAnchor && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm"><p>Баланс пока неизвестен — операции и прошлые даты доступны.</p><Button variant="secondary" onClick={() => setOnboardingOpen(true)}>Указать текущий остаток</Button></div>}
-        {currentBalance?.needs_balance_review && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm"><p>Расчёт обновлён. Сверьте текущий остаток. Планы учитываются отдельно от фактов, поэтому прежние расчётные суммы могли измениться.</p><Button variant="secondary" onClick={() => setBalanceOpen(true)}>Сверить остаток</Button></div>}
-        {loadingSummary && !needsAnchor ? <LoadingBlock /> : currentForecast && currentBalance && (
-            <Summary
-              forecast={currentForecast}
-              balance={currentBalance.computed_balance}
-              onEditHorizon={() => setHorizonOpen(true)}
-              onEditBalance={() => setBalanceOpen(true)}
-            />
-        )}
-        <GoalsPanel financialDate={currentDate} />
-        <PlayPanel />
-        <div className={`mt-5 grid gap-5 ${selectedDate ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
-          <CalendarView ranges={ranges} days={calendar.data?.days ?? []} onRange={onRange} currentDate={currentDate} />
-          <DayDetail day={selectedDay} explanation={explanation} anchor={currentBalance?.anchor?.anchored_at} />
+        <div id="goals" tabIndex={-1} className="budget-anchor" aria-label="Цели" role="group">
+          <PlayPanel />
+          <GoalsPanel financialDate={currentDate} />
+        </div>
+        <div id="planning" tabIndex={-1} className="budget-anchor" aria-label="Прогноз" role="group">
+          <ForecastHistory forecast={currentBalance && !forecast.isFetching ? currentForecast : undefined} />
+          <PlanningPanel planning={planning} />
+        </div>
+        <div id="analytics" tabIndex={-1} className="budget-anchor" aria-label="Отчёты" role="group">
+          {navigation.analyticsOpen ? <><AnalyticsPanel standalone /><StatementImport /></> :
+            <Button className="mt-4 w-full" variant="secondary" onClick={() => navigation.open('analytics')}>Открыть аналитику</Button>}
         </div>
       </main>
       <OnboardingModal open={onboardingOpen} onClose={() => setOnboardingOpen(false)} />

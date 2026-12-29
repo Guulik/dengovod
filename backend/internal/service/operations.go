@@ -11,13 +11,13 @@ import (
 // ExecuteOperation checks only the command itself. The store checks replay,
 // ownership, revision and execution time under the same write lock.
 func (a *App) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domain.OperationCommand) (domain.OperationReceipt, error) {
-	if err := validateOperation(cmd); err != nil {
+	if err := ValidateOperation(cmd); err != nil {
 		return domain.OperationReceipt{}, err
 	}
 	return a.store.ExecuteOperation(ctx, owner, cmd, a.Now)
 }
 
-func validateOperation(cmd domain.OperationCommand) error {
+func ValidateOperation(cmd domain.OperationCommand) error {
 	if cmd.CommandID == uuid.Nil {
 		return domain.Validation("command_id", "must be a non-zero UUID")
 	}

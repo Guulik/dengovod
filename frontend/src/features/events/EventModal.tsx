@@ -1,4 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { usePwaState } from '../../pwa/state'
+import { PurchaseTemplates } from '../purchase-templates/PurchaseTemplates'
 import { CheckPrevious } from './CheckPrevious'
 import { useAuthStore } from '../../stores/authStore'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -9,31 +11,31 @@ import { z } from 'zod'
 import { queryKeys, useCategories, type OperationCommand, type OperationPlan } from '../../api/hooks'
 import { useDraftGuard } from '../savings/useSavingsCommand'
 import { useSavings, activeSource, isPlanForecastOverflow, useForecastForPlan } from '../../api/savings'
-import { FundingSelect, PurchaseSummary } from './Funding'
+import { FundingSelect } from './Funding'
+import { FactConsequences } from './FactConsequences'
 import { PlanForecast } from './PlanForecast'
 import type { Occurrence } from '../../api/schemas'
 import { commandId, selectOperationDay, target, useOperationCommand } from './useOperationCommand'
 import { errorMessage } from '../../api/client'
 import { Button, ErrorNotice, Field, Input, Modal, Select } from '../../components/ui'
-import { formatDate, moscowDate, today } from '../../lib/dates'
+import { formatDate, moscowDate, moscowDateTime, today } from '../../lib/dates'
 import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
 import { isOverdue } from '../../lib/planRange'
 import { useUIStore } from '../../stores/uiStore'
 import { isSalaryCategory } from '../../lib/salary'
 import { SalaryCalculator } from './SalaryCalculator'
-import { defaultEffectiveTime, effectiveTimeToApi } from '../../lib/occurrences'
+import { defaultEffectiveTime } from '../../lib/occurrences'
+import { calendarEffectiveTime, calendarYearError, firstCalendarDate } from './calendarTime'
 import { FactFields } from './FactFields'
 
 function allowsRanges(data: { kind: OperationPlan['kind']; asFact: boolean }) {
   return data.kind === 'EXPENSE' && !data.asFact
 }
 
-// FullCalendar resolves years 0001–0099 as 1901–1999 when navigating to a saved plan.
-const firstCalendarDate = '0100-01-01'
 function calendarDate(message: string) {
   return z.iso.date(message)
     .refine(value => !value.startsWith('0000'), message)
-    .refine(value => value >= firstCalendarDate, 'Проверьте год. Календарь поддерживает даты с 0100 года.')
+    .refine(value => value >= firstCalendarDate, calendarYearError)
 }
 const validDate = calendarDate('Выберите корректную дату')
 const validEndDate = calendarDate('Выберите дату окончания периода')
@@ -66,12 +68,13 @@ const estimateSchema = z.object({
     }
   }
 })
-const schema = estimateSchema.safeExtend({
+const operationSchema = (original?: string) => estimateSchema.safeExtend({
   necessity: z.enum(['REQUIRED', 'OPTIONAL']),
   categoryId: z.string(),
-  comment: z.string().max(240, 'Не больше 240 символов'),
+  // Imported descriptions can be longer. Preserve them across unrelated edits.
+  comment: z.string().refine(text => text === original || text.length <= 240, 'Не больше 240 символов'),
 })
-type FormData = z.infer<typeof schema>
+type FormData = z.infer<ReturnType<typeof operationSchema>>
 
 function planBounds(data: FormData): Pick<OperationPlan, 'amount_min' | 'date_to'> {
   if (!allowsRanges(data)) return {}
@@ -101,14 +104,18 @@ export function EventModal() {
 function OperationForm({ existing, abandon }: { existing: Occurrence | null; abandon: (date: string) => void }) {
   const { selectedDate, closeEvent, spendingGoalId, setNotice } = useUIStore()
   const categoryQuery = useCategories()
+  const offline = usePwaState(state => state.offline)
+  const dataset = useAuthStore(state => state.dataset)
   const { send, pending, retry, message, stale } = useOperationCommand()
+  const queuedRetry = retry?.action === 'create' && !!dataset
+  const offlineUnavailable = !existing && offline && (!dataset || typeof indexedDB === 'undefined')
   const [goalId, setGoalId] = useState(existing?.planned_goal_id ?? spendingGoalId)
   const [discard, setDiscard] = useState(false)
   const [budget, setBudget] = useState(false)
   const [validationError, setValidationError] = useState('')
   const formRef = useRef<HTMLFormElement>(null)
   const form = useForm<FormData>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(operationSchema(existing?.comment)),
     defaultValues: {
       kind: existing?.kind ?? 'EXPENSE',
       necessity: existing?.necessity ?? 'REQUIRED',
@@ -128,7 +135,8 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
   const { kind, categoryId, date, asFact } = data
   const setAsFact = (value: boolean) => setValue('asFact', value, { shouldDirty: true })
   const future = !date || date > today()
-  const [effectiveTime, setEffectiveTime] = useState(() => defaultEffectiveTime(date))
+  const [effectiveTime, setEffectiveTime] = useState<string | null>(() => defaultEffectiveTime(date))
+  const timeChosen = useRef(false)
   const savings = useSavings(kind === 'EXPENSE')
   const state = savings.error ? undefined : savings.data
   const selectedGoalId = kind === 'EXPENSE' ? goalId : null
@@ -159,6 +167,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
 
   const requestClose = () => {
     if (discard) return setDiscard(false)
+    if (queuedRetry) return closeEvent()
     const hasRange = data.amountRange || data.dateRange || data.amountMin || data.dateTo || existing?.amount_min || existing?.date_to
     if (retry || ((goalId || existing?.planned_goal_id || spendingGoalId || hasRange) && dirty)) return setDiscard(true)
     closeEvent()
@@ -178,13 +187,17 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
     closeEvent()
   }
 
-  const submit = (data: FormData) => {
-    if (pending || retry || stale || unavailable || waitingForSource || discard) return
+  const submit = (data: FormData, submittedAt: Date) => {
+    if (pending || retry || stale || unavailable || waitingForSource || discard || offlineUnavailable) return
     setValidationError('')
     // Exclude the salary calculator's independent month editor.
     const inputs = formRef.current?.querySelectorAll<HTMLInputElement>('input[name], input[type="datetime-local"]')
     if (inputs && [...inputs].some(input => input.validity.badInput)) {
       setValidationError('Завершите ввод даты или числа операции')
+      return
+    }
+    if (purchase && effectiveTime === null) {
+      setValidationError('Укажите дату и время исполнения или выберите «Сейчас»')
       return
     }
     const plan: OperationPlan = {
@@ -195,12 +208,12 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
       necessity: data.kind === 'INCOME' ? 'REQUIRED' : data.necessity,
       amount: { amount: parseRubles(data.amount), currency: 'RUB' },
       category_id: data.categoryId || null,
-      comment: data.comment.trim(),
+      comment: data.comment === existing?.comment ? data.comment : data.comment.trim(),
     }
     if (existing) return save({ action: 'edit', ...target(existing), plan })
     try {
-      const fact = asFact && !future ? {
-        effective_at: effectiveTimeToApi(effectiveTime),
+      const fact = purchase && effectiveTime !== null ? {
+        effective_at: calendarEffectiveTime(effectiveTime, submittedAt),
         goal_id: plan.goal_id,
         counts_toward_day_budget: data.kind === 'EXPENSE' && !plan.goal_id && budget,
       } : undefined
@@ -212,7 +225,11 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
 
   return (
     <Modal open title={existing ? 'Изменить операцию' : 'Новая операция'} onClose={pending ? undefined : requestClose}>
-      <form ref={formRef} noValidate className="grid min-w-0 grid-cols-1 gap-5" onSubmit={handleSubmit(submit)}>
+      <form ref={formRef} noValidate className="grid min-w-0 grid-cols-1 gap-5" onSubmit={event => {
+        // Capture the instant before the asynchronous form validation can cross midnight.
+        const submittedAt = new Date()
+        void handleSubmit(values => submit(values, submittedAt))(event)
+      }}>
         <fieldset className="grid min-w-0 grid-cols-1 gap-5" disabled={pending || Boolean(retry) || discard}>
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-stone-100 p-1">
             {(['EXPENSE', 'INCOME'] as const).map((value) => (
@@ -224,6 +241,15 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
               </label>
             ))}
           </div>
+          {!existing && kind === 'EXPENSE' && (
+            <PurchaseTemplates draft={data} categories={categories} onApply={values => {
+              const options = { shouldDirty: true, shouldValidate: true }
+              setValue('amount', values.amount, options)
+              setValue('categoryId', values.categoryId, options)
+              setValue('necessity', values.necessity, options)
+              setValue('comment', values.comment, options)
+            }} />
+          )}
           {kind === 'EXPENSE' && (
             <Field label="Важность">
               <Select {...register('necessity')}>
@@ -237,8 +263,9 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
             setBudget(false)
           }} />}
           <EstimateFields form={form} onDateChange={value => {
-            if (!spendingGoalId || value > today()) setAsFact(false)
-            setEffectiveTime(defaultEffectiveTime(value))
+            if (value > today()) setAsFact(false)
+            if (!timeChosen.current && value) setEffectiveTime(defaultEffectiveTime(value))
+            setValidationError('')
           }} />
           {showEffects && validEstimate && allowsRanges(data) && (data.amountRange || data.dateRange) &&
             <RangeSummary data={data} fromGoal={!!goalId} financialDate={state?.financial_date ?? today()} />}
@@ -266,12 +293,23 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
               </Select>
             </Field>
             {future && <p className="text-xs text-stone-500">Будущая операция сохраняется как план.</p>}
-            {!future && asFact && <FactFields effectiveTime={effectiveTime} onTimeChange={setEffectiveTime} expense={kind === 'EXPENSE' && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />}
+            {!future && !asFact && date < today() && <p className="text-sm text-stone-700">Для записи в историю выберите «Факт — уже исполнено». План сам по себе не меняет остаток.</p>}
+            {purchase && <FactFields scheduledDate={date} effectiveTime={retry?.action === 'create' && retry.fact
+              ? moscowDateTime(new Date(retry.fact.effective_at)) : effectiveTime} onTimeChange={value => {
+              timeChosen.current = true
+              setEffectiveTime(value)
+              setValidationError('')
+            }} expense={kind === 'EXPENSE' && !goalId} countsTowardBudget={budget} onBudgetChange={setBudget} />}
           </div>}
           {draft && source && state && <PlanForecast forecast={preview} goal={source} draft={draft} date={state.financial_date} />}
-          {showEffects && purchase && state && amount > 0 && kind === 'EXPENSE' && (!selectedGoalId || source) &&
-            <PurchaseSummary state={state} source={source} amount={amount} effectiveTime={effectiveTime} />}
+          {showEffects && purchase && <FactConsequences kind={kind} amount={amount} goalId={selectedGoalId}
+            effectiveTime={effectiveTime} countsTowardBudget={budget} state={savings.isFetching ? undefined : state} />}
         </fieldset>
+        {!existing && (offline || queuedRetry) && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+          {offlineUnavailable ? 'Для автономной записи сначала подключитесь к серверу и обновите данные профиля.'
+            : queuedRetry ? 'Операция сохранена на устройстве. Можно закрыть форму и проверить очередь синхронизации.'
+            : 'Операция останется на этом устройстве до подключения. Баланс и календарь обновятся после синхронизации.'}
+        </p>}
         {error && <div ref={alert} tabIndex={-1}><ErrorNotice>{error} {retry && 'Результат неизвестен. Повтор отправит те же данные.'}</ErrorNotice></div>}
         {discard ? <div className="grid gap-2" role="alert">
           <p>Закрыть без сохранения? Введённые данные будут потеряны.{retry && ' Выход не отменяет отправленную операцию. Сверьте календарь перед новой записью.'}</p>
@@ -283,7 +321,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
           }}>Отказаться от ввода</Button>
         </div> : retry
           ? <Button type="button" disabled={pending} onClick={() => void save(retry)}>{pending ? 'Сохраняем…' : 'Повторить сохранение'}</Button>
-          : <Button type="submit" className="sm:ml-auto" disabled={pending || stale || unavailable || waitingForSource}><Save size={17} />{pending ? 'Сохраняем…' : 'Сохранить'}</Button>}
+          : <Button type="submit" className="sm:ml-auto" disabled={pending || stale || unavailable || waitingForSource || offlineUnavailable}><Save size={17} />{pending ? 'Сохраняем…' : !existing && offline ? 'Сохранить на устройстве' : 'Сохранить'}</Button>}
       </form>
     </Modal>
   )

@@ -1,0 +1,17 @@
+.budget-anchor:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 4px;
+  border-radius: 1rem;
+}
+
+@media (width < 64rem) {
+  html:has(.budget-nav) { scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px)); }
+  .budget-nav { padding-bottom: calc(.375rem + env(safe-area-inset-bottom, 0px)); }
+  .budget-workspace { padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* Give even a short error or loading view enough room to reach the anchor. */
+.budget-workspace:has(a[href="#planning"][aria-current]) #planning,
+.budget-workspace:has(a[href="#analytics"][aria-current]) #analytics {
+  min-height: calc(100svh - 6rem);
+}

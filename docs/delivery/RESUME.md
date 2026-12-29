@@ -1,3 +1,38 @@
+# Публикация в GitHub · 29 декабря 2026
+
+Режим high, ветка `feature/budget-tools`, worktree `.`. [Код и локальная приёмка](BUDGET-TOOLS.md) на `8c93fe0`. Восемь PR открыты, #28 остаётся черновиком. Все шесть ранее закрытых PR уже вошли в `main`. Слияний и развёртывания при этой публикации не было. Личная база не использовалась.
+
+| PR | Ветка | База | Проверенный срез | Verify |
+| --- | --- | --- | --- | --- |
+| [#28](https://github.com/Guulik/dengovod/pull/28) | `release/DV-23` | main | `5cef9be` | [4/4](https://github.com/Guulik/dengovod/actions/runs/52094581171) |
+| [#29](https://github.com/Guulik/dengovod/pull/29) | `release/DV-13` | #28 | `925d168` | [4/4](https://github.com/Guulik/dengovod/actions/runs/52112284253) |
+| [#33](https://github.com/Guulik/dengovod/pull/33) | `feature/cushion-runway` | #29 | `776a712` | [4/4](https://github.com/Guulik/dengovod/actions/runs/52562008544) |
+| [#31](https://github.com/Guulik/dengovod/pull/31) | `feature/expense-ranges` | #33 | `3e83eb4` | [4/4](https://github.com/Guulik/dengovod/actions/runs/52477830986) |
+| [#32](https://github.com/Guulik/dengovod/pull/32) | `feature/goal-savings-plan` | #31 | `8ca8bda` | [4/4](https://github.com/Guulik/dengovod/actions/runs/52497411257) |
+| [#34](https://github.com/Guulik/dengovod/pull/34) | `feature/budget-tools` | #32 | `cad50ed` | [4/4](https://github.com/Guulik/dengovod/actions/runs/52562158189) |
+| [#35](https://github.com/Guulik/dengovod/pull/35) | `fix/DV-19` | #28 | `0d4a698` | [4/4](https://github.com/Guulik/dengovod/actions/runs/52562381495) |
+| [#36](https://github.com/Guulik/dengovod/pull/36) | `release/DV-18` | #35 | `7808678` | [4/4](https://github.com/Guulik/dengovod/actions/runs/52562782520) |
+
+При первой проверке публикации `git ls-remote --refs origin` показал 25 веток и 14 PR. Сверены все 17 локальных веток, 12 рабочих деревьев и соответствующие коммиты GitHub. Коммитов только на компьютере не осталось. Для восьми открытых PR прошёл `git diff --check` от общей базы до вершины. У каждого тестового слияния GitHub сверены оба родителя. Во всех восьми случаях дерево совпало с исходной веткой PR. Локальные настройки IDE в Git не добавлялись.
+
+- Основная последовательность — #28 → #29 → #33 → #31 → #32 → #34. Предыдущие этапы целей и исправление остатка сохранены в исходных ветках. В #33 цели уже объединены с расчётом подушки.
+- Обновление интерфейса и стенд образуют отдельную линию #28 → #35 → #36. Дерево `7808678` совпадает с `deploy/DV-18` на `42c55d0`, история сохранена. Ветка `release/A-5-local-access` с ранним вариантом локального запуска уже есть на сервере. Её сетевой код пересекается с новой реализацией офлайн.
+- При пробном сравнении `git merge-tree --write-tree origin/feature/budget-tools origin/release/DV-18` показал конфликты между линиями в `README.md`, `docs/PROJECT_GUIDE.md`, `docs/delivery/README.md` и `docs/delivery/RESUME.md`. Общая сборка двух линий не проверялась. У каждого PR своя база.
+
+При продолжении сверить `git status -sb`, `git worktree list`, `git ls-remote origin`, `openspec list` и [проверки текущей вершины #34](https://github.com/Guulik/dengovod/pull/34/checks). Срезы в таблице зафиксированы до добавления этой записи. Для совместной поставки потребуется проверить обе линии вместе на временной SQLite, включая миграции, старые копии, вход и офлайн. Разрешения на слияние, размещение и внешний доступ к данным нет. По [#25](https://github.com/Guulik/dengovod/issues/25) остаётся [внешняя часть подключения](../../openspec/changes/manage-finances-via-chatgpt/tasks.md).
+
+## История до отправки инструментов бюджета
+
+# Инструменты бюджета · локальная приёмка завершена
+
+Режим high, критический класс, ревью XL. Ветка `feature/budget-tools`, worktree `.`, база [PR #32](https://github.com/Guulik/dengovod/pull/32) на `8ca8bda`. Код и тесты `8c93fe0`, затем документация и архив 11 изменений. Вся новая ветка локальная, без push, PR, удалённого CI и слияния. Личная БД не открывалась.
+
+[Границы, решения, команды, SHA и результаты](BUDGET-TOOLS.md). Ввод истории, импорт CSV, аналитика, совместные планы целей, разрывы, симулятор, шаблоны, история прогнозов, тема, навигация, резервирование и [#16](https://github.com/Guulik/dengovod/issues/16) / [#17](https://github.com/Guulik/dengovod/issues/17) приняты локально. На `d95f51d` прошли Go race, vet и сборка, сервер с тех пор неизменен. На `8c93fe0` прошли 534 теста интерфейса, типы, lint, сборка, 110 + 110 браузерных сценариев и 42 проверки PWA. Реального телефона и внешнего сеанса агента в испытаниях не было.
+
+При возобновлении сверить `git status -sb`, `git worktree list`, `git log -3 --oneline`, `openspec list` и открытые PR. По [#25](https://github.com/Guulik/dengovod/issues/25) готов [локальный MCP](../architecture/mcp-local.md). Следующее действие при поручении подключить внешний ChatGPT — проверить способ авторизации и согласовать границы передачи данных по [активному изменению](../../openspec/changes/manage-finances-via-chatgpt/tasks.md). Внешний доступ и публикация новой ветки пока не разрешены.
+
+## До публикации плана накоплений в PR #32
+
 # План накоплений · локальная приёмка завершена
 
 Задача владельца без отдельного issue. Режим high, критический класс, независимое ревью XL. Ветка `feature/goal-savings-plan`, worktree `.`, база `3e83eb4`. Итоговый код и тесты `f4e1e78`. Следом оформлены отчёт и архив. [Требования](../../openspec/specs/goal-savings-plan/spec.md) · [решения и проверки с SHA](GOAL-SAVINGS-PLAN.md).

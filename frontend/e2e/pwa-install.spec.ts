@@ -42,7 +42,7 @@ test('iOS инструкция и standalone display mode: эмуляция бр
     await expect(page.getByText(/Поделиться.*На экран Домой/)).toBeVisible()
     await assertNoHorizontalOverflow(page)
   } finally { await ios.close() }
-  const installed = await browser.newContext({ baseURL, serviceWorkers: 'allow' })
+  const installed = await browser.newContext({ baseURL, serviceWorkers: 'allow', viewport: { width: 390, height: 844 } })
   try {
     await installed.addInitScript(() => {
       const original = window.matchMedia.bind(window)
@@ -56,6 +56,20 @@ test('iOS инструкция и standalone display mode: эмуляция бр
     await page.goto('/')
     await shellReady(page)
     await expect(page.getByRole('button', { name: /^(Установить|Как установить)$/ })).toHaveCount(0)
+    const { loginUI, seedProfile } = await import('./helpers')
+    const { login } = await seedProfile(installed.request, 50000)
+    await loginUI(page, login)
+    const navigation = page.getByRole('navigation', { name: 'Разделы' })
+    await navigation.getByRole('link', { name: 'Аналитика' }).click()
+    const month = page.getByLabel('Месяц отчёта')
+    await month.focus()
+    // A shortened visual area models the space occupied by a mobile keyboard.
+    await page.setViewportSize({ width: 390, height: 410 })
+    await expect(month).toBeFocused()
+    await expect(navigation).toBeInViewport()
+    await assertNoHorizontalOverflow(page)
+    await navigation.getByRole('link', { name: 'Календарь' }).click()
+    await expect(page.getByRole('heading', { name: 'План на месяц' })).toBeVisible()
   } finally { await installed.close() }
 })
 

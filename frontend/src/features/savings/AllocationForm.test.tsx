@@ -28,6 +28,21 @@ function enter(value: string, goal = rent.id, index = 0) {
 }
 
 describe('Распределение свободных денег', () => {
+  it('шаблон подставляет копейки, не проводит перевод и допускает разовую правку', async () => {
+    const submit = vi.fn().mockResolvedValue(true)
+    render(<AllocationForm snapshot={initial} onConfirm={submit} renderTemplate={fill =>
+      <button type="button" onClick={() => fill([{ goal_id: rent.id, amount: 1500001 }, { goal_id: phone.id, amount: 9000000 }])}>Шаблон</button>} />)
+    fireEvent.click(button('Шаблон'))
+    expect(select()).toHaveFocus()
+    expect(button('Проверить')).toBeDisabled()
+    expect(screen.queryByText('Шаблон')).toBeNull()
+    change(input(1), '10000')
+    review()
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () => confirm())
+    expect(submit).toHaveBeenCalledWith([{ goal_id: rent.id, amount: 1500001 }, { goal_id: phone.id, amount: 1000000 }])
+  })
+
   it('показывает итог по обеим целям и трём остаткам, позволяет исправить и отправляет один пакет', async () => {
     const { onConfirm } = setup()
     const request = deferred<void>()

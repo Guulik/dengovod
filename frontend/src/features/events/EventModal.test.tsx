@@ -29,6 +29,18 @@ afterEach(() => { stop(); client.clear(); useAuthStore.getState().logout(); vi.u
 const show = () => render(<QueryClientProvider client={client}><EventModal /></QueryClientProvider>)
 
 describe('single operation editor', () => {
+  it('preserves a long original CSV description when correcting a date', async () => {
+    const comment = 'Б'.repeat(241)
+    useUIStore.getState().openEvent({ ...occurrenceFixture, comment })
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(receipt))
+    vi.stubGlobal('fetch', fetchMock)
+    show()
+    fireEvent.change(screen.getByLabelText('Дата операции'), { target: { value: '2026-11-14' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/operations/edit', expect.anything()))
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).plan).toMatchObject({ date: '2026-11-14', comment })
+  })
+
   it('submits valid manual money while the expanded helper month has native badInput validity', async () => {
     const fetchMock = vi.fn((url: string, init: RequestInit) => {
       if (init.method === 'POST') return Promise.resolve(Response.json(receipt))
@@ -143,6 +155,25 @@ describe('single operation editor', () => {
     expect(posts[0][0]).toBe('/api/v1/operations/create')
     expect(JSON.parse(posts[0][1].body as string).plan).toMatchObject({ amount: { amount: 1234567, currency: 'RUB' }, comment: '', kind: 'INCOME' })
   })
+  it.each([408, 429])('сохраняет UUID и исходное время факта при повторе после HTTP %i', async status => {
+    const post = vi.fn().mockResolvedValueOnce(new Response('', { status })).mockResolvedValueOnce(Response.json(receipt))
+    vi.stubGlobal('fetch', post)
+    show()
+    fireEvent.change(screen.getByLabelText('Сумма, ₽'), { target: { value: '123,45' } })
+    fireEvent.change(screen.getByLabelText('Состояние'), { target: { value: 'CONFIRMED' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    const retry = await screen.findByRole('button', { name: 'Повторить сохранение' })
+    expect(screen.getByLabelText('Сумма, ₽')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).not.toBeInTheDocument()
+    fireEvent.click(retry)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(post.mock.calls[0][1].body)).toMatchObject({
+      command_id: expect.any(String), fact: { effective_at: expect.any(String) },
+    })
+    expect(post.mock.calls[1][1].body).toBe(post.mock.calls[0][1].body)
+  })
+
   it.each(['save after midnight', 'POST crosses midnight'])('materializes now before POST and preserves the same instant on retry: %s', async (scenario) => {
     const before = '2026-11-30T20:59:00.000Z'
     const after = '2026-11-30T21:01:00.000Z'
@@ -378,7 +409,7 @@ describe('expense estimates', () => {
       expect(screen.getByLabelText('Начало периода')).toHaveValue(ranged.scheduled_date)
       change('Конец периода', ranged.date_to)
     }
-    expect(screen.getByRole('status')).toHaveTextContent('В прогнозе с 28 июля 2026 один раз учтём 1 800 ₽. Фактический остаток не изменится.')
+    expect(screen.getByText(/^В прогнозе с/).closest('[role="status"]')).toHaveTextContent('В прогнозе с 28 июля 2026 один раз учтём 1 800 ₽. Фактический остаток не изменится.')
     save()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(post).toHaveBeenCalledTimes(1)
