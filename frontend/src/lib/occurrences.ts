@@ -1,14 +1,7 @@
 import { calendarDaysInMonth } from './salary'
 import { today } from './dates'
 
-export function moscowDateTime(date = new Date()): string {
-  const parts = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date)
-  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value
-  return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}:${value('second')}`
-}
+export { moscowDateTime } from './dates'
 
 export function defaultEffectiveTime(occurrenceDate: string): string {
   return occurrenceDate === today() ? '' : `${occurrenceDate}T12:00`

@@ -342,3 +342,94 @@ it.each(['2026-11-14', '2026-10-15'])('returns to the start %s after mid-period 
   act(() => useUIStore.getState().setSelectedDate(today()))
   expect(await screen.findAllByRole('article', { name: /Warcraft/ })).toHaveLength(1)
 })
+
+it.each([false, true])('keeps a historical payment on the server day at UTC+03 (lost response: %s)', async lost => {
+  const start = '2013-07-30'
+  const end = '2013-07-31'
+  const plan = { ...occurrenceFixture, kind: 'EXPENSE', scheduled_date: start, date_to: end, comment: 'Warcraft' }
+  const attempts: string[] = []
+  const effective_at = '2013-07-31T20:30:00.000Z'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith('/operations/confirm')) {
+      attempts.push(options.body as string)
+      if (lost && attempts.length === 1) throw new TypeError('Lost receipt')
+      return Response.json(receipt)
+    }
+    if (!url.includes('/calendar?')) return failure('ANCHOR_REQUIRED')
+    const paid = attempts.length > 0
+    return Response.json({ version: paid ? '18' : '17', summary: null, days: [
+      { date: start, ...totals, day_cost: cost, events: paid ? [] : [plan] },
+      { date: end, ...totals, day_cost: cost, events: paid ? [{ ...plan, version: '18', status: 'CONFIRMED', effective_at }] : [] },
+    ] })
+  }))
+  useUIStore.getState().setSelectedDate(start)
+  render(<Dashboard />, { wrapper })
+  fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить исполнение' }))
+  fireEvent.change(screen.getByLabelText(/Фактические дата/), { target: { value: '2013-07-31T23:30' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить факт' }))
+  if (lost) {
+    const repeat = await screen.findByRole('button', { name: 'Повторить подтверждение' })
+    expect(screen.queryByText(/Дата вне запланированного периода/)).toBeNull()
+    expect(screen.getByText(/2013-07-31 23:30:00 \(Москва\)/)).toBeVisible()
+    fireEvent.click(repeat)
+    await screen.findByText(/Исходная команда принята/)
+    expect(attempts[1]).toBe(attempts[0])
+    expect(useUIStore.getState().selectedDate).toBe(start)
+    act(() => useUIStore.getState().setSelectedDate(end))
+  }
+  await waitFor(() => expect(useUIStore.getState().selectedDate).toBe(end))
+  expect(JSON.parse(attempts[0]).fact.effective_at).toBe(effective_at)
+  expect(await screen.findByText(/Исполнено: 2013-07-31 23:30:00 \(Москва\)/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /^Удалить операцию/ }))
+  expect(screen.getByRole('dialog')).toHaveTextContent('31 июля 2013')
+})
+
+it.each(['current', 'newer calendar', 'another draft'])('retries a mid-period cancellation without losing context: %s', async scenario => {
+  const start = '2026-11-14'
+  const plan = {
+    ...occurrenceFixture, operation_id: 'warcraft', kind: 'EXPENSE', comment: 'Warcraft',
+    scheduled_date: start, date_to: '2026-11-16',
+  }
+  const attempts: string[] = []
+  const newer = scenario === 'newer calendar'
+  const draft = scenario === 'another draft'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith('/operations/cancel')) {
+      attempts.push(options.body as string)
+      if (attempts.length === 1) throw new TypeError('Lost receipt')
+      return Response.json({ ...receipt, operation_id: plan.operation_id })
+    }
+    if (!url.includes('/calendar?')) return failure('ANCHOR_REQUIRED')
+    const version = !attempts.length ? '17' : newer ? '19' : '18'
+    const item = { ...plan, version, status: version === '18' ? 'CANCELLED' : 'PLANNED' }
+    return Response.json({ version, summary: null, days: [
+      { date: start, ...totals, day_cost: cost, events: [item] },
+      { date: today(), ...totals, day_cost: cost, events: draft ? [{ ...occurrenceFixture, version }] : [] },
+    ] })
+  }))
+  useUIStore.getState().setSelectedDate(today())
+  render(<Dashboard />, { wrapper })
+  const card = await screen.findByRole('article', { name: /Warcraft/ })
+  if (draft) {
+    const other = screen.getByRole('article', { name: /Зарплата/ })
+    fireEvent.click(within(other).getByRole('button', { name: 'Подтвердить исполнение' }))
+    fireEvent.change(screen.getByLabelText(/Фактические дата/), { target: { value: '2026-11-14T22:45' } })
+  }
+  fireEvent.click(within(card).getByRole('button', { name: 'Отменить план' }))
+  const retry = await screen.findByRole('button', { name: 'Повторить действие' })
+  retry.focus()
+  fireEvent.click(retry)
+  if (newer) {
+    await screen.findByText(/Исходная команда принята/)
+    expect(screen.queryByText(/План отменён/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Отменить план' })).toBeEnabled()
+  } else {
+    const notice = await screen.findByText(/Восстановить его можно в записях за 14 ноября 2026/)
+    expect(notice.closest('[role="status"]')).toHaveFocus()
+    if (draft) expect(screen.getByLabelText(/Фактические дата/)).toHaveValue('2026-11-14T22:45')
+    else expect(screen.getByRole('button', { name: 'Восстановить план' })).toBeEnabled()
+  }
+  expect(useUIStore.getState().selectedDate).toBe(newer || draft ? today() : start)
+  expect(attempts).toHaveLength(2)
+  expect(attempts[1]).toBe(attempts[0])
+})

@@ -371,7 +371,7 @@ test('пересекающиеся периоды не дублируют рас
   })
   await loginUI(page, owner.login)
   await expect(life(page)).toContainText(rublesPattern(6400))
-  await expect(dayCell(page, today)).toHaveAccessibleDescription('Продолжается период расхода')
+  await expect(dayCell(page, today)).toHaveAccessibleDescription(/^Продолжается период расхода\. Баланс на конец дня 6\s400\s₽$/)
   await selectDay(page, today)
   const one = rowFor(page, 'Пошлина')
   const two = rowFor(page, 'Сбор')

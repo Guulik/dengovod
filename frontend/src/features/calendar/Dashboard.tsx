@@ -77,7 +77,10 @@ function DayCell({ arg, day, currentDate, ranges }: { ranges: Occurrence[]; arg:
   const balance = day && 'expected_balance' in day ? day.expected_balance : null
   const exactBalance = balance ? formatMoney(balance) : undefined
   const ongoing = day && ranges.some(item => continuesOn(item, date))
-  const description = ongoing ? 'Продолжается период расхода' : exactBalance && `Баланс на конец дня ${exactBalance}`
+  const description = [
+    ongoing && 'Продолжается период расхода',
+    exactBalance && `Баланс на конец дня ${exactBalance}`,
+  ].filter(Boolean).join('. ') || undefined
   return (
     <button type="button" aria-label={`Открыть ${formatDate(date)}`} aria-description={description} onClick={() => selectDay(date)} className="flex min-h-[4.5rem] w-full flex-col px-0.5 py-1 text-left sm:px-1 focus-visible:outline-2 focus-visible:outline-teal-700 sm:min-h-[5.25rem]">
       <span className={isToday ? 'grid size-6 place-items-center rounded-full bg-teal-800 text-xs font-bold text-white' : 'text-xs font-bold text-stone-500'}>{arg.dayNumberText}</span>

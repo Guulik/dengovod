@@ -106,15 +106,16 @@ export function OccurrenceCard({ occurrence, day, anchor, keepDraft, interaction
     if (action !== interaction?.current || (focus !== origin && focus !== document.body && !card.current.contains(focus))) return
     const ui = useUIStore.getState()
     card.current.focus()
+    if (result.matchesCalendar && command.action === 'cancel' && item.date_to && ui.selectedDate !== item.scheduled_date) {
+      selectOperationDay(item.scheduled_date, card.current)
+      ui.setNotice(`План отменён. Восстановить его можно в записях за ${formatDate(item.scheduled_date)}.`)
+      return
+    }
     if (retry || !result.matchesCalendar) {
       ui.setNotice('Исходная команда принята. Проверьте текущее состояние в календаре.')
       return
     }
     if (command.action === 'confirm') selectOperationDay(moscowDate(new Date(command.fact.effective_at)), card.current)
-    if (command.action === 'cancel' && item.date_to && ui.selectedDate !== item.scheduled_date) {
-      selectOperationDay(item.scheduled_date, card.current)
-      ui.setNotice(`План отменён. Восстановить его можно в записях за ${formatDate(item.scheduled_date)}.`)
-    }
     if (command.action === 'restore' && item.date_to) ui.setNotice('План восстановлен.')
     if (command.action === 'unconfirm') {
       if (result.plan_restored) selectOperationDay(item.scheduled_date, card.current)
