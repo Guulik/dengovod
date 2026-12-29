@@ -221,7 +221,8 @@ func operationObject(data []byte, required, optional map[string]any) error {
 		delete(optional, key)
 		var raw json.RawMessage
 		_, isNullableString := dest.(**string)
-		nullable := isNullableString && (key == "category_id" || key == "goal_id") || key == "target_kopecks"
+		nullable := isNullableString && (key == "category_id" || key == "goal_id" || key == "deadline") ||
+			key == "target_kopecks" || key == "monthly_kopecks"
 		if err := decoder.Decode(&raw); err != nil || (!nullable && bytes.Equal(raw, []byte("null"))) {
 			return domain.Validation(key, "invalid field value")
 		}
