@@ -170,7 +170,7 @@ NEXT_INCOME выбирает ближайшее неотменённое неп�
 
 ## План накоплений
 
-[Спецификация](../../openspec/changes/add-goal-savings-plan/specs/goal-savings-plan/spec.md) · [Метод и примеры](../architecture/goal-savings-planning-research.md). Оба метода `/api/v1/savings/plan` требуют Bearer-сессии интерфейса и возвращают `Cache-Control: no-store`. Чтение и новые правки доступны владельцу активной цели. Без сессии — 401, чужая или неизвестная цель — 404, архивная — 409 `GOAL_ARCHIVED`.
+[Спецификация](../../openspec/specs/goal-savings-plan/spec.md) · [Метод и примеры](../architecture/goal-savings-planning-research.md). Оба метода `/api/v1/savings/plan` требуют Bearer-сессии интерфейса и возвращают `Cache-Control: no-store`. Чтение и новые правки доступны владельцу активной цели. Без сессии — 401, чужая или неизвестная цель — 404, архивная — 409 `GOAL_ARCHIVED`.
 
 `GET /api/v1/savings/plan?goal_id=<uuid>` принимает ровно один параметр `goal_id`. Ответ 200 строится из одного снимка. Суммы — десятичные строки копеек, включая результаты за пределами безопасных целых JavaScript. Даты — `YYYY-MM-DD` по UTC+03.
 
