@@ -42,6 +42,17 @@ async function finances(request: APIRequestContext, headers: Record<string, stri
   return { anchor, computed_balance, operations }
 }
 
+// The offline category warmup runs after login. Its snapshot is part of the
+// baseline, so wait for all initial reads before checking storage for changes.
+async function initialBrowserState(page: Page) {
+  await expect.poll(async () => {
+    const data = await page.context().storageState({ indexedDB: true })
+    const snapshots = JSON.stringify(data.origins)
+    return ['/categories', '/settings', '/day-cost-overrides', '/calendar?'].every(path => snapshots.includes(path))
+  }).toBe(true)
+  return browserState(page)
+}
+
 async function browserState(page: Page) {
   const persisted = await page.context().storageState({ indexedDB: true })
   const tab = await page.evaluate(async () => ({
@@ -62,7 +73,7 @@ test('свои расходы отправляются только по ком�
   await loginUI(page, login)
   await expect(page.getByRole('button', { name: /Текущий баланс/ })).toBeVisible()
   await expect(dayCell(page, today)).toContainText('₽')
-  const original = await browserState(page)
+  const original = await initialBrowserState(page)
   expect(original.tab.caches).toEqual([])
   const url = new URL(endpoint, page.url()).href
   const calls: string[] = []
@@ -166,7 +177,7 @@ test('длинные результаты остаются точными, по�
 
 test('пустые и нулевые расходы не отправляются, после обрыва связи повтор возможен только вручную', async ({ page }) => {
   await loginUI(page, uniqueLogin())
-  const original = await browserState(page)
+  const original = await initialBrowserState(page)
   let calls = 0
   await page.route(endpoint, async route => {
     calls++
