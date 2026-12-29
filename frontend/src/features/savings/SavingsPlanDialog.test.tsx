@@ -396,6 +396,7 @@ it.each(['midnight', 'pageshow'])('hides yesterday’s estimate and keeps unsave
   fireEvent.click(within(card).getByRole('button', { name: 'План накоплений' }))
   await tick(10)
   expect(dialog().getByText(/Нужно сегодня/)).toBeVisible()
+  monthlyField().focus()
   const snapshot = deferred<Response>()
   savings.mockReturnValueOnce(snapshot.promise)
   if (event === 'pageshow') {
@@ -405,6 +406,10 @@ it.each(['midnight', 'pageshow'])('hides yesterday’s estimate and keeps unsave
   await tick(1000)
   expect(dialog().queryByText(/Нужно сегодня/)).toBeNull()
   expect(dialog().getByText('Обновляем план…')).toBeVisible()
+  expect(screen.getByRole('dialog')).toHaveFocus()
+  const close = dialog().getByRole('button', { name: 'Закрыть' })
+  tabBoundary(close)
+  tabBoundary(close, true)
   state = { ...state, financial_date: '2026-01-02' }
   plan = { ...plan, today: state.financial_date, from_today: {
     ...target.from_today, start_date: state.financial_date, status: 'overdue', monthly_kopecks: null, contributions: 0,
@@ -413,8 +418,10 @@ it.each(['midnight', 'pageshow'])('hides yesterday’s estimate and keeps unsave
   await tick(10)
   await tick(10)
   expect(dialog().getByText(/Срок прошёл/)).toBeVisible()
+  expect(close).toHaveFocus()
   enter(monthlyField(), '123,45')
   enter(dateField(), '2026-04-15')
+  dateField().focus()
   const next = deferred<Response>()
   savings.mockReturnValueOnce(next.promise)
   if (event === 'pageshow') {
@@ -424,6 +431,7 @@ it.each(['midnight', 'pageshow'])('hides yesterday’s estimate and keeps unsave
   } else await tick(86400000)
   expect(monthlyField()).toHaveValue('123,45')
   expect(dateField()).toHaveValue('2026-04-15')
+  expect(dateField()).toHaveFocus()
   expect(dialog().getByRole('button', { name: 'Сохранить план' })).toBeDisabled()
   state = { ...state, financial_date: '2026-01-03' }
   plan = { ...plan, today: state.financial_date, from_today: { ...plan.from_today!, start_date: state.financial_date } }
@@ -432,6 +440,7 @@ it.each(['midnight', 'pageshow'])('hides yesterday’s estimate and keeps unsave
   await tick(10)
   expect(monthlyField()).toHaveValue('123,45')
   expect(dateField()).toHaveValue('2026-04-15')
+  expect(dateField()).toHaveFocus()
   expect(dialog().getByRole('button', { name: 'Сохранить план' })).toBeEnabled()
   expect(post).not.toHaveBeenCalled()
 })
@@ -491,4 +500,49 @@ it('does not move focus back to a field when the user tabs away while the plan i
   await act(async () => pending.resolve(Response.json(monthly)))
   await dialog().findByLabelText(/^Взнос в месяц/)
   expect(close).toHaveFocus()
+})
+
+it('keeps Escape on the panel when midnight removes the saved status and ignores late reads after closing', async () => {
+  vi.useFakeTimers().setSystemTime(new Date('2026-01-01T20:59:59Z'))
+  const tick = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  plan = { ...empty, ...target }
+  render(<QueryClientProvider client={client}><Dashboard /></QueryClientProvider>)
+  await tick(10)
+  const opener = within(screen.getByRole('article', { name: trip.name })).getByRole('button', { name: 'План накоплений' })
+  opener.focus()
+  fireEvent.click(opener)
+  await tick(10)
+  enter(monthlyField(), '50000')
+  plan = { ...monthly, ...target }
+  click('Сохранить план')
+  await tick(10)
+  await tick(10)
+  expect(dialog().getByText('План сохранён.')).toHaveFocus()
+  const snapshot = deferred<Response>()
+  savings.mockReturnValueOnce(snapshot.promise)
+  await tick(1000)
+  expect(dialog().queryByText('План сохранён.')).toBeNull()
+  expect(screen.getByRole('dialog')).toHaveFocus()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(opener).toHaveFocus()
+  const next = within(screen.getByRole('article', { name: repair.name })).getByRole('button', { name: 'План накоплений' })
+  next.focus()
+  snapshot.resolve(Response.json({ ...state, financial_date: '2026-01-02' }))
+  await tick(10)
+  expect(next).toHaveFocus()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('falls back to the panel if a background read disables the focused action', async () => {
+  mount()
+  await open()
+  enter(monthlyField(), '75')
+  dialog().getByRole('button', { name: 'Сохранить план' }).focus()
+  reads.mockRejectedValueOnce(new TypeError('offline'))
+  await act(async () => { await client.invalidateQueries({ queryKey: sessionKey() }) })
+  await dialog().findByText(/Не удалось сверить данные/)
+  expect(screen.getByRole('dialog')).toHaveFocus()
+  expect(monthlyField()).toHaveValue('75')
+  tabBoundary(dialog().getByRole('button', { name: 'Закрыть' }))
 })

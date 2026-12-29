@@ -47,6 +47,7 @@ export function SavingsPlanDialog({ id, state, financialDate, readingState, read
   const [pending, setPending] = useState(false)
   const lock = useRef(false)
   const content = useRef<HTMLDivElement>(null)
+  const focusedControl = useRef<HTMLElement | null>(null)
   const restoreAfterRead = useRef(false)
   const result = useRef<HTMLParagraphElement>(null)
   const panel = () => content.current?.closest<HTMLElement>('[role="dialog"]')
@@ -73,6 +74,15 @@ export function SavingsPlanDialog({ id, state, financialDate, readingState, read
   const badDate = deadline && (!z.iso.date().safeParse(deadline).success || (plan && deadline < plan.created_date))
   const disabled = !draft || !plan || changed || badAmount || badDate || query.isFetching
   const loading = readingState || query.isFetching || progress.isFetching
+  useLayoutEffect(() => {
+    // A background refresh can remove or disable a control without firing blur.
+    const previous = focusedControl.current
+    if (!previous || (previous.isConnected && !previous.matches(':disabled'))) return
+    focusedControl.current = null
+    if (document.activeElement === document.body || document.activeElement === previous) {
+      panel()?.focus({ preventScroll: true })
+    }
+  })
   useLayoutEffect(() => {
     if (restoreAfterRead.current && !loading) {
       restoreAfterRead.current = false
@@ -133,7 +143,8 @@ export function SavingsPlanDialog({ id, state, financialDate, readingState, read
   }
 
   return <Modal open title="План накоплений" onClose={pending ? undefined : dismiss}>
-    <div ref={content} className="grid min-w-0 grid-cols-1 gap-4 text-sm text-stone-800 wrap-anywhere">
+    <div ref={content} onFocusCapture={event => { focusedControl.current = event.target }}
+      className="grid min-w-0 grid-cols-1 gap-4 text-sm text-stone-800 wrap-anywhere">
       {goal && <div>
         <h3 className="text-lg font-bold text-teal-900">{goalLabel(goal, state.goals)}</h3>
         {plan && <p>Сейчас {formatKopecks(BigInt(plan.balance_kopecks))}

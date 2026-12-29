@@ -555,6 +555,10 @@ for (const draft of [false, true]) {
     if (draft) {
       await monthly(page).fill('12345,67')
       await expect(save(page)).toBeEnabled()
+    } else {
+      await monthly(page).focus()
+      await expect(monthly(page)).toBeFocused()
+      await expect(save(page)).toBeDisabled()
     }
     let release!: () => void
     const hold = new Promise<void>(resolve => { release = resolve })
@@ -575,6 +579,14 @@ for (const draft of [false, true]) {
         await expect(monthly(page)).toHaveValue('12345,67')
         await expect(date(page)).toHaveValue(user.today)
         await expect(save(page)).toBeDisabled()
+      } else {
+        await expect(monthly(page)).toHaveCount(0)
+        const focus = await dialog(page).evaluate(node =>
+          node.contains(document.activeElement) ? 'dialog' : document.activeElement?.tagName)
+        expect.soft(focus, 'Фокус остался в плане при смене дня').toBe('dialog')
+        await page.keyboard.press('Escape')
+        await expect(dialog(page)).toBeHidden()
+        await expect(launch(page)).toBeFocused()
       }
     } finally {
       release()
