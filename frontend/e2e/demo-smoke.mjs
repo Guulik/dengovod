@@ -29,7 +29,7 @@ function options(directory) {
     ...process.env, DEMO_DIR: directory, DEMO_DIST: join(root, 'frontend/dist'),
     DEMO_HTTPS_ADDR: '127.0.0.1:0', GOPROXY: 'off',
   }
-  for (const key of ['HTTP_ADDR', 'DATABASE_PATH', 'ASSISTANT_ADDR', 'ASSISTANT_CREDENTIALS_PATH']) delete env[key]
+  for (const key of ['HTTP_ADDR', 'DATABASE_PATH', 'ASSISTANT_ADDR', 'ASSISTANT_CREDENTIALS_PATH', 'DENGOVOD_RULES_FILE']) delete env[key]
   return { cwd: root, env }
 }
 
@@ -45,6 +45,7 @@ async function checkHTTPS(origin, ca) {
   // The client trusts only this demo's certificate. Keep the raw encoded path intact.
   for (const [path, status, headers] of [
     ['/healthz', 200],
+    ['/theme-init.js', 200],
     ['/healthz', 403, { Host: '127.0.0.1' }],
     ['/healthz', 403, { Origin: 'https://127.0.0.1:1' }],
     ['/api/v1/balance', 401],
@@ -74,11 +75,15 @@ async function withDemo(directory, scenario) {
   let browser
   const cancel = () => void browser.close()
   let lineCount = 0
+  let started = false
   lines.on('line', () => { lineCount++ })
   try {
     const ready = once(lines, 'line', { signal: AbortSignal.timeout(90_000) })
-    const [origin] = await Promise.race([ready, once(server, 'exit').then(() => [])])
+    const [origin] = await Promise.race([ready, once(server, 'exit').then(([code, signal]) => {
+      throw new Error(`Demo stopped before reporting its HTTPS URL (${signal ?? code})`)
+    })])
     assert.ok(/^https:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin), 'Expected the demo loopback URL')
+    started = true
     interrupt.signal.throwIfAborted()
     await checkHTTPS(origin, ca)
     // Limit the exception to this key and this ephemeral Chrome process, including its service worker.
@@ -106,8 +111,10 @@ async function withDemo(directory, scenario) {
       const code = await stopped
       clearTimeout(kill)
       lines.close()
-      assert.equal(code, 0, 'Demo server should shut down cleanly')
-      assert.equal(lineCount, 1, 'Server stdout must contain only the loopback URL')
+      if (started) {
+        assert.equal(code, 0, 'Demo server should shut down cleanly')
+        assert.equal(lineCount, 1, 'Server stdout must contain only the loopback URL')
+      }
     }
   }
 }
@@ -119,6 +126,13 @@ const second = 'Карандаш'
 
 async function expectRubles(container, amount) {
   await expect(container.getByText(`${amount} ₽`, { exact: true })).toBeVisible()
+}
+
+async function expectEvening(page, amount) {
+  const cell = dayCell(page, date)
+  // The narrow calendar omits the currency symbol but exposes the exact amount.
+  await expect(cell).toHaveAccessibleDescription(`Баланс на конец дня ${amount} ₽`)
+  await expect(cell.getByText(new RegExp(`^${amount}(?:\\s*₽)?$`))).toBeVisible()
 }
 
 async function reconcile(page) {
@@ -135,7 +149,7 @@ async function reconcile(page) {
   await modal.getByRole('button', { name: 'Сохранить' }).click()
   await expect(modal).toBeHidden()
   await expectRubles(balance(page), 800)
-  await expectRubles(dayCell(page, date), 800)
+  await expectEvening(page, 800)
   await dayCell(page, date).click()
 }
 
@@ -144,18 +158,19 @@ async function spend(page, comment, amount, before, after) {
   const row = rows(page).filter({ hasText: comment })
   await expect(row).toContainText('План · Обязательный расход')
   await expectRubles(balance(page), before)
-  await expectRubles(dayCell(page, date), after)
+  await expectEvening(page, after)
   await row.getByRole('button', { name: 'Подтвердить исполнение' }).click()
+  await row.getByRole('button', { name: 'Сейчас', exact: true }).click()
   await row.getByRole('button', { name: 'Подтвердить факт' }).click()
   await expect(row).toContainText('Факт · Обязательный расход')
   await expectRubles(balance(page), after)
-  await expectRubles(dayCell(page, date), after)
+  await expectEvening(page, after)
 }
 
 async function checkLedger(page, both = false) {
   const total = both ? 650 : 700
   await expectRubles(balance(page), total)
-  await expectRubles(dayCell(page, date), total)
+  await expectEvening(page, total)
   await dayCell(page, date).click()
   await expect(rows(page)).toHaveCount(both ? 2 : 1)
   await expect(rows(page).filter({ hasText: first })).toContainText(/Факт · Обязательный расход\s*−100\s*₽/)
@@ -175,6 +190,7 @@ async function checkOfflineShell(page) {
   assert.ok(/^Bearer \S+$/.test(await response.request().headerValue('authorization')), 'Expected an authenticated balance request')
   assert.deepEqual((await response.json()).computed_balance, { amount: 70_000, currency: 'RUB' })
   await expectRubles(balance(page), 700)
+  await expectEvening(page, 700)
   const context = page.context()
   await page.close()
   await context.setOffline(true)
@@ -183,9 +199,12 @@ async function checkOfflineShell(page) {
   assert.ok(document?.fromServiceWorker())
   await expect(cold.getByRole('heading', { name: 'План на месяц' })).toBeVisible()
   await expect(cold.getByRole('status').filter({ hasText: 'Нет сети. Финансовые данные не обновляются' })).toBeVisible()
-  await expect(balance(cold)).toHaveCount(0)
-  await expect(dayCell(cold, date)).toBeVisible()
-  await expect(dayCell(cold, date)).not.toContainText(/₽/)
+  const saved = cold.getByRole('complementary', { name: 'Данные на устройстве' })
+  await expect(saved).toContainText('Сохранённые данные могут устареть.')
+  await expect(saved).toContainText('Последнее обновление по Москве')
+  await expect(saved).toContainText(/Остаток · [0-9.]+ [0-9:]+/)
+  await expect(saved).toContainText(/Календарь · [0-9.]+ [0-9:]+/)
+  await checkLedger(cold)
   assert.ok(await cold.evaluate(() => fetch('/api/v1/balance').then(() => false, () => true)), 'Balance API must be unavailable offline')
   assert.ok(await cold.evaluate(async () => {
     for (const name of await caches.keys()) {
@@ -204,7 +223,7 @@ try {
     await spend(page, first, '100', 800, 700)
     await checkOfflineShell(page)
   })
-  console.log('PASS: verified HTTPS, calendar, confirmed expense, offline shell')
+  console.log('PASS: verified HTTPS, calendar, confirmed expense, offline snapshot, API excluded from Cache Storage')
   await withDemo(original, async page => {
     await checkLedger(page)
     run(original, 'backup')
@@ -224,6 +243,16 @@ try {
   run(restored, 'restore')
   await withDemo(restored, async page => {
     await page.setViewportSize({ width: 390, height: 844 })
+    const nav = page.getByRole('navigation', { name: 'Разделы' })
+    await expect(nav.getByRole('link')).toHaveText(['Календарь', 'Цели', 'Прогноз', 'Аналитика'])
+    for (const name of ['Цели', 'Календарь']) {
+      const link = nav.getByRole('link', { name, exact: true })
+      await link.click()
+      await expect(page.getByRole('group', { name, exact: true })).toBeFocused()
+      // Check after the section's scroll handler has run.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      await expect(nav.locator('[aria-current="location"]')).toHaveText(name)
+    }
     await checkLedger(page)
   })
   await checkSources()
