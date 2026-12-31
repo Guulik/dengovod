@@ -36,10 +36,10 @@ export default defineConfig(() => ({
     },
   })],
   server: {
-    host: true,
+    host: '127.0.0.1',
     proxy: {
       '/api/v1/': {
-        target: 'http://localhost:8080',
+        target: 'http://127.0.0.1:8080',
         changeOrigin: true,
         bypass(req) {
           // Vite normalizes dot segments after matching the prefix. Check the raw UI path first.
