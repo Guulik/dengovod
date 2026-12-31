@@ -85,6 +85,8 @@ cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 ## Проверки
 
+В `stable` собраны изменения для совместной проверки. Работай в отдельной ветке от `stable`. При каждом push в `stable` GitHub Actions запускает Verify, в том числе проверку HTTPS-демо и восстановления на временной SQLite. Успешная проверка не запускает выпуск в `main`.
+
 - `make test` запускает Go и Vitest. `make build` собирает сервер и клиент.
 - В backend запускай `go test -race ./...` и `go vet ./...`. В frontend используй `npm run lint` и `npm run test:e2e:typecheck`.
 - В frontend установи Chromium через `npx playwright install chromium`. Запусти `npm run test:e2e`, для PWA — `npm run test:e2e:pwa`. Playwright поднимает отдельное окружение. Конфигурация проверок хранится в [verify.yml](../.github/workflows/verify.yml).
