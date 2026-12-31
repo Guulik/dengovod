@@ -28,18 +28,16 @@ func savingsStateTx(ctx context.Context, tx *sql.Tx, owner, pending uuid.UUID, r
 	if err != nil {
 		return savings.State{}, err
 	}
-	// If the clock moved backwards, the as-of projection alone cannot
-	// detect overflow at later postings already present in the journal.
-	if len(snapshot.Transfers) != 0 || len(snapshot.Anchors) != 0 {
-		if last := latestPosting(snapshot, now); last.After(now) {
-			if _, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, last)); err != nil {
-				return savings.State{}, err
-			}
-		}
+	if snapshot.Revision != rev {
+		return savings.State{}, errors.New("inconsistent savings snapshot revision")
 	}
+	return projectSavingsTx(ctx, tx, snapshot, now)
+}
+
+func projectSavingsTx(ctx context.Context, tx *sql.Tx, snapshot domain.FinancialSnapshot, now time.Time) (savings.State, error) {
 	var goals []savings.GoalInfo
-	err = readRows(ctx, tx, `SELECT id,name,archived_at FROM savings_pockets
- WHERE user_id=? AND kind='GOAL' ORDER BY created_at,id`, owner, func(rows *sql.Rows) error {
+	err := readRows(ctx, tx, `SELECT id,name,archived_at FROM savings_pockets
+ WHERE user_id=? AND kind='GOAL' ORDER BY created_at,id`, snapshot.Settings.UserID, func(rows *sql.Rows) error {
 		var goal savings.GoalInfo
 		if err := rows.Scan(&goal.ID, &goal.Name, &goal.ArchivedAt); err != nil {
 			return err
@@ -50,7 +48,14 @@ func savingsStateTx(ctx context.Context, tx *sql.Tx, owner, pending uuid.UUID, r
 	if err != nil {
 		return savings.State{}, err
 	}
-	return savings.BuildState(ctx, snapshot, goals, rev, now)
+	// The as-of projection cannot detect overflow at later postings
+	// already committed before a clock rollback.
+	if last := latestPosting(snapshot, now); last.After(now) {
+		if _, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, last)); err != nil {
+			return savings.State{}, err
+		}
+	}
+	return savings.BuildState(ctx, snapshot, goals, snapshot.Revision, now)
 }
 
 func (s *Store) SavingsState(ctx context.Context, owner uuid.UUID, clock func() time.Time) (savings.State, error) {
@@ -150,8 +155,9 @@ func savedSavingsReceipt(ctx context.Context, tx *sql.Tx, owner uuid.UUID, cmd s
 }
 
 func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.Command, clock func() time.Time) (savings.Receipt, error) {
-	if err := cmd.Validate(); err != nil {
-		return savings.Receipt{}, err
+	validationErr := cmd.Validate()
+	if validationErr != nil && cmd.ValidateForReplay() != nil {
+		return savings.Receipt{}, validationErr
 	}
 	request, err := canonicalSavingsRequest(cmd)
 	if err != nil {
@@ -170,13 +176,16 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 		// The only write was beginWrite's no-op lock acquisition.
 		return *saved, nil
 	}
+	if validationErr != nil {
+		return savings.Receipt{}, validationErr
+	}
 
 	now := clock().UTC()
-	rev, err := savingsRevision(ctx, tx, owner)
+	beforeLedger, err := financialSnapshotTx(ctx, tx, owner)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
-	before, err := savingsStateTx(ctx, tx, owner, uuid.Nil, rev, now)
+	before, err := projectSavingsTx(ctx, tx, beforeLedger, now)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
@@ -191,14 +200,42 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 	receipt := savings.Receipt{CommandID: cmd.ID, Kind: cmd.Kind, Before: before.Result}
 	var expected *savings.Result
 	switch cmd.Kind {
-	case savings.KindCreate:
-		receipt.CreatedGoalID = uuid.New()
+	case savings.KindCreate, savings.KindRename:
+		name, nameErr := before.GoalName(cmd.GoalID, cmd.Name)
+		if nameErr != nil {
+			return savings.Receipt{}, nameErr
+		}
+		if cmd.Kind == savings.KindCreate {
+			receipt.CreatedGoalID = uuid.New()
+			result := before.Result
+			result.Goals = maps.Clone(result.Goals)
+			result.Goals[receipt.CreatedGoalID] = savings.Goal{}
+			expected = &result
+			err = affected(tx.ExecContext(ctx, `INSERT INTO savings_pockets
+ (user_id,id,kind,name,created_at) VALUES(?,?,'GOAL',?,?)`, owner, receipt.CreatedGoalID, name, now))
+		} else {
+			expected = &before.Result
+			err = affected(tx.ExecContext(ctx, `UPDATE savings_pockets SET name=?
+ WHERE user_id=? AND id=? AND kind='GOAL' AND archived_at IS NULL`, name, owner, cmd.GoalID))
+		}
+	case savings.KindArchive, savings.KindRestore:
+		var archivedAt *time.Time
+		if cmd.Kind == savings.KindArchive {
+			if err := before.CheckArchive(cmd.GoalID, beforeLedger); err != nil {
+				return savings.Receipt{}, err
+			}
+			archivedAt = &now
+		} else if err := before.CheckRestore(cmd.GoalID); err != nil {
+			return savings.Receipt{}, err
+		}
 		result := before.Result
 		result.Goals = maps.Clone(result.Goals)
-		result.Goals[receipt.CreatedGoalID] = savings.Goal{}
+		goal := result.Goals[cmd.GoalID]
+		goal.Archived = archivedAt != nil
+		result.Goals[cmd.GoalID] = goal
 		expected = &result
-		err = affected(tx.ExecContext(ctx, `INSERT INTO savings_pockets
- (user_id,id,kind,name,created_at) VALUES(?,?,'GOAL',?,?)`, owner, receipt.CreatedGoalID, cmd.Name, now))
+		err = affected(tx.ExecContext(ctx, `UPDATE savings_pockets SET archived_at=?
+ WHERE user_id=? AND id=? AND kind='GOAL'`, archivedAt, owner, cmd.GoalID))
 	case savings.KindReconcile:
 		err = reconcileFreeTx(ctx, tx, owner, cmd, now)
 	case savings.KindAllocate, savings.KindReturn, savings.KindMove:
@@ -221,19 +258,33 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 		}
 	}
 	// BuildState checks the full history while projecting the new balances.
-	afterRev, err := savingsRevision(ctx, tx, owner)
+	afterLedger, err := financialSnapshotPendingTx(ctx, tx, owner, cmd.ID)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
-	if afterRev <= rev {
+	afterRev := afterLedger.Revision
+	if afterRev <= beforeLedger.Revision {
 		return savings.Receipt{}, errors.New("savings command did not advance revision")
 	}
-	receipt.State, err = savingsStateTx(ctx, tx, owner, cmd.ID, afterRev, now)
+	receipt.State, err = projectSavingsTx(ctx, tx, afterLedger, now)
 	if err != nil {
 		return savings.Receipt{}, err
 	}
 	if expected != nil && !reflect.DeepEqual(*expected, receipt.State.Result) {
 		return savings.Receipt{}, errors.New("stored savings disagree with calculated balances")
+	}
+	// An allocation can precede a recorded debit after a clock rollback.
+	// A later reconciliation can also erase the free leg of a return,
+	// leaving less in goals when the remaining day budget is charged.
+	if cmd.Kind == savings.KindReconcile || cmd.Kind == savings.KindAllocate || cmd.Kind == savings.KindReturn {
+		// projectSavingsTx already checked every earlier day through the
+		// last posting. Check the close of its day even across a date rollback.
+		last := latestPosting(afterLedger, now)
+		if cmd.Kind == savings.KindReconcile || last.After(now) {
+			if err := checkClosingCapitalChange(ctx, forecast.FromSnapshot(beforeLedger, last), forecast.FromSnapshot(afterLedger, last)); err != nil {
+				return savings.Receipt{}, err
+			}
+		}
 	}
 	if cmd.Kind == savings.KindReconcile {
 		// A past anchor can be superseded or followed by later movements.
@@ -243,6 +294,7 @@ func (s *Store) ApplySavings(ctx context.Context, owner uuid.UUID, cmd savings.C
 			return savings.Receipt{}, errors.New("stored reconciliation disagrees with command")
 		}
 	}
+	receipt.State = receipt.State.ReceiptState()
 	stored := storedSavingsReceipt{RequestDigest: savingsRequestDigest(owner, []byte(request)), Receipt: receipt}
 	stored.ResultDigest, err = stored.resultDigest(afterRev)
 	if err != nil {

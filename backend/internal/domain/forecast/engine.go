@@ -14,6 +14,7 @@ import (
 type Input struct {
 	Revision            int64
 	OperationExceptions []domain.OperationException
+	PlanGoalIDs         map[domain.OperationKey]uuid.UUID `json:"-"`
 	Anchor              domain.BalanceAnchor
 	Anchors             []domain.BalanceAnchor
 	Settings            domain.UserSettings
@@ -210,6 +211,21 @@ func resolveHorizon(ctx context.Context, input Input, index domain.OperationInde
 	}
 	return end, true, nil
 }
+
+// SavingsHorizon returns the last included date of the budget projection.
+// NEXT_INCOME depends on the actual schedule and excludes the income day.
+func SavingsHorizon(ctx context.Context, input Input) (domain.CalendarDate, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.CalendarDate{}, err
+	}
+	index, states := indexOperations(input)
+	date, inclusive, err := resolveHorizon(ctx, input, index, states)
+	if !inclusive {
+		date = date.AddDays(-1)
+	}
+	return date, err
+}
+
 func ResolveHorizon(settings domain.UserSettings, events []domain.FinancialEvent, asOf domain.CalendarDate) (domain.CalendarDate, bool) {
 	d, inclusive, _ := resolveHorizon(context.Background(), Input{Settings: settings, Events: events, AsOf: asOf.Time()}, domain.OperationIndex{}, nil)
 	return d, inclusive
@@ -221,6 +237,7 @@ type ledgerPoint struct {
 	amount   int64 // Free balance at an anchor, otherwise the signed change in free funds.
 	anchor   *domain.BalanceAnchor
 	transfer *domain.SavingsTransfer
+	purchase *domain.EventOccurrence // Goal-funded expense, no change to free funds.
 }
 
 func points(ctx context.Context, input Input) ([]ledgerPoint, error) {
@@ -238,11 +255,22 @@ func points(ctx context.Context, input Input) ([]ledgerPoint, error) {
 		}
 	}
 	for _, facts := range [][]domain.EventOccurrence{input.Occurrences, input.LegacyFacts} {
-		for _, o := range facts {
+		for i := range facts {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil || o.EffectiveAt.After(input.AsOf) {
+			o := &facts[i]
+			if o.EffectiveAt != nil && o.EffectiveAt.After(input.AsOf) {
+				continue
+			}
+			if o.FundingGoalID != uuid.Nil {
+				if err := validateGoalPurchase(o); err != nil {
+					return nil, err
+				}
+				result = append(result, ledgerPoint{at: *o.EffectiveAt, seq: o.Sequence, purchase: o})
+				continue
+			}
+			if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil {
 				continue
 			}
 			amount := o.Amount.Amount
@@ -489,7 +517,7 @@ func CalculateContext(ctx context.Context, input Input) (Output, error) {
 		var totals dayTotals
 		for _, o := range day.projection.Events {
 			totals.add(o)
-			if o.Status != domain.OccurrencePlanned || d.Before(today) || (currentAnchor != nil && d.Before(domain.DateFromTime(currentAnchor.AnchoredAt))) {
+			if o.Status != domain.OccurrencePlanned || o.PlannedGoalID != uuid.Nil || d.Before(today) || (currentAnchor != nil && d.Before(domain.DateFromTime(currentAnchor.AnchoredAt))) {
 				continue
 			}
 			p := &day.planIncome

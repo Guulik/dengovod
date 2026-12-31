@@ -280,16 +280,31 @@ func TestSavingsIntegrationNoPublicCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []struct {
-		handler     http.Handler
-		prefix, key string
-	}{{ui, "/api/v1", owner.String()}, {h.v1, "/api/integration/v1", key}} {
-		for _, suffix := range []string{"/savings", "/savings/state", "/savings/spend", "/savings/create", "/savings/goals", "/savings/allocate", "/savings/return", "/savings/move", "/savings/reconcile", "/goals"} {
-			for _, method := range []string{"GET", "POST"} {
-				w := savingsRequest(route.handler, method, route.prefix+suffix, route.key, "")
-				if w.Code != 404 || strings.Contains(w.Body.String(), "private-goal") || strings.Contains(w.Body.String(), g.String()) {
-					t.Fatalf("%s %s should not be exposed", method, route.prefix+suffix)
-				}
+	// Stage 3 exposes goals to UI sessions only. A previously issued
+	// finance:read key grants neither UI access nor new v1 routes.
+	checkV1(t, h.snapshot(key), http.StatusServiceUnavailable)
+	checkV1(t, savingsRequest(h.v1, "POST", savingsURL, key, `{"amount":1}`), http.StatusMethodNotAllowed)
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/savings/state"}, {"GET", "/savings/progress"}, {"POST", "/savings/progress"},
+		{"POST", "/savings/create"}, {"POST", "/savings/rename"}, {"POST", "/savings/restore"},
+		{"POST", "/savings/archive"}, {"POST", "/savings/allocate"}, {"POST", "/savings/return"},
+		{"POST", "/savings/move"}, {"POST", "/savings/reconcile"}, {"POST", "/savings/preview"},
+		{"POST", "/operations/confirm"}, {"POST", "/operations/unconfirm"},
+	} {
+		for _, prefix := range []string{"/api/integration/v1", "/api/v1"} {
+			checkV1(t, savingsRequest(h.v1, route.method, prefix+route.path, key, ""), http.StatusNotFound)
+		}
+		w := savingsRequest(ui, route.method, "/api/v1"+route.path, key, "")
+		if w.Code != 401 || w.Header().Get("Cache-Control") != "no-store" ||
+			strings.Contains(w.Body.String(), "private-goal") || strings.Contains(w.Body.String(), g.String()) {
+			t.Fatalf("UI did not reject a legacy key for %s %s", route.method, route.path)
+		}
+	}
+	for _, suffix := range []string{"/savings", "/savings/spend", "/savings/goals", "/goals"} {
+		for _, method := range []string{"GET", "POST"} {
+			if savingsRequest(ui, method, "/api/v1"+suffix, owner.String(), "").Code != 404 ||
+				savingsRequest(h.v1, method, "/api/integration/v1"+suffix, key, "").Code != 404 {
+				t.Fatalf("unexpected route %s %s", method, suffix)
 			}
 		}
 	}

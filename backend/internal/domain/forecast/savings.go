@@ -7,8 +7,24 @@ import (
 	"github.com/google/uuid"
 )
 
+func validateGoalPurchase(o *domain.EventOccurrence) error {
+	if o.Status != domain.OccurrenceConfirmed || o.EffectiveAt == nil || o.Kind != domain.EventKindExpense {
+		return domain.Validation("funding_goal_id", "requires a confirmed expense with an execution time")
+	}
+	if o.CountsTowardDayBudget {
+		return domain.Validation("counts_toward_day_budget", "a goal purchase cannot consume the free day budget")
+	}
+	if o.Amount.Amount <= 0 || o.Amount.Currency != "RUB" {
+		return domain.Validation("amount", "goal purchase requires a positive amount in RUB")
+	}
+	if o.Amount.Amount > domain.MaxMoney {
+		return domain.CalculationOverflow()
+	}
+	return nil
+}
+
 // SavingsBalances checks the posted ledger through AsOf and returns signed
-// balances for every goal touched by its transfers. Historical corrections
+// balances for goals touched by transfers or purchases. Historical corrections
 // can change past balances without reapplying limits to old transfers.
 func SavingsBalances(ctx context.Context, input Input) (map[uuid.UUID]int64, error) {
 	ledger, err := points(ctx, input)
@@ -80,6 +96,18 @@ func (h *savingsHistory) apply(p ledgerPoint) error {
 		// A move between goals never changes their sum. Apply both sides
 		// before checking capital, even at the money bounds.
 		h.inGoals, err = domain.AddMoney(h.inGoals, -p.amount)
+		if err != nil {
+			return err
+		}
+	}
+	if o := p.purchase; o != nil {
+		// Purchases can precede the first reconciliation and leave a goal negative.
+		id := o.FundingGoalID
+		h.goals[id], err = domain.AddMoney(h.goals[id], -o.Amount.Amount)
+		if err != nil {
+			return err
+		}
+		h.inGoals, err = domain.AddMoney(h.inGoals, -o.Amount.Amount)
 		if err != nil {
 			return err
 		}

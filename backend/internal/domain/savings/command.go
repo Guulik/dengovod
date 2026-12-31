@@ -3,6 +3,7 @@ package savings
 import (
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
@@ -13,6 +14,9 @@ type Kind string
 
 const (
 	KindCreate    Kind = "CREATE"
+	KindRename    Kind = "RENAME"
+	KindArchive   Kind = "ARCHIVE"
+	KindRestore   Kind = "RESTORE"
 	KindAllocate  Kind = "ALLOCATE"
 	KindReturn    Kind = "RETURN"
 	KindMove      Kind = "MOVE"
@@ -43,28 +47,47 @@ func Conflict(code, message string) error {
 	return conflict(code, message)
 }
 
-// Validate checks the request before looking up a receipt. Time, ownership,
-// balances and version comparisons belong to the new command's transaction.
 func (c Command) Validate() error {
+	if err := c.ValidateForReplay(); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(c.Name)
+	if utf8.RuneCountInString(name) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return domain.Validation("name", "use 1 to 80 characters without control characters")
+	}
+	return nil
+}
+
+// ValidateForReplay preserves the request shape accepted in 005, including
+// old names. Stricter naming rules apply only after the receipt lookup.
+func (c Command) ValidateForReplay() error {
 	if c.ID == uuid.Nil {
 		return domain.Validation("command_id", "command ID is required")
 	}
 	if !utf8.ValidString(c.ExpectedVersion) || strings.TrimSpace(c.ExpectedVersion) == "" {
 		return domain.Validation("expected_version", "a version is required")
 	}
-	if c.Kind != KindCreate && c.Name != "" ||
+	needsName := c.Kind == KindCreate || c.Kind == KindRename
+	needsGoal := c.Kind == KindReturn || c.Kind == KindRename || c.Kind == KindArchive || c.Kind == KindRestore
+	allowsAmount := c.Kind == KindReturn || c.Kind == KindMove || c.Kind == KindReconcile
+	if !needsName && c.Name != "" ||
 		c.Kind != KindAllocate && c.Lines != nil ||
-		c.Kind != KindReturn && c.GoalID != uuid.Nil ||
+		!needsGoal && c.GoalID != uuid.Nil ||
 		c.Kind != KindMove && (c.FromGoalID != uuid.Nil || c.ToGoalID != uuid.Nil) ||
 		c.Kind != KindReconcile && c.AnchoredAt != nil ||
-		(c.Kind == KindCreate || c.Kind == KindAllocate) && c.Amount != 0 {
+		!allowsAmount && c.Amount != 0 {
 		return domain.Validation("command", "unexpected fields for this command")
 	}
+	if needsGoal && c.GoalID == uuid.Nil {
+		return domain.Validation("goal_id", "goal ID is required")
+	}
 	switch c.Kind {
-	case KindCreate:
+	case KindCreate, KindRename:
 		if !utf8.ValidString(c.Name) || strings.TrimSpace(c.Name) == "" {
 			return domain.Validation("name", "a goal name is required")
 		}
+	case KindArchive, KindRestore:
+		return nil
 	case KindAllocate:
 		if len(c.Lines) == 0 {
 			return domain.Validation("lines", "at least one allocation is required")
@@ -80,9 +103,6 @@ func (c Command) Validate() error {
 			}
 		}
 	case KindReturn:
-		if c.GoalID == uuid.Nil {
-			return domain.Validation("goal_id", "goal ID is required")
-		}
 		return checkAmount(c.Amount)
 	case KindMove:
 		if c.FromGoalID == uuid.Nil {

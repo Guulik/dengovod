@@ -56,6 +56,10 @@ for (const trigger of ['focus', 'pageshow', 'midnight'] as const) {
     await expect(input).toHaveValue(draft)
     await assertNoHorizontalOverflow(page)
 
+    page.once('dialog', question => question.dismiss())
+    await input.press('Escape')
+    await expect(input).toHaveValue(draft)
+    page.once('dialog', question => question.accept())
     await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
     await expect(dialog).toBeHidden()
     await page.getByRole('button', { name: /Текущий баланс/ }).click()

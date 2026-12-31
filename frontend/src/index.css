@@ -126,3 +126,6 @@ button {
     min-height: 4.5rem;
   }
 }
+
+/* Keep keyboard navigation clear of the fixed workspace header. */
+html { scroll-padding-top: 5rem; }

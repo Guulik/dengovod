@@ -25,10 +25,15 @@ type State struct {
 	Version            string
 	AsOf               time.Time
 	NeedsBalanceReview bool
+
+	// Read-time projection. Keep the original receipt format stable.
+	Revision    int64                    `json:"-"`
+	HorizonDate domain.CalendarDate      `json:"-"`
+	Plans       []domain.EventOccurrence `json:"-"`
 }
 
 // BuildState projects the owner's ledger through now. Reconciliations set
-// only the free balance, so goals retain their entire transfer history.
+// only the free balance, so goals retain their entire posting history.
 func BuildState(ctx context.Context, snapshot domain.FinancialSnapshot, goals []GoalInfo, rev int64, now time.Time) (State, error) {
 	input := forecast.FromSnapshot(snapshot, now)
 	balances, err := forecast.SavingsBalances(ctx, input)
@@ -51,7 +56,7 @@ func BuildState(ctx context.Context, snapshot domain.FinancialSnapshot, goals []
 		delete(balances, goal.ID)
 	}
 	if len(balances) != 0 {
-		return State{}, errors.New("transfer references an unknown savings goal")
+		return State{}, errors.New("posting references an unknown savings goal")
 	}
 	free, _, err := forecast.EstimatedBalance(ctx, input)
 	if err == nil {
@@ -63,8 +68,19 @@ func BuildState(ctx context.Context, snapshot domain.FinancialSnapshot, goals []
 	if err != nil {
 		return State{}, err
 	}
+	horizon, err := forecast.SavingsHorizon(ctx, input)
+	if err != nil {
+		return State{}, err
+	}
+	plans := snapshot.OpenGoalPlans()
+	for _, plan := range plans {
+		if _, ok := s.Goals[plan.PlannedGoalID]; !ok || plan.Kind != domain.EventKindExpense {
+			return State{}, errors.New("invalid savings plan source")
+		}
+	}
 	return State{
 		Result: result, GoalsInfo: info, AsOf: now,
+		Revision: rev, HorizonDate: horizon, Plans: plans,
 		Version:            stateVersion(snapshot, rev, now),
 		NeedsBalanceReview: snapshot.NeedsBalanceReview,
 	}, nil
@@ -93,4 +109,42 @@ func stateVersion(snapshot domain.FinancialSnapshot, rev int64, now time.Time) s
 	}
 	key := fmt.Sprintf("%s/%d/%s/%d", snapshot.Settings.UserID, rev, domain.DateFromTime(now), posted)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+}
+
+// ReceiptState omits the live projection so the first answer and a replay
+// from the immutable receipt contain exactly the same fields.
+func (s State) ReceiptState() State {
+	s.Revision = 0
+	s.HorizonDate = domain.CalendarDate{}
+	s.Plans = nil
+	return s
+}
+
+// ForecastGoal includes overdue obligations. A proposed replacement
+// supersedes only its own stable key, even after a change of date.
+func (s State) ForecastGoal(goalID uuid.UUID, through domain.CalendarDate, exclude *domain.OperationKey, extra int64) (int64, []domain.EventOccurrence, error) {
+	goal, err := s.active(goalID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if extra < 0 || extra > domain.MaxMoney {
+		return 0, nil, domain.Validation("amount", "proposed expense is out of range")
+	}
+	balance, err := domain.AddMoney(goal.Balance, -extra)
+	if err != nil {
+		return 0, nil, err
+	}
+	var included []domain.EventOccurrence
+	for _, plan := range s.Plans {
+		if plan.PlannedGoalID != goalID || plan.Necessity != domain.NecessityRequired ||
+			plan.PlanDate().After(through) || exclude != nil && plan.OperationKey() == *exclude {
+			continue
+		}
+		balance, err = domain.AddMoney(balance, -plan.Amount.Amount)
+		if err != nil {
+			return 0, nil, err
+		}
+		included = append(included, plan)
+	}
+	return balance, included, nil
 }

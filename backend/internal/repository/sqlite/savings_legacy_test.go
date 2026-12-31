@@ -61,9 +61,7 @@ func TestSavingsLegacyOverflowBeforeFirstTransfer(t *testing.T) {
 			// Only the second of the two writes makes the completed day
 			// subtract another kopeck from the known lower bound.
 			if operation == "CreateOverride" {
-				if err := s.CreateAnchor(ctx, anchor); err != nil {
-					t.Fatal(err)
-				}
+				storeSavingsCommand(t, s, u.ID, savings.Command{Kind: savings.KindReconcile, AnchoredAt: &anchor.AnchoredAt})
 			} else if err := s.CreateOverride(ctx, rule); err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +88,13 @@ func TestSavingsLegacyOverflowBeforeFirstTransfer(t *testing.T) {
 					t.Fatal("expected an unknown balance before the first anchor")
 				}
 				anchor.CreatedAt = now
-				err = s.CreateAnchor(ctx, anchor)
+				requireSavingsCode(t, s.CreateAnchor(ctx, anchor), "SCOPE_REQUIRED")
+				if !reflect.DeepEqual(before, legacySavingsRows(t, s)) {
+					t.Fatal("ambiguous reconciliation changed savings")
+				}
+				_, err = s.ApplySavings(ctx, u.ID, savings.Command{
+					ID: uuid.New(), Kind: savings.KindReconcile, ExpectedVersion: state.Version, AnchoredAt: &anchor.AnchoredAt,
+				}, s.now)
 			}
 			requireLegacySavingsRollback(t, s, before, err)
 		})
@@ -108,7 +112,7 @@ func TestSavingsLegacyConfirmationCrossesMidnightBeforeWriterLock(t *testing.T) 
 	s.now = func() time.Time { return ledgerNow }
 	a := storeSavingsGoal(t, s, u.ID, "A")
 	b := storeSavingsGoal(t, s, u.ID, "B")
-	ledgerAnchor(t, s, u, 0, ledgerNow)
+	storeSavingsCommand(t, s, u.ID, savings.Command{Kind: savings.KindReconcile})
 	if err := s.CreateOverride(t.Context(), legacyOneKopeckOverride(u.ID)); err != nil {
 		t.Fatal(err)
 	}
