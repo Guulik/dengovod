@@ -1,3 +1,38 @@
+# Общая тестовая ветка stable
+
+Интеграция по поручению владельца, режим high, критическая проверка восстановления, ревью XL. Ветка и рабочая копия — `stable`, `.`. База выпуска — `main` на `2a932c2`. В эту поставку входят восемь PR с сохранением исходной истории. У каждого объединения второй родитель совпадает с проверенной вершиной PR.
+
+| PR | Исходная ветка | Вершина | Коммит в stable |
+| --- | --- | --- | --- |
+| [#28](https://github.com/Guulik/dengovod/pull/28) | `release/DV-23` | `5cef9be` | `55c55cd` |
+| [#29](https://github.com/Guulik/dengovod/pull/29) | `release/DV-13` | `925d168` | `0d1da95` |
+| [#33](https://github.com/Guulik/dengovod/pull/33) | `feature/cushion-runway` | `776a712` | `42a6fee` |
+| [#31](https://github.com/Guulik/dengovod/pull/31) | `feature/expense-ranges` | `3e83eb4` | `66fc16f` |
+| [#32](https://github.com/Guulik/dengovod/pull/32) | `feature/goal-savings-plan` | `8ca8bda` | `fb5028b` |
+| [#34](https://github.com/Guulik/dengovod/pull/34) | `feature/budget-tools` | `d87638d` | `5a2a023` |
+| [#35](https://github.com/Guulik/dengovod/pull/35) | `fix/DV-19` | `0d4a698` | `d28b513` |
+| [#36](https://github.com/Guulik/dengovod/pull/36) | `release/DV-18` | `7808678` | `f1ad56d` |
+
+Конфликты в README, путеводителе, истории поставок и этой точке продолжения разрешены. Действуют текущие инструкции запуска на loopback, [работа офлайн](../architecture/offline-budget.md) и [демонстрация по HTTPS](PWA-DEMO.md). Исторические отчёты ниже отражают прежнее состояние. Выпуск в `main`, закрытие исходных PR, доступ к личной базе и внешний хостинг не выполнялись.
+
+## Приёмка интеграции
+
+Результат на `2447ccd`, далее только спецификации и документация. Проверки выполнялись на macOS с временными данными. Независимые статические ревью сервера и интерфейса завершены после исправлений. [Требования к стенду](../../openspec/specs/local-https-demo/spec.md) и [защита очереди после восстановления](../../openspec/specs/offline-budget/spec.md).
+
+- `f1ad56d` в frontend. `npm ci --offline --no-audit --no-fund`, `npm ls --all`, `npm test -- --run --maxWorkers=2` (535 тестов), `npm run build`, `npm run test:e2e -- --project=desktop` и `--project=mobile-390` (110 + 110), `npm run test:e2e:pwa` (42) прошли. Браузер выбран через `E2E_BROWSER_CHANNEL=chrome`. Vite сообщает о блоке больше 500 кБ. Код интерфейса и зависимости после этого не менялись.
+- `247a832` в backend. `go test -race -shuffle=on -count=1 ./...`, `go mod verify`, `go vet ./...` и `go build ./...` прошли. Добавлены обязательный файл темы в демо и новый UUID при восстановлении. Штатный формат бэкапов и финансовые расчёты сохранены.
+- `83f68fe` из корня. `E2E_BROWSER_CHANNEL=chrome node frontend/e2e/demo-smoke.mjs` проверил холодное открытие без сети с сохранёнными 700 ₽, отсутствие API в кеше оболочки, перезапуск, копию, отказ от перезаписи и восстановленный календарь на 390 px.
+- `2447ccd`. Для дополнительных тестов прошли `go test -race -shuffle=on -count=1 ./cmd/demo ./internal/backup` и `go vet ./cmd/demo ./internal/backup` в backend. Из корня прошли `scripts/demo-test.sh` и синтаксические проверки скриптов, в frontend — `npm run lint`, `npm run test:e2e:typecheck` и `node --check e2e/demo-smoke.mjs`.
+- Независимый QA на исправленной версии демо подтвердил остаток 650 ₽ в исходнике и 700 ₽ после восстановления. Старая команда и повтор с прежней квитанцией вернули `409 DATASET_CHANGED` без изменения 29 таблиц. Повтор новой команды списал 1,23 ₽ ровно один раз. Проверки с прежним идентификатором делались на уровне API. Восстановленный стенд открывали в новом контексте браузера. Реальные устройства и аварийное отключение питания не проверялись.
+
+После переноса требований в [архив](../../openspec/changes/archive/2026-12-31-integrate-stable-demo/tasks.md) команда `openspec validate --all --strict` приняла 23 из 23 проверок. Активно только изменение для внешнего подключения ChatGPT.
+
+## Продолжение
+
+Сверить `git fetch origin`, `git status -sb`, `git worktree list`, `openspec list`, [Verify для stable](https://github.com/Guulik/dengovod/actions/workflows/verify.yml?query=branch%3Astable) и открытые PR с этим срезом. Новые работы начинать от `stable` и направлять туда на общую проверку. Перед выпуском сравнить `origin/main...origin/stable` и повторно проверить актуальный SHA. Перенос в `main` пока не разрешён. Внешнее подключение [#25](https://github.com/Guulik/dengovod/issues/25) остаётся отдельной задачей.
+
+## История до объединения в stable
+
 # Публикация в GitHub · 29 декабря 2026
 
 Режим high, ветка `feature/budget-tools`, worktree `.`. [Код и локальная приёмка](BUDGET-TOOLS.md) на `8c93fe0`. Восемь PR открыты, #28 остаётся черновиком. Все шесть ранее закрытых PR уже вошли в `main`. Слияний и развёртывания при этой публикации не было. Личная база не использовалась.

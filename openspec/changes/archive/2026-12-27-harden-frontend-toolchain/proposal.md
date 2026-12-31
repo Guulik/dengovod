@@ -17,7 +17,7 @@ Vite с `server.host: true` открывает сервер разработки
 
 ### Modified Capabilities
 
-Нет. Сохраняется [изоляция API ассистента](../../specs/assistant-read-api/spec.md).
+Нет. Сохраняется [изоляция API ассистента](../../../specs/assistant-read-api/spec.md).
 
 ## Impact
 
