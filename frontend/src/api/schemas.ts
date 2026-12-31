@@ -26,7 +26,14 @@ export const categorySchema = z.object({
 })
 export const categoriesSchema = z.object({ categories: z.array(categorySchema) })
 
+export const planRangeFields = {
+  date_to: z.iso.date().optional(),
+  amount_min: moneySchema.optional(),
+}
+
 export const occurrenceSchema = z.object({
+  ...planRangeFields,
+  planned_amount: moneySchema.optional(),
   operation_id: operationId,
   scheduled_date: isoDate,
   version,
@@ -44,7 +51,15 @@ export const occurrenceSchema = z.object({
   amount: moneySchema,
   category_id: z.string().uuid().nullable(),
   comment: z.string(),
+}).refine(item => {
+  const variableFact = item.status === 'CONFIRMED' && !!item.amount_min
+  if (variableFact !== !!item.planned_amount) return false
+  if (!item.amount_min && !item.date_to) return true
+  return item.kind === 'EXPENSE' && (!item.date_to || item.date_to > item.scheduled_date) &&
+    (!item.amount_min || (item.amount_min.amount > 0 && item.amount_min.amount < (item.planned_amount ?? item.amount).amount))
 })
+
+const ongoingRanges = z.array(occurrenceSchema.refine(item => item.status === 'PLANNED' && !!item.date_to)).optional()
 
 export const forecastSchema = z.object({
   current_balance: moneySchema,
@@ -66,6 +81,7 @@ const operationsDaySchema = z.object({
 })
 export const operationsCalendarSchema = z.object({
   version,
+  ongoing_ranges: ongoingRanges,
   days: z.array(operationsDaySchema),
   summary: z.null(),
 })
@@ -79,6 +95,7 @@ export const calendarDaySchema = operationsDaySchema.extend({
 })
 export const calendarSchema = z.object({
   version,
+  ongoing_ranges: ongoingRanges,
   days: z.array(calendarDaySchema),
   summary: forecastSchema.nullable(),
 })

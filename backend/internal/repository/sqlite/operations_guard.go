@@ -15,11 +15,17 @@ import (
 func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after domain.FinancialSnapshot, cmd domain.OperationCommand, current domain.EventOccurrence, now time.Time) error {
 	today := domain.DateFromTime(now)
 	var dates []domain.CalendarDate
+	addPlan := func(start domain.CalendarDate, end *domain.CalendarDate) {
+		dates = append(dates, start)
+		if end != nil && start.Before(today) && !end.Before(today) {
+			dates = append(dates, today)
+		}
+	}
 	if current.Status != "" && !current.PlanMissing {
-		dates = append(dates, current.PlanDate())
+		addPlan(current.PlanDate(), current.DateTo)
 	}
 	if cmd.Plan != nil {
-		dates = append(dates, cmd.Plan.Date)
+		addPlan(cmd.Plan.Date, cmd.Plan.DateTo)
 	}
 	at := current.EffectiveAt
 	if cmd.Fact != nil {
@@ -49,6 +55,11 @@ func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after doma
 		changed, err := forecast.ValidateDayTotalsChange(prior.Days[0], updated.Days[0])
 		if err != nil {
 			return err
+		}
+		if date == today && (len(prior.OngoingRanges) > 0 || len(updated.OngoingRanges) > 0) {
+			if err := forecast.ValidateCurrentPlanTotalsChange(prior, updated); err != nil {
+				return err
+			}
 		}
 		reserveChanged = reserveChanged || changed
 	}
@@ -81,10 +92,23 @@ func validateOperationChange(ctx context.Context, tx *sql.Tx, before, after doma
 			}
 		}
 	}
-	return checkProjectionChange(old, next, func(in forecast.Input) error {
+	project := func(in forecast.Input) error {
 		in.RangeFrom, in.RangeTo = today, today
 		_, err := forecast.CalculateContext(ctx, in)
 		return err
+	}
+	err := project(next)
+	if err == nil {
+		return nil
+	}
+	if err := compareProjectionError(old, err, project); err != nil {
+		return err
+	}
+	// An existing error later in the horizon can hide a new overflow
+	// tonight, even when a backdated posting changed only past dates.
+	return checkProjectionChange(old, next, func(in forecast.Input) error {
+		in.Settings.HorizonPolicy, in.Settings.HorizonCustomDate = domain.HorizonCustomDate, &today
+		return project(in)
 	})
 }
 
@@ -106,7 +130,10 @@ func checkClosingCapitalChange(ctx context.Context, before, after forecast.Input
 // Recompute the original projection only on failure. An existing overflow
 // or occurrence cap can take more than one edit to repair.
 func checkProjectionChange(before, after forecast.Input, check func(forecast.Input) error) error {
-	err := check(after)
+	return compareProjectionError(before, check(after), check)
+}
+
+func compareProjectionError(before forecast.Input, err error, check func(forecast.Input) error) error {
 	var problem, prior *domain.DomainError
 	if !errors.As(err, &problem) || !(problem.Code == "CALCULATION_OVERFLOW" || problem.Code == "VALIDATION_ERROR" && problem.Field == "range") {
 		return err

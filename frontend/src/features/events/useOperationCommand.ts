@@ -34,6 +34,9 @@ function operationError(error: Error | null) {
     if (error.code === 'CALCULATION_OVERFLOW') return 'Слишком большая сумма для расчёта баланса или прогноза. Изменения не сохранены.'
     if (error.code === 'VALIDATION_ERROR') {
       const field = error.details[0]?.field
+      if (field === 'fact.amount') return 'Проверьте фактическую сумму покупки.'
+      if (field === 'plan.amount_min') return 'Минимальная сумма должна быть положительной и меньше максимальной.'
+      if (field === 'plan.date_to') return 'Дата окончания должна быть позже даты начала.'
       if (field === 'category_id') return 'Выберите категорию для этого вида операции.'
       if (field === 'effective_at' || field === 'plan.date') return 'Проверьте дату и время. Будущую операцию можно сохранить только как план.'
       return 'Проверьте данные операции. Изменения не сохранены.'

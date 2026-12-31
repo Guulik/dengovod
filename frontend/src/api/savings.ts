@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ApiError, apiRequest } from './client'
 import { queryKeys, useSession } from './hooks'
-import { moneySchema } from './schemas'
+import { moneySchema, planRangeFields } from './schemas'
 
 const savingsGoalSchema = z.object({
   id: z.uuid(),
@@ -12,6 +12,7 @@ const savingsGoalSchema = z.object({
   forecast: moneySchema.nullable(),
 })
 const savingsPlanSchema = z.object({
+  ...planRangeFields,
   operation_id: z.string().min(1),
   goal_id: z.uuid(),
   scheduled_date: z.iso.date(),
@@ -19,7 +20,8 @@ const savingsPlanSchema = z.object({
   necessity: z.enum(['REQUIRED', 'OPTIONAL']),
   comment: z.string(),
   category_id: z.uuid().nullable(),
-})
+}).refine(plan => (!plan.date_to || plan.date_to > plan.scheduled_date) &&
+  (!plan.amount_min || (plan.amount_min.amount > 0 && plan.amount_min.amount < plan.amount.amount)))
 export const savingsStateSchema = z.object({
   as_of: z.iso.datetime({ offset: true }),
   financial_date: z.iso.date(),

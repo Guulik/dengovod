@@ -4,7 +4,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, type UseFormReturn } from 'react-hook-form'
 import { z } from 'zod'
 import { queryKeys, useCategories, type OperationCommand, type OperationPlan } from '../../api/hooks'
 import { useDraftGuard } from '../savings/useSavingsCommand'
@@ -15,23 +15,71 @@ import type { Occurrence } from '../../api/schemas'
 import { commandId, selectOperationDay, target, useOperationCommand } from './useOperationCommand'
 import { errorMessage } from '../../api/client'
 import { Button, ErrorNotice, Field, Input, Modal, Select } from '../../components/ui'
-import { moscowDate, today } from '../../lib/dates'
-import { kopecksToInput, parseRubles } from '../../lib/money'
+import { formatDate, moscowDate, today } from '../../lib/dates'
+import { formatMoney, kopecksToInput, parseRubles } from '../../lib/money'
+import { isOverdue } from '../../lib/planRange'
 import { useUIStore } from '../../stores/uiStore'
 import { isSalaryCategory } from '../../lib/salary'
 import { SalaryCalculator } from './SalaryCalculator'
 import { defaultEffectiveTime, effectiveTimeToApi } from '../../lib/occurrences'
 import { FactFields } from './FactFields'
 
-const schema = z.object({
+function allowsRanges(data: { kind: OperationPlan['kind']; asFact: boolean }) {
+  return data.kind === 'EXPENSE' && !data.asFact
+}
+
+// FullCalendar resolves years 0001–0099 as 1901–1999 when navigating to a saved plan.
+const firstCalendarDate = '0100-01-01'
+function calendarDate(message: string) {
+  return z.iso.date(message)
+    .refine(value => !value.startsWith('0000'), message)
+    .refine(value => value >= firstCalendarDate, 'Проверьте год. Календарь поддерживает даты с 0100 года.')
+}
+const validDate = calendarDate('Выберите корректную дату')
+const validEndDate = calendarDate('Выберите дату окончания периода')
+const estimateSchema = z.object({
   kind: z.enum(['INCOME', 'EXPENSE']),
+  asFact: z.boolean(),
+  amount: z.string().refine(value => parseRubles(value) > 0, 'Введите положительную сумму в допустимом диапазоне'),
+  date: validDate,
+  amountRange: z.boolean(),
+  amountMin: z.string(),
+  dateRange: z.boolean(),
+  dateTo: z.string(),
+}).superRefine((data, ctx) => {
+  if (!allowsRanges(data)) return
+  if (data.amountRange) {
+    const min = parseRubles(data.amountMin)
+    const max = parseRubles(data.amount)
+    if (!(min > 0)) {
+      ctx.addIssue({ code: 'custom', path: ['amountMin'], message: 'Введите положительную сумму с точностью до копейки' })
+    } else if (max > 0 && min >= max) {
+      ctx.addIssue({ code: 'custom', path: ['amountMin'], message: 'Минимум должен быть меньше максимума' })
+    }
+  }
+  if (data.dateRange) {
+    const end = validEndDate.safeParse(data.dateTo)
+    if (!end.success) {
+      ctx.addIssue({ code: 'custom', path: ['dateTo'], message: end.error.issues[0].message })
+    } else if (validDate.safeParse(data.date).success && data.dateTo <= data.date) {
+      ctx.addIssue({ code: 'custom', path: ['dateTo'], message: 'Конец периода должен быть позже начала' })
+    }
+  }
+})
+const schema = estimateSchema.safeExtend({
   necessity: z.enum(['REQUIRED', 'OPTIONAL']),
-  amount: z.string().refine((value) => parseRubles(value) > 0, 'Введите положительную сумму в допустимом диапазоне'),
   categoryId: z.string(),
   comment: z.string().max(240, 'Не больше 240 символов'),
-  date: z.iso.date('Выберите корректную дату').refine(value => !value.startsWith('0000'), 'Выберите корректную дату'),
 })
 type FormData = z.infer<typeof schema>
+
+function planBounds(data: FormData): Pick<OperationPlan, 'amount_min' | 'date_to'> {
+  if (!allowsRanges(data)) return {}
+  return {
+    amount_min: data.amountRange ? { amount: parseRubles(data.amountMin), currency: 'RUB' } : undefined,
+    date_to: data.dateRange ? data.dateTo : undefined,
+  }
+}
 
 export function EventModal() {
   const { eventOpen, editingOperation, closeEvent, setNotice } = useUIStore()
@@ -54,39 +102,46 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
   const { selectedDate, closeEvent, spendingGoalId, setNotice } = useUIStore()
   const categoryQuery = useCategories()
   const { send, pending, retry, message, stale } = useOperationCommand()
-  const [asFact, setAsFact] = useState(!!spendingGoalId)
   const [goalId, setGoalId] = useState(existing?.planned_goal_id ?? spendingGoalId)
   const [discard, setDiscard] = useState(false)
   const [budget, setBudget] = useState(false)
   const [validationError, setValidationError] = useState('')
   const formRef = useRef<HTMLFormElement>(null)
-  const { register, handleSubmit, watch, setValue, formState: { errors, isDirty } } = useForm<FormData>({
+  const form = useForm<FormData>({
     resolver: zodResolver(schema),
     defaultValues: {
       kind: existing?.kind ?? 'EXPENSE',
       necessity: existing?.necessity ?? 'REQUIRED',
+      asFact: !!spendingGoalId && !existing,
       amount: existing ? kopecksToInput(existing.amount.amount) : '',
+      amountRange: !!existing?.amount_min,
+      amountMin: existing?.amount_min ? kopecksToInput(existing.amount_min.amount) : '',
+      dateRange: !!existing?.date_to,
+      dateTo: existing?.date_to ?? '',
       categoryId: existing?.category_id ?? '',
       comment: existing?.comment ?? '',
       date: spendingGoalId ? today() : existing?.scheduled_date ?? selectedDate ?? today(),
     },
   })
-  const kind = watch('kind')
-  const categoryId = watch('categoryId')
-  const date = watch('date')
+  const { register, handleSubmit, watch, setValue, formState: { errors, isDirty } } = form
+  const data = watch()
+  const { kind, categoryId, date, asFact } = data
+  const setAsFact = (value: boolean) => setValue('asFact', value, { shouldDirty: true })
   const future = !date || date > today()
   const [effectiveTime, setEffectiveTime] = useState(() => defaultEffectiveTime(date))
   const savings = useSavings(kind === 'EXPENSE')
   const state = savings.error ? undefined : savings.data
   const selectedGoalId = kind === 'EXPENSE' ? goalId : null
   const source = activeSource(state, selectedGoalId)
-  const amount = parseRubles(watch('amount'))
+  const amount = parseRubles(data.amount)
   const purchase = !existing && asFact && !future
   // Updated balances may already include an operation whose receipt is still missing.
   const showEffects = !pending && !retry
-  const draft = showEffects && !purchase && source && amount > 0 && schema.shape.date.safeParse(date).success ? {
-    scheduled_date: date, amount: { amount, currency: 'RUB' as const }, necessity: watch('necessity'),
-    operation_id: existing?.operation_id, category_id: categoryId || null, comment: watch('comment'),
+  const validEstimate = estimateSchema.safeParse(data).success
+  const draft = showEffects && !purchase && source && validEstimate ? {
+    ...planBounds(data),
+    scheduled_date: date, amount: { amount, currency: 'RUB' as const }, necessity: data.necessity,
+    operation_id: existing?.operation_id, category_id: categoryId || null, comment: data.comment,
   } : null
   const preview = useForecastForPlan(state, source, draft)
   // An unrepresentable projection must not prevent repairing an existing plan.
@@ -104,7 +159,8 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
 
   const requestClose = () => {
     if (discard) return setDiscard(false)
-    if (retry || ((goalId || existing?.planned_goal_id || spendingGoalId) && dirty)) return setDiscard(true)
+    const hasRange = data.amountRange || data.dateRange || data.amountMin || data.dateTo || existing?.amount_min || existing?.date_to
+    if (retry || ((goalId || existing?.planned_goal_id || spendingGoalId || hasRange) && dirty)) return setDiscard(true)
     closeEvent()
   }
 
@@ -132,6 +188,7 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
       return
     }
     const plan: OperationPlan = {
+      ...planBounds(data),
       date: data.date,
       goal_id: data.kind === 'EXPENSE' ? goalId : null,
       kind: data.kind,
@@ -179,19 +236,20 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
             setGoalId(id)
             setBudget(false)
           }} />}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Сумма, ₽" error={errors.amount?.message}>
-              <Input inputMode="decimal" placeholder="2 500" autoFocus {...register('amount')} />
-            </Field>
-            <Field label="Категория">
-              <Select {...register('categoryId')} value={categoryId} disabled={categoryQuery.isLoading}
-                aria-invalid={unavailable} aria-describedby={unavailable ? 'category-error' : undefined}>
-                <option value="">Без категории</option>
-                {categoryId && !category && <option value={categoryId} disabled>{unavailable ? 'Категория недоступна' : 'Текущая категория'}</option>}
-                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
-              </Select>
-            </Field>
-          </div>
+          <EstimateFields form={form} onDateChange={value => {
+            if (!spendingGoalId || value > today()) setAsFact(false)
+            setEffectiveTime(defaultEffectiveTime(value))
+          }} />
+          {showEffects && validEstimate && allowsRanges(data) && (data.amountRange || data.dateRange) &&
+            <RangeSummary data={data} fromGoal={!!goalId} financialDate={state?.financial_date ?? today()} />}
+          <Field label="Категория">
+            <Select {...register('categoryId')} value={categoryId} disabled={categoryQuery.isLoading}
+              aria-invalid={unavailable} aria-describedby={unavailable ? 'category-error' : undefined}>
+              <option value="">Без категории</option>
+              {categoryId && !category && <option value={categoryId} disabled>{unavailable ? 'Категория недоступна' : 'Текущая категория'}</option>}
+              {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </Select>
+          </Field>
           {unavailable && <div id="category-error"><ErrorNotice>Выберите другую категорию для этого вида операции или укажите «Без категории».</ErrorNotice></div>}
           {categoryQuery.error && <ErrorNotice>{errorMessage(categoryQuery.error)}</ErrorNotice>}
           {kind === 'INCOME' && isSalaryCategory(category) && (
@@ -199,12 +257,6 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
           )}
           <Field label="Комментарий" error={errors.comment?.message}>
             <textarea className="min-h-20 w-full resize-y rounded-xl border border-stone-200 bg-white p-3 text-sm outline-none focus:border-teal-700 focus:ring-3 focus:ring-teal-700/10" placeholder="Например, аренда квартиры" {...register('comment')} />
-          </Field>
-          <Field label="Дата операции" error={errors.date?.message}>
-            <Input type="date" min="0001-01-01" max="9999-12-31" {...register('date', { onChange: event => {
-              if (!spendingGoalId || event.target.value > today()) setAsFact(false)
-              setEffectiveTime(defaultEffectiveTime(event.target.value))
-            } })} />
           </Field>
           {!existing && <div className="grid gap-3">
             <Field label="Состояние">
@@ -234,5 +286,63 @@ function OperationForm({ existing, abandon }: { existing: Occurrence | null; aba
           : <Button type="submit" className="sm:ml-auto" disabled={pending || stale || unavailable || waitingForSource}><Save size={17} />{pending ? 'Сохраняем…' : 'Сохранить'}</Button>}
       </form>
     </Modal>
+  )
+}
+
+function EstimateFields({ form, onDateChange }: { form: UseFormReturn<FormData>; onDateChange: (date: string) => void }) {
+  const { register, watch, formState: { errors } } = form
+  const data = watch()
+  const { amountRange, dateRange, date } = data
+  const canRange = allowsRanges(data)
+  const variable = canRange && amountRange
+  const period = canRange && dateRange
+  return (
+    <fieldset className="grid min-w-0 grid-cols-1 gap-3">
+      <legend className="sr-only">Сумма и дата операции</legend>
+      {canRange && <div className="flex flex-wrap gap-x-5 rounded-xl bg-stone-100 px-3 text-sm font-medium text-stone-800">
+        <label className="flex min-h-11 cursor-pointer items-center gap-2">
+          <input type="checkbox" className="size-4 accent-teal-800" {...register('amountRange', { deps: 'amountMin' })} />
+          Диапазон суммы
+        </label>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2">
+          <input type="checkbox" className="size-4 accent-teal-800" {...register('dateRange', { deps: 'dateTo' })} />
+          Период
+        </label>
+      </div>}
+      <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+        <div className={variable ? 'grid grid-cols-2 items-start gap-2 sm:col-span-2' : 'min-w-0'}>
+          {variable && <Field label="Сумма от, ₽" error={errors.amountMin?.message}>
+            <Input inputMode="decimal" placeholder="1 300" aria-invalid={!!errors.amountMin} {...register('amountMin')} />
+          </Field>}
+          <Field label={variable ? 'Сумма до, ₽' : 'Сумма, ₽'} error={errors.amount?.message}>
+            <Input inputMode="decimal" placeholder={variable ? '1 800' : '2 500'} autoFocus aria-invalid={!!errors.amount} {...register('amount', { deps: 'amountMin' })} />
+          </Field>
+        </div>
+        <div className={period ? 'grid grid-cols-1 items-start gap-2 min-[380px]:grid-cols-2 sm:col-span-2' : 'min-w-0'}>
+          <Field label={period ? 'Начало периода' : 'Дата операции'} error={errors.date?.message}>
+            <Input className="min-w-0 px-2" type="date" min={firstCalendarDate} max="9999-12-31" aria-invalid={!!errors.date}
+              {...register('date', { deps: 'dateTo', onChange: event => onDateChange(event.target.value) })} />
+          </Field>
+          {period && <Field label="Конец периода" error={errors.dateTo?.message}>
+            <Input className="min-w-0 px-2" type="date" min={date > firstCalendarDate ? date : firstCalendarDate} max="9999-12-31" aria-invalid={!!errors.dateTo} {...register('dateTo')} />
+          </Field>}
+        </div>
+      </div>
+    </fieldset>
+  )
+}
+
+function RangeSummary({ data, fromGoal, financialDate }: { data: FormData; fromGoal: boolean; financialDate: string }) {
+  const maximum = formatMoney({ amount: parseRubles(data.amount), currency: 'RUB' })
+  const overdue = isOverdue({ scheduled_date: data.date, date_to: data.dateRange ? data.dateTo : undefined }, financialDate)
+  return (
+    <p role="status" className="rounded-xl bg-teal-50 p-3 text-sm text-teal-950 wrap-anywhere">
+      {fromGoal && data.necessity === 'OPTIONAL'
+        ? 'Необязательный расход не уменьшит прогноз цели.'
+        : !fromGoal && overdue
+          ? 'Срок прошёл. Прогноз свободных денег не учитывает этот расход.'
+          : <>В прогнозе с {formatDate(data.date)} один раз учтём <strong>{maximum}</strong>.</>}
+      {' '}Фактический остаток не изменится.
+    </p>
   )
 }
