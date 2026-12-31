@@ -64,7 +64,7 @@ try {
   })
   backend = spawn(executable, [], {
     cwd: scratch,
-    env: { ...process.env, DATABASE_PATH: database, HTTP_ADDR: `127.0.0.1:${apiPort}` },
+    env: { ...process.env, ASSISTANT_ADDR: '', ASSISTANT_CREDENTIALS_PATH: '', DATABASE_PATH: database, HTTP_ADDR: `127.0.0.1:${apiPort}` },
     stdio: 'inherit',
     windowsHide: true,
   })
@@ -84,10 +84,8 @@ try {
   vite = await preview({
     root: frontend,
     build: { outDir: webOutput },
-    preview: {
-      host: '127.0.0.1', port, strictPort: true,
-      proxy: { '/api': `http://127.0.0.1:${apiPort}` },
-    },
+    server: { proxy: { '/api/v1/': { target: `http://127.0.0.1:${apiPort}` } } },
+    preview: { host: '127.0.0.1', port, strictPort: true },
     plugins: [{
       name: 'isolated-e2e-lifecycle',
       configurePreviewServer(server) {
