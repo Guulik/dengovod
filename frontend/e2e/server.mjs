@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
+import { seedLegacyOperations } from './legacy-operations.mjs'
 
 const frontend = fileURLToPath(new URL('..', import.meta.url))
 const backendRoot = resolve(frontend, '..', 'backend')
@@ -79,6 +80,7 @@ try {
     await new Promise((done) => setTimeout(done, 100))
   }
   if (!ready) throw new Error('Isolated backend did not become ready')
+  seedLegacyOperations(database)
   const webOutput = join(scratch, 'web')
   await build({ root: frontend, build: { outDir: webOutput, emptyOutDir: true } })
   vite = await preview({

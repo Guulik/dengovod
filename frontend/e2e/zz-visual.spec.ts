@@ -1,3 +1,4 @@
+import { seedOperation } from './operations'
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -9,16 +10,7 @@ test('визуальная приёмка: план/факт и калькуля
     ['INCOME', 870000, 'Зарплата получена', true],
     ['EXPENSE', 150000, 'План: коммунальные услуги', false],
   ] as const) {
-    const created = await request.post('/api/v1/events', {
-      headers: profile.headers,
-      data: { kind, necessity: 'REQUIRED', amount: { amount, currency: 'RUB' }, category_id: '', comment, recurrence: { type: 'NONE', start_date: moscowToday(), day_of_month: null, interval_days: null, until_date: null } },
-    })
-    expect(created.ok()).toBeTruthy()
-    if (confirmed) {
-      const event = await created.json()
-      const result = await request.put(`/api/v1/events/${event.id}/occurrences/${moscowToday()}`, { headers: profile.headers, data: { status: 'CONFIRMED' } })
-      expect(result.ok()).toBeTruthy()
-    }
+    await seedOperation(request, profile.headers, { kind, amount, comment, effectiveAt: confirmed ? new Date().toISOString() : undefined })
   }
   await loginUI(page, profile.login)
   await dayCell(page, moscowToday()).click()
@@ -32,7 +24,7 @@ test('визуальная приёмка: план/факт и калькуля
     await page.screenshot({ path: resolve(directory, 'mobile-calendar-plan-fact.png'), fullPage: true })
   }
   await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Новое событие' })
+  const dialog = page.getByRole('dialog', { name: 'Новая операция' })
   await dialog.getByText('Доход', { exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Категория', exact: true }).selectOption({ label: 'Зарплата' })
   await dialog.getByRole('button', { name: 'Калькулятор зарплаты', exact: true }).click()

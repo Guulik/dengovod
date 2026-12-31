@@ -1,10 +1,11 @@
+import { differenceInCalendarDays, parseISO } from 'date-fns'
+import { today } from '../lib/dates'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  balanceSchema, calendarSchema, categoriesSchema, eventSchema, eventsSchema,
-  forecastSchema, loginSchema, overrideSchema, overridesSchema, settingsSchema, type Event,
-  occurrenceStateSchema,
+  balanceSchema, calendarSchema, categoriesSchema, operationsCalendarSchema, operationReceiptSchema,
+  forecastSchema, loginSchema, overrideSchema, overridesSchema, settingsSchema, type Money, type Occurrence,
 } from './schemas'
-import { apiNoContent, apiRequest } from './client'
+import { ApiError, apiNoContent, apiRequest } from './client'
 import { useAuthStore } from '../stores/authStore'
 import { assertCurrentSession, isCurrentSession, type Session } from './session'
 import { productionCalendarSchemaForYear, productionCalendarYearsSchema } from './productionCalendar'
@@ -13,7 +14,6 @@ export const queryKeys = {
   session: (sessionId: number) => ['private', sessionId] as const,
   forecast: (sessionId: number) => ['private', sessionId, 'forecast'] as const,
   balance: (sessionId: number) => ['private', sessionId, 'balance'] as const,
-  events: (sessionId: number) => ['private', sessionId, 'events'] as const,
   categories: (sessionId: number) => ['private', sessionId, 'categories'] as const,
   settings: (sessionId: number) => ['private', sessionId, 'settings'] as const,
   overrides: (sessionId: number) => ['private', sessionId, 'day-cost-overrides'] as const,
@@ -60,15 +60,23 @@ export function useBalance() {
 }
 export function useCalendar(from: string, to: string) {
   const session = useSession()
-  return useQuery({ networkMode: 'always',
-    queryKey: queryKeys.calendar(session.sessionId, from, to),
+  const enabled = Boolean(session.token && from && to)
+  const distant = differenceInCalendarDays(parseISO(to), parseISO(today())) > 3660
+  const queryKey = queryKeys.calendar(session.sessionId, from, to)
+  const calculated = useQuery({ networkMode: 'always', queryKey,
     queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ from, to })}`, calendarSchema, { session, signal }),
-    enabled: !!session.token && Boolean(from && to),
+    enabled: enabled && !distant,
   })
-}
-export function useEvents() {
-  const session = useSession()
-  return useQuery({ networkMode: 'always', queryKey: queryKeys.events(session.sessionId), queryFn: ({ signal }) => apiRequest('/events', eventsSchema, { session, signal }), enabled: !!session.token })
+  const error = calculated.error instanceof ApiError ? calculated.error : null
+  const tooMany = error?.status === 400 && error.code === 'VALIDATION_ERROR' && error.details.some(detail => detail.field === 'range')
+  const reason = distant ? 'distance' : tooMany ? 'limit' : error?.code === 'CALCULATION_OVERFLOW' ? 'overflow' : null
+  // Keep the normal query active after a calculation failure so invalidation can restore totals.
+  const operations = useQuery({ networkMode: 'always', queryKey: [...queryKey, 'operations'],
+    queryFn: ({ signal }) => apiRequest(`/calendar?${new URLSearchParams({ view: 'operations', from, to })}`, operationsCalendarSchema, { session, signal }),
+    enabled: enabled && Boolean(reason),
+  })
+  const query = reason ? operations : calculated
+  return { data: query.error ? undefined : query.data, error: query.error, reason }
 }
 export function useCategories(enabled = true) {
   const session = useSession()
@@ -83,66 +91,46 @@ export function useOverrides() {
   return useQuery({ networkMode: 'always', queryKey: queryKeys.overrides(session.sessionId), queryFn: ({ signal }) => apiRequest('/day-cost-overrides', overridesSchema, { session, signal }), enabled: !!session.token })
 }
 
-export type EventPayload = {
-  kind: 'INCOME' | 'EXPENSE'
-  necessity: 'REQUIRED' | 'OPTIONAL'
-  amount: { amount: number; currency: 'RUB' }
-  category_id: string
-  comment: string
-  recurrence: {
-    type: 'NONE' | 'MONTHLY_ON_DAY' | 'EVERY_N_DAYS'
-    start_date: string
-    day_of_month: number | null
-    interval_days: number | null
-    until_date: string | null
-  }
-}
-
-function useInvalidateFinancials(session: Session) {
+function useInvalidateFinancials(session: Session, projectionsOnly = false) {
   const client = useQueryClient()
   return async () => {
     assertCurrentSession(session)
-    await client.invalidateQueries({ queryKey: queryKeys.session(session.sessionId) })
+    await client.invalidateQueries({
+      queryKey: queryKeys.session(session.sessionId),
+      predicate: projectionsOnly ? query => ['calendar', 'forecast', 'balance'].includes(String(query.queryKey[2])) : undefined,
+    })
     // Stop chained mutations and modal callbacks if the login changed while refetching.
     assertCurrentSession(session)
   }
 }
 
-export function useSaveEvent(existing?: Event) {
-  const session = useSession()
-  const invalidate = useInvalidateFinancials(session)
-  return useMutation({ networkMode: 'always',
-    mutationFn: (payload: EventPayload) => apiRequest(existing ? `/events/${existing.id}` : '/events', eventSchema, {
-      method: existing ? 'PUT' : 'POST', body: payload, session,
-    }),
-    onSuccess: invalidate,
-  })
+export type OperationPlan = Pick<Occurrence, 'kind' | 'necessity' | 'category_id' | 'comment'> & {
+  date: string
+  amount: Money
 }
-export function useDeleteEvent() {
+type Fact = { effective_at: string; counts_toward_day_budget: boolean }
+type Target = { operation_id: string; expected_version: string }
+export type OperationCommand = { command_id: string } & (
+  | { action: 'create'; plan: OperationPlan; fact?: Fact }
+  | Target & { action: 'edit'; plan: OperationPlan }
+  | Target & { action: 'confirm'; fact: Fact }
+  | Target & { action: 'unconfirm' | 'cancel' | 'restore' | 'delete' }
+)
+
+export function useOperation() {
   const session = useSession()
-  const invalidate = useInvalidateFinancials(session)
-  return useMutation({ networkMode: 'always',
-    mutationFn: (id: string) => apiNoContent(`/events/${id}`, { method: 'DELETE', session }),
-    onSuccess: invalidate,
-  })
-}
-export type OccurrencePayload = {
-  eventId: string
-  occurrenceDate: string
-  status: 'PLANNED' | 'CONFIRMED' | 'CANCELLED'
-  effective_at?: string
-  counts_toward_day_budget?: boolean
-}
-export function useSetOccurrenceState() {
-  const session = useSession()
-  const invalidate = useInvalidateFinancials(session)
-  return useMutation({ networkMode: 'always',
-    mutationFn: ({ eventId, occurrenceDate, ...body }: OccurrencePayload) => apiRequest(
-      `/events/${eventId}/occurrences/${occurrenceDate}`, occurrenceStateSchema, { method: 'PUT', body, session },
+  const invalidate = useInvalidateFinancials(session, true)
+  return useMutation({ networkMode: 'always', retry: false,
+    mutationFn: ({ action, ...body }: OperationCommand) => apiRequest(
+      `/operations/${action}`, operationReceiptSchema, { method: 'POST', body, session },
     ),
     onSuccess: invalidate,
+    onError: (error) => {
+      if (isCurrentSession(session) && error instanceof ApiError && (error.status === 409 || error.status === 404)) return invalidate()
+    },
   })
 }
+
 export type SettingsPayload = {
   base_day_cost: { amount: number; currency: 'RUB' }
   horizon_policy: 'END_OF_MONTH' | 'NEXT_INCOME' | 'CUSTOM_DATE'

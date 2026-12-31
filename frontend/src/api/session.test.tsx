@@ -4,11 +4,11 @@ import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiNoContent, apiRequest } from './client'
 import { categoriesSchema } from './schemas'
-import { queryKeys, useCategories, useEvents, useSaveSettings } from './hooks'
+import { queryKeys, useCategories, useCalendar, useSaveSettings } from './hooks'
 import { currentSession, installSessionIsolation } from './session'
 import { useAuthStore } from '../stores/authStore'
 import { useUIStore } from '../stores/uiStore'
-import { deferred, eventFixture, userA, userB } from '../test/fixtures'
+import { deferred, occurrenceFixture, userA, userB } from '../test/fixtures'
 
 const clients: QueryClient[] = []
 const unsubscribe: Array<() => void> = []
@@ -30,18 +30,18 @@ describe('private financial session isolation', () => {
     useAuthStore.getState().setAuth('token-A', userA)
     const { client, wrapper } = harness()
     const sessionA = currentSession()
-    const categoryA = { id: eventFixture.id, name: 'Только A', kind: 'INCOME', is_default: false }
+    const categoryA = { id: occurrenceFixture.event_id, name: 'Только A', kind: 'INCOME', is_default: false }
     const b = deferred<Response>()
     vi.stubGlobal('fetch', vi.fn((_url, options: RequestInit) => options.headers && (options.headers as Record<string, string>).Authorization === 'Bearer token-A'
       ? Promise.resolve(Response.json({ categories: [categoryA] })) : b.promise))
     const hook = renderHook(() => useCategories(), { wrapper })
     await waitFor(() => expect(hook.result.current.data?.categories[0]?.name).toBe('Только A'))
     useUIStore.getState().setSelectedDate('2026-01-01')
-    useUIStore.getState().openEvent(eventFixture.id)
+    useUIStore.getState().openEvent(occurrenceFixture)
     act(() => useAuthStore.getState().setAuth('token-B', userB))
     expect(hook.result.current.data).toBeUndefined()
     expect(client.getQueryData(queryKeys.categories(sessionA.sessionId))).toBeUndefined()
-    expect(useUIStore.getState()).toMatchObject({ selectedDate: null, editingEventId: null, eventOpen: false })
+    expect(useUIStore.getState()).toMatchObject({ selectedDate: null, editingOperation: null, eventOpen: false })
     b.resolve(Response.json({ categories: [] }))
     await waitFor(() => expect(hook.result.current.data).toEqual({ categories: [] }))
   })
@@ -54,24 +54,24 @@ describe('private financial session isolation', () => {
     let signal: AbortSignal | null | undefined
     vi.stubGlobal('fetch', vi.fn((_url, options: RequestInit) => {
       if ((options.headers as Record<string, string>).Authorization === 'Bearer token-A') { signal = options.signal; return a.promise }
-      return Promise.resolve(Response.json({ events: [] }))
+      return Promise.resolve(Response.json({ version: '2', days: [], summary: null }))
     }))
-    const hook = renderHook(() => useEvents(), { wrapper })
+    const hook = renderHook(() => useCalendar('2026-11-01', '2026-11-30'), { wrapper })
     await waitFor(() => expect(signal).toBeDefined())
     act(() => { useAuthStore.getState().logout(); useAuthStore.getState().setAuth('token-B', userB) })
     expect(signal?.aborted).toBe(true)
-    await waitFor(() => expect(hook.result.current.data).toEqual({ events: [] }))
-    a.resolve(Response.json({ events: [eventFixture] }))
+    await waitFor(() => expect(hook.result.current.data).toEqual({ version: '2', days: [], summary: null }))
+    a.resolve(Response.json({ version: '1', days: [], summary: null }))
     await act(async () => { await a.promise; await Promise.resolve() })
-    expect(hook.result.current.data).toEqual({ events: [] })
-    expect(client.getQueryData(queryKeys.events(sessionA.sessionId))).toBeUndefined()
+    expect(hook.result.current.data).toEqual({ version: '2', days: [], summary: null })
+    expect(client.getQueryData(queryKeys.calendar(sessionA.sessionId, '2026-11-01', '2026-11-30'))).toBeUndefined()
   })
 
   it.each(['json', 'no-content'])('a delayed 401 from %s cannot log out the next session', async (kind) => {
     useAuthStore.getState().setAuth('token-A', userA)
     const a = deferred<Response>()
     vi.stubGlobal('fetch', vi.fn(() => a.promise))
-    const pending = kind === 'json' ? apiRequest('/categories', categoriesSchema) : apiNoContent('/events/id', { method: 'DELETE' })
+    const pending = kind === 'json' ? apiRequest('/categories', categoriesSchema) : apiNoContent('/day-cost-overrides/id', { method: 'DELETE' })
     const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
     useAuthStore.getState().setAuth('token-B', userB)
     a.resolve(Response.json({ error: { code: 'UNAUTHORIZED', message: 'Old session' } }, { status: 401 }))

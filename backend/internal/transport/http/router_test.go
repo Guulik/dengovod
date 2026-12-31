@@ -11,6 +11,7 @@ import (
 
 	"github.com/alshatilov/dengovod/backend/internal/repository/sqlite"
 	"github.com/alshatilov/dengovod/backend/internal/service"
+	"github.com/google/uuid"
 )
 
 func TestHTTPVerticalSlice(t *testing.T) {
@@ -84,13 +85,15 @@ func TestHTTPVerticalSlice(t *testing.T) {
 	}
 	beforeMFL := decodeBody(before)["money_for_life"].(map[string]any)["amount"].(float64)
 
-	created := call(http.MethodPost, "/api/v1/events", token, map[string]any{
-		"kind": "EXPENSE", "necessity": "REQUIRED",
-		"amount":     map[string]any{"amount": 500, "currency": "RUB"},
-		"comment":    "rent",
-		"recurrence": map[string]any{"type": "NONE", "start_date": "2026-07-11"},
+	created := call(http.MethodPost, "/api/v1/operations/create", token, map[string]any{
+		"command_id": uuid.NewString(),
+		"plan": map[string]any{
+			"kind": "EXPENSE", "necessity": "REQUIRED",
+			"amount":  map[string]any{"amount": 500, "currency": "RUB"},
+			"comment": "rent",
+			"date":    "2026-07-11", "category_id": nil},
 	})
-	if created.Code != http.StatusCreated {
+	if created.Code != http.StatusOK {
 		t.Fatalf("event: %d %s", created.Code, created.Body.String())
 	}
 
@@ -156,11 +159,13 @@ func TestPastPlanKeepsBalanceAndCalendarHistoryUnknown(t *testing.T) {
 		t.Fatalf("anchor: %d", code)
 	}
 
-	if code := call(http.MethodPost, "/api/v1/events", token, map[string]any{
-		"kind": "EXPENSE", "necessity": "REQUIRED",
-		"amount": map[string]any{"amount": 1_500, "currency": "RUB"}, "comment": "yesterday",
-		"recurrence": map[string]any{"type": "NONE", "start_date": "2026-07-10"},
-	}).Code; code != http.StatusCreated {
+	if code := call(http.MethodPost, "/api/v1/operations/create", token, map[string]any{
+		"command_id": uuid.NewString(),
+		"plan": map[string]any{
+			"kind": "EXPENSE", "necessity": "REQUIRED",
+			"amount": map[string]any{"amount": 1_500, "currency": "RUB"}, "comment": "yesterday",
+			"date": "2026-07-10", "category_id": nil},
+	}).Code; code != http.StatusOK {
 		t.Fatalf("event: %d", code)
 	}
 

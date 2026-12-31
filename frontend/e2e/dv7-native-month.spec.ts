@@ -1,3 +1,4 @@
+import { operationsOn } from './operations'
 import { expect, test } from '@playwright/test'
 import { loginUI, seedProfile, uniqueLogin } from './helpers'
 import { applySalary, expandDv7Salary, openDv7Salary, workedCount } from './dv7-helpers'
@@ -41,7 +42,5 @@ test('DV7: незавершённый нативный месяц не блок�
 
   await controls.modal.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(controls.modal, 'Поля помощника с native badInput не должны блокировать сохранение положительной ручной суммы').toBeHidden()
-  const events = await request.get('/api/v1/events', { headers: profile.headers })
-  expect(events.ok()).toBeTruthy()
-  expect((await events.json()).events).toContainEqual(expect.objectContaining({ comment, amount: { amount: 123400, currency: 'RUB' } }))
+  expect(await operationsOn(request, profile.headers)).toContainEqual(expect.objectContaining({ comment, amount: { amount: 123400, currency: 'RUB' } }))
 })

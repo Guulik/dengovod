@@ -20,7 +20,7 @@ export function AppLayout() {
           </div>
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
             <span className="mr-2 hidden text-sm text-stone-500 md:block">{user?.login}</span>
-            <Button className="px-3 sm:px-4" onClick={() => openEvent()}><Plus size={17} /><span className="hidden sm:inline">Событие</span></Button>
+            <Button aria-label="Добавить операцию" className="px-3 sm:px-4" onClick={() => openEvent()}><Plus size={17} /><span className="hidden sm:inline">Добавить операцию</span></Button>
             <Button variant="ghost" className="size-10 p-0" aria-label="Настройки" onClick={() => setSettingsOpen(true)}><Settings size={18} /></Button>
             <Button variant="ghost" className="size-10 p-0" aria-label="Выйти" onClick={logout}><LogOut size={18} /></Button>
           </div>

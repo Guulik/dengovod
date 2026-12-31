@@ -15,8 +15,8 @@ import (
 	httptransport "github.com/alshatilov/dengovod/backend/internal/transport/http"
 )
 
-// These tests exercise the public HTTP boundary and a real, isolated SQLite file.
-// Financial DTOs awaiting approval are intentionally absent from this baseline.
+// This pre-transition suite exercises historical event routes on isolated SQLite.
+// For current operation commands and stale-client checks use NewRouter directly.
 type businessAPI struct {
 	t      *testing.T
 	router http.Handler
@@ -37,7 +37,7 @@ func newBusinessAPI(t *testing.T) businessAPI {
 	app := service.New(store)
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
 	app.Now = func() time.Time { return now }
-	return businessAPI{t: t, router: httptransport.NewRouter(app), now: &now}
+	return businessAPI{t: t, router: httptransport.NewHistoricalRouter(app), now: &now}
 }
 
 func persistentBusinessAPI(t *testing.T, path string, now *time.Time) (businessAPI, *sqlite.Store) {
@@ -51,7 +51,7 @@ func persistentBusinessAPI(t *testing.T, path string, now *time.Time) (businessA
 	t.Cleanup(func() { _ = store.Close() })
 	app := service.New(store)
 	app.Now = func() time.Time { return *now }
-	return businessAPI{t: t, router: httptransport.NewRouter(app), now: now}, store
+	return businessAPI{t: t, router: httptransport.NewHistoricalRouter(app), now: now}, store
 }
 
 func (api businessAPI) call(method, path, token string, body any, want int) map[string]json.RawMessage {

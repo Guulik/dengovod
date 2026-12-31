@@ -163,7 +163,8 @@ type DayCostOverride struct {
 }
 type EventOccurrence struct {
 	EventID               uuid.UUID
-	Date                  CalendarDate
+	Date                  CalendarDate // Original date in the operation key.
+	ScheduledDate         CalendarDate // Zero unless a plan was replaced. See PlanDate.
 	Kind                  EventKind
 	Necessity             EventNecessity
 	Amount                Money
@@ -176,6 +177,7 @@ type EventOccurrence struct {
 	CountsTowardDayBudget bool
 	SeriesDeleted         bool
 	LegacyFact            bool `json:"-"`
+	PlanMissing           bool `json:"-"` // Calendar projection only.
 }
 type OccurrenceStatus string
 
@@ -200,16 +202,30 @@ type DayCostVersion struct {
 	EffectiveFrom CalendarDate
 	Amount        Money
 }
+
+// SavingsTransfer records both sides of a posted transfer. uuid.Nil denotes
+// free funds on at most one side.
+type SavingsTransfer struct {
+	FromGoalID, ToGoalID uuid.UUID
+	Amount               int64
+	EffectiveAt          time.Time
+	Sequence             int64
+}
+
 type FinancialSnapshot struct {
-	Categories         []Category
-	Settings           UserSettings
-	Anchors            []BalanceAnchor
-	Events             []FinancialEvent
-	Occurrences        []EventOccurrence
-	LegacyFacts        []EventOccurrence
-	Overrides          []DayCostOverride
-	DayCosts           []DayCostVersion
-	NeedsBalanceReview bool
+	Revision            int64
+	OperationExceptions []OperationException
+	HasSavingsGoals     bool
+	Categories          []Category
+	Settings            UserSettings
+	Anchors             []BalanceAnchor
+	Events              []FinancialEvent
+	Occurrences         []EventOccurrence
+	LegacyFacts         []EventOccurrence
+	Transfers           []SavingsTransfer
+	Overrides           []DayCostOverride
+	DayCosts            []DayCostVersion
+	NeedsBalanceReview  bool
 }
 type DayProjection struct {
 	Date            CalendarDate

@@ -71,7 +71,7 @@ func dv7APIWithFS(t *testing.T, source fs.FS) businessAPI {
 	app := service.New(store, service.WithProductionCalendar(pc.NewProvider(source)))
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
 	app.Now = func() time.Time { return now }
-	return businessAPI{t: t, router: httptransport.NewRouter(app), now: &now}
+	return businessAPI{t: t, router: httptransport.NewHistoricalRouter(app), now: &now}
 }
 
 func dv7SHA256(t *testing.T, value string) {

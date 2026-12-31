@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alshatilov/dengovod/backend/internal/domain"
+	"github.com/alshatilov/dengovod/backend/internal/domain/forecast"
 	"github.com/google/uuid"
 )
 
@@ -171,10 +172,57 @@ func (s *Store) ChangeOccurrence(ctx context.Context, userID, eventID uuid.UUID,
 			return result, err
 		}
 	}
-	if err = validateLedger(ctx, tx, userID); err != nil {
+	// A replay of an existing confirmation already returned above. Only an
+	// actual posting or its removal changes the estimate for a plain profile.
+	if change.Status == domain.OccurrenceConfirmed || saved.Status == domain.OccurrenceConfirmed {
+		err = s.validateOccurrenceBalance(ctx, tx, userID, change.Now, saved.EffectiveAt)
+	} else {
+		err = s.validateSavingsLedger(ctx, tx, userID)
+	}
+	if err != nil {
 		return result, err
 	}
 	return result, tx.Commit()
+}
+
+func (s *Store) validateOccurrenceBalance(ctx context.Context, tx *sql.Tx, userID uuid.UUID, now time.Time, removedAt *time.Time) error {
+	snapshot, err := financialSnapshotTx(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if snapshot.HasSavingsGoals || len(snapshot.Transfers) != 0 {
+		return s.validateSavingsHistory(ctx, snapshot)
+	}
+	if err := validateLedger(ctx, tx, userID); err != nil {
+		return err
+	}
+	check := func(at time.Time) error {
+		_, _, err := forecast.EstimatedBalance(ctx, forecast.FromSnapshot(snapshot, at))
+		if errors.Is(err, domain.ErrAnchorRequired) {
+			return nil
+		}
+		return err
+	}
+	if err := check(now); err != nil {
+		return err
+	}
+	// A newer posting may have won the writer lock. Undo can remove
+	// that very posting, so retain its timestamp for the second check.
+	latest := latestPosting(snapshot, now)
+	if removedAt != nil && removedAt.After(latest) {
+		latest = *removedAt
+	}
+	// Waiting for the writer lock can close another Moscow day even
+	// without a new posting. Within one day the reserve is unchanged.
+	if s.now != nil {
+		if locked := s.now(); domain.DateFromTime(locked).After(domain.DateFromTime(latest)) {
+			latest = locked
+		}
+	}
+	if latest.After(now) {
+		return check(latest)
+	}
+	return nil
 }
 
 // Check all known historical segments inside the writer transaction. Undo can
@@ -251,6 +299,21 @@ func (s *Store) FinancialSnapshot(ctx context.Context, userID uuid.UUID) (domain
 		return result, err
 	}
 	defer tx.Rollback()
+	result, err = financialSnapshotTx(ctx, tx, userID)
+	if err != nil {
+		return domain.FinancialSnapshot{}, err
+	}
+	return result, tx.Commit()
+}
+
+func financialSnapshotTx(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (domain.FinancialSnapshot, error) {
+	return financialSnapshotPendingTx(ctx, tx, userID, uuid.Nil)
+}
+
+// Only a command that is being recorded in this transaction may have no receipt.
+func financialSnapshotPendingTx(ctx context.Context, tx *sql.Tx, userID, pending uuid.UUID) (domain.FinancialSnapshot, error) {
+	var result domain.FinancialSnapshot
+	var err error
 	var custom sql.NullString
 	v := &result.Settings
 	err = tx.QueryRowContext(ctx, `SELECT user_id,base_day_cost,horizon_policy,horizon_custom_date,currency,updated_at,needs_balance_review FROM settings WHERE user_id=?`, userID).
@@ -342,5 +405,124 @@ func (s *Store) FinancialSnapshot(ctx context.Context, userID uuid.UUID) (domain
 			return result, err
 		}
 	}
-	return result, tx.Commit()
+	var moved bool
+	result.HasSavingsGoals, moved, err = savingsPresence(ctx, tx, userID, pending)
+	if err == nil && moved {
+		result.Transfers, err = readSavingsTransfers(ctx, tx, userID, pending)
+	}
+	if err == nil {
+		err = readOperations(ctx, tx, userID, &result)
+	}
+	return result, err
+}
+
+// The 005 preflight reads both the original and upgraded profile before
+// operation exceptions exist. An initial revision of zero preserves its digest.
+func readOperations(ctx context.Context, tx *sql.Tx, owner uuid.UUID, snapshot *domain.FinancialSnapshot) error {
+	var version int
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&version); err != nil || version < 5 {
+		return err
+	}
+	rev, err := savingsRevision(ctx, tx, owner)
+	if err != nil {
+		return err
+	}
+	snapshot.Revision = rev
+	if version < 6 {
+		return nil
+	}
+	return readRows(ctx, tx, `SELECT event_id,original_date,replacement_id FROM operation_exceptions
+        WHERE user_id=? ORDER BY event_id,original_date`, owner, func(rows *sql.Rows) error {
+		var ex domain.OperationException
+		var date string
+		if err := rows.Scan(&ex.Key.EventID, &date, &ex.ReplacementID); err != nil {
+			return err
+		}
+		d, err := domain.ParseDate(date)
+		if err != nil {
+			return err
+		}
+		ex.Key.OriginalDate = d
+		snapshot.OperationExceptions = append(snapshot.OperationExceptions, ex)
+		return nil
+	})
+}
+
+// Migration tests and the 005 preflight also read snapshots of older schemas.
+// Check both sides of the journal. A missing transfer must not look like an
+// empty portfolio to the old API or to a writer validating historical edits.
+func savingsPresence(ctx context.Context, tx *sql.Tx, userID, pending uuid.UUID) (goals, moved bool, err error) {
+	var migrated bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=5)`).Scan(&migrated); err != nil {
+		return false, false, err
+	}
+	if !migrated {
+		// Only an actual pre-005 schema may omit the savings checks.
+		var present bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table'
+          AND name IN ('savings_pockets','savings_commands','savings_transfers','financial_versions'))`).Scan(&present)
+		if err == nil && present {
+			err = errors.New("missing savings migration record")
+		}
+		return false, false, err
+	}
+	var unfinished bool
+	var allowed *uuid.UUID
+	if pending != uuid.Nil {
+		allowed = &pending
+	}
+	err = tx.QueryRowContext(ctx, `SELECT
+      EXISTS(SELECT 1 FROM savings_pockets WHERE user_id=? AND kind='GOAL'),
+      EXISTS(SELECT 1 FROM savings_transfers WHERE user_id=?) OR
+      EXISTS(SELECT 1 FROM savings_commands WHERE user_id=? AND kind IN ('ALLOCATE','RETURN','MOVE')),
+      EXISTS(SELECT 1 FROM savings_commands WHERE user_id=? AND command_id IS NOT ?
+        AND (receipt_json IS NULL OR committed_version IS NULL))`,
+		userID, userID, userID, userID, allowed).Scan(&goals, &moved, &unfinished)
+	if err == nil && unfinished {
+		err = errors.New("incomplete savings command")
+	}
+	return goals, moved, err
+}
+
+func (s *Store) validateSavingsLedger(ctx context.Context, tx *sql.Tx, userID uuid.UUID) error {
+	goals, moved, err := savingsPresence(ctx, tx, userID, uuid.Nil)
+	if err != nil {
+		return err
+	}
+	if !goals && !moved {
+		return validateLedger(ctx, tx, userID)
+	}
+	snapshot, err := financialSnapshotTx(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	return s.validateSavingsHistory(ctx, snapshot)
+}
+
+func (s *Store) validateSavingsHistory(ctx context.Context, snapshot domain.FinancialSnapshot) error {
+	_, err := forecast.SavingsBalances(ctx, forecast.FromSnapshot(snapshot, latestPosting(snapshot, s.now().UTC())))
+	return err
+}
+
+func latestPosting(snapshot domain.FinancialSnapshot, now time.Time) time.Time {
+	// A legacy request can acquire the writer lock after a newer posting.
+	// Validate every stored posting even if its request clock was earlier.
+	for _, a := range snapshot.Anchors {
+		if a.AnchoredAt.After(now) {
+			now = a.AnchoredAt
+		}
+	}
+	for _, list := range [][]domain.EventOccurrence{snapshot.Occurrences, snapshot.LegacyFacts} {
+		for _, fact := range list {
+			if fact.Status == domain.OccurrenceConfirmed && fact.EffectiveAt != nil && fact.EffectiveAt.After(now) {
+				now = *fact.EffectiveAt
+			}
+		}
+	}
+	for _, t := range snapshot.Transfers {
+		if t.EffectiveAt.After(now) {
+			now = t.EffectiveAt
+		}
+	}
+	return now
 }

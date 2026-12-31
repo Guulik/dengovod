@@ -154,8 +154,11 @@ func TestAssistantE2E(t *testing.T) {
 	e.checkSnapshot(snapshot, restored)
 
 	t.Log("overflow rejects the entire snapshot")
-	income := fmt.Sprintf(`{"kind":"INCOME","amount":{"amount":9007199254740991,"currency":"RUB"},"recurrence":{"type":"NONE","start_date":"%s"}}`, tomorrow)
-	e.call(e.ui, "POST", "/api/v1/events", b.owner, income, 201)
+	// A valid plan can exceed the range after a later reconciliation. New
+	// operation commands already reject plans that overflow at creation.
+	income := fmt.Sprintf(`{"command_id":"%s","plan":{"date":"%s","kind":"INCOME","necessity":"REQUIRED","amount":{"amount":200,"currency":"RUB"},"category_id":null,"comment":""}}`, uuid.NewString(), tomorrow)
+	e.call(e.ui, "POST", "/api/v1/operations/create", b.owner, income, 200)
+	e.call(e.ui, "POST", "/api/v1/balance/anchor", b.owner, `{"amount":{"amount":9007199254740990,"currency":"RUB"}}`, 201)
 	if !bytes.Contains(e.call(e.api, "GET", snapshot, restored.key, "", 409), []byte("CALCULATION_OVERFLOW")) {
 		t.Fatal("missing overflow code")
 	}
@@ -399,14 +402,22 @@ func (e *assistantRun) seed(name string, balance int, past, future string) profi
 	anchor := fmt.Sprintf(`{"amount":{"amount":%d,"currency":"RUB"},"anchored_at":"%sT01:00:00Z"}`, balance+123, past)
 	e.call(e.ui, "POST", "/api/v1/balance/anchor", p.owner, anchor, 201)
 	for _, date := range []string{past, future} {
-		body := fmt.Sprintf(`{"kind":"EXPENSE","necessity":"REQUIRED","amount":{"amount":123,"currency":"RUB"},"comment":"%s","recurrence":{"type":"NONE","start_date":"%s"}}`, p.marker, date)
-		raw := e.call(e.ui, "POST", "/api/v1/events", p.owner, body, 201)
+		fact := ""
 		if date == past {
-			var event struct{ ID string }
-			if json.Unmarshal(raw, &event) != nil || uuid.Validate(event.ID) != nil {
-				t.Fatal("invalid event ID")
-			}
-			e.call(e.ui, "PUT", "/api/v1/events/"+event.ID+"/occurrences/"+past, p.owner, `{"status":"CONFIRMED"}`, 200)
+			fact = fmt.Sprintf(`,"fact":{"effective_at":"%sT09:00:00Z"}`, past)
+		}
+		body := fmt.Sprintf(`{"command_id":"%s","plan":{"date":"%s","kind":"EXPENSE","necessity":"REQUIRED","amount":{"amount":123,"currency":"RUB"},"category_id":null,"comment":"%s"}%s}`, uuid.NewString(), date, p.marker, fact)
+		raw := e.call(e.ui, "POST", "/api/v1/operations/create", p.owner, body, 200)
+		var receipt struct {
+			OperationID string `json:"operation_id"`
+			Version     string `json:"version"`
+		}
+		if json.Unmarshal(raw, &receipt) != nil || receipt.Version == "" {
+			t.Fatal("invalid operation receipt")
+		}
+		id, original, _ := strings.Cut(receipt.OperationID, ":")
+		if uuid.Validate(id) != nil || original != date {
+			t.Fatal("invalid operation ID")
 		}
 	}
 	return p

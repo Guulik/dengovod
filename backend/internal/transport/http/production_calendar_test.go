@@ -79,6 +79,6 @@ func TestProductionCalendarHTTPContractAuthorizationAndDamageIsolation(t *testin
 		t.Fatalf("damaged year: %s", w.Body.String())
 	}
 	call("/production-calendar", token, http.StatusOK)
-	call("/events", token, http.StatusOK)
+	call("/calendar?from=2026-07-10&to=2026-07-10", token, http.StatusOK)
 	call("/settings", token, http.StatusOK)
 }

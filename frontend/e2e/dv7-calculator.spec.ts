@@ -1,6 +1,7 @@
+import { savePlan } from './operations'
 import { expect, test } from '@playwright/test'
 import { assertNoHorizontalOverflow, dayCell, dayDetail, loginUI, seedProfile, uniqueLogin } from './helpers'
-import { applySalary, captureDv7Salary, chooseWorkedDate, dateChoice, expandDv7Salary, openDv7Salary, readProductionYear, saveDv7Event, workedCount } from './dv7-helpers'
+import { applySalary, captureDv7Salary, chooseWorkedDate, dateChoice, expandDv7Salary, openDv7Salary, readProductionYear, workedCount } from './dv7-helpers'
 
 test('DV7: январь 2026 — 10/15 = 66666,67, полный оклад и явное применение с сохранением даты выплаты', async ({ page, request }, testInfo) => {
   const profile = await seedProfile(request, 10000)
@@ -16,7 +17,7 @@ test('DV7: январь 2026 — 10/15 = 66666,67, полный оклад и я
   await expect(controls.panel).toContainText(/66\s*666,67/)
   await expect(controls.panel).toContainText('10 из 15')
   await expect(controls.modal.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('1234')
-  await expect(controls.modal.getByLabel('Дата начала', { exact: true })).toHaveValue(controls.payout)
+  await expect(controls.modal.getByLabel('Дата операции', { exact: true })).toHaveValue(controls.payout)
   await applySalary(controls.panel).click()
   await expect(controls.modal.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('66666,67')
   if (testInfo.project.name === 'mobile-390') {
@@ -32,15 +33,15 @@ test('DV7: январь 2026 — 10/15 = 66666,67, полный оклад и я
   const comment = `DV7 январь ${uniqueLogin()}`
   await controls.modal.getByLabel('Комментарий', { exact: true }).fill(comment)
   await assertNoHorizontalOverflow(page)
-  const saved = await saveDv7Event(page, controls.modal)
+  const saved = await savePlan(page, controls.modal, profile.headers)
   expect(saved.amount.amount).toBe(6666667)
-  expect(saved.recurrence.start_date).toBe(controls.payout)
+  expect(saved.scheduled_date).toBe(controls.payout)
   await page.reload()
   await dayCell(page, controls.payout).click()
-  await dayDetail(page).getByRole('article').filter({ hasText: comment }).getByRole('button', { name: 'Изменить серию' }).click()
-  const editor = page.getByRole('dialog', { name: 'Редактировать событие' })
+  await dayDetail(page).getByRole('article').filter({ hasText: comment }).getByRole('button', { name: /^Изменить операцию / }).click()
+  const editor = page.getByRole('dialog', { name: 'Изменить операцию', exact: true })
   await expect(editor.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('66666,67')
-  await expect(editor.getByLabel('Дата начала', { exact: true })).toHaveValue(controls.payout)
+  await expect(editor.getByLabel('Дата операции', { exact: true })).toHaveValue(controls.payout)
 })
 
 test('DV7: январские рабочие даты дают тот же результат, уникальны и полный месяц сохраняет 100000', async ({ page, request }, testInfo) => {
@@ -67,11 +68,11 @@ test('DV7: январские рабочие даты дают тот же ре�
   await expect(controls.panel).toContainText('15 из 15')
   await expect(controls.panel).toContainText(/Итого: 100\s*000/)
   await applySalary(controls.panel).click()
-  await expect(controls.modal.getByLabel('Дата начала', { exact: true })).toHaveValue(controls.payout)
+  await expect(controls.modal.getByLabel('Дата операции', { exact: true })).toHaveValue(controls.payout)
   await assertNoHorizontalOverflow(page)
-  const saved = await saveDv7Event(page, controls.modal)
+  const saved = await savePlan(page, controls.modal, profile.headers)
   expect(saved.amount.amount).toBe(10000000)
-  expect(saved.recurrence.start_date).toBe(controls.payout)
+  expect(saved.scheduled_date).toBe(controls.payout)
 })
 
 test('DV7: рабочая суббота, сокращённые дни и смена года сбрасывают выбор, сохраняя оклад/сумму/выплату', async ({ page, request }, testInfo) => {
@@ -111,7 +112,7 @@ test('DV7: рабочая суббота, сокращённые дни и см�
   await chooseWorkedDate(controls.panel, '2026-04-30')
   await expect(controls.panel.getByLabel('Оклад за полный месяц, ₽')).toHaveValue('100000')
   await expect(controls.modal.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('4321')
-  await expect(controls.modal.getByLabel('Дата начала', { exact: true })).toHaveValue(controls.payout)
+  await expect(controls.modal.getByLabel('Дата операции', { exact: true })).toHaveValue(controls.payout)
   await assertNoHorizontalOverflow(page)
 })
 
@@ -140,9 +141,9 @@ test('DV7: сворачивание, aria и клавиатура сохраня
   await expect(workedCount(controls.panel)).toHaveValue('10')
   await workedCount(controls.panel).fill('-1')
   await expect(applySalary(controls.panel)).toBeDisabled()
-  await expect(controls.modal.getByLabel('Дата начала', { exact: true })).toHaveValue(controls.payout)
+  await expect(controls.modal.getByLabel('Дата операции', { exact: true })).toHaveValue(controls.payout)
   await assertNoHorizontalOverflow(page)
-  const saved = await saveDv7Event(page, controls.modal)
+  const saved = await savePlan(page, controls.modal, profile.headers)
   expect(saved.amount.amount).toBe(77700)
-  expect(saved.recurrence.start_date).toBe(controls.payout)
+  expect(saved.scheduled_date).toBe(controls.payout)
 })

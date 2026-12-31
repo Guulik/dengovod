@@ -1,3 +1,4 @@
+import { savePlan, seedOperation } from './operations'
 import { expect, test } from '@playwright/test'
 import { assertNoHorizontalOverflow, calendar, createExpenseUI, dayCell, dayDetail, dismissOptionalOnboarding, loginUI, monthOffset, moscowToday, seedProfile, uniqueLogin } from './helpers'
 
@@ -51,16 +52,17 @@ test('до первого якоря доступны прошлый месяц 
   await page.reload()
   await calendar(page).locator('.fc-prev-button').click()
   await dayCell(page, date).click()
-  await row.getByRole('button', { name: 'Изменить серию' }).click()
-  const editor = page.getByRole('dialog', { name: 'Редактировать событие' })
+  await row.getByRole('button', { name: /^Изменить операцию / }).click()
+  const editor = page.getByRole('dialog', { name: 'Изменить операцию', exact: true })
   await editor.getByLabel('Сумма, ₽', { exact: true }).fill('1750')
   await editor.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(editor).toBeHidden()
   await expect(row).toContainText(/1\s*750/)
-  await row.getByRole('button', { name: 'Изменить серию' }).click()
-  page.once('dialog', (dialog) => dialog.accept())
-  await editor.getByRole('button', { name: 'Удалить', exact: true }).click()
-  await expect(editor).toBeHidden()
+  await row.getByRole('button', { name: /^Удалить операцию / }).click()
+  const removal = page.getByRole('dialog', { name: 'Удалить операцию?', exact: true })
+  await expect(removal).toContainText('План исчезнет из календаря и прогноза')
+  await removal.getByRole('button', { name: 'Удалить', exact: true }).click()
+  await expect(removal).toBeHidden()
   await expect(row).toHaveCount(0)
   await page.reload()
   await calendar(page).locator('.fc-prev-button').click()
@@ -123,7 +125,7 @@ test('медленная начальная сводка не блокирует
     await dayCell(page, monthOffset(moscowToday(), -1)).click()
     await expect(dayDetail(page)).toBeVisible()
     await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-    await expect(page.getByRole('dialog', { name: 'Новое событие' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Новая операция' })).toBeVisible()
     release()
   } finally { release() }
 })
@@ -132,11 +134,7 @@ test('выход A и вход B очищают суммы, выбранный �
   const a = await seedProfile(request, 87654)
   const b = await seedProfile(request, 12345)
   const marker = `Секрет профиля A ${uniqueLogin()}`
-  const event = await request.post('/api/v1/events', {
-    headers: a.headers,
-    data: { kind: 'EXPENSE', necessity: 'REQUIRED', amount: { amount: 98765, currency: 'RUB' }, category_id: '', comment: marker, recurrence: { type: 'NONE', start_date: moscowToday(), day_of_month: null, interval_days: null, until_date: null } },
-  })
-  expect(event.ok()).toBeTruthy()
+  await seedOperation(request, a.headers, { kind: 'EXPENSE', amount: 98765, comment: marker })
   await loginUI(page, a.login)
   await expect(calendar(page)).toBeVisible()
   await dayCell(page, moscowToday()).click()
@@ -188,16 +186,12 @@ test('выход A и вход B очищают суммы, выбранный �
     const salaryB = (await bCategories.json()).categories.find((category: { system_code: string | null }) => category.system_code === 'SALARY')
     expect(salaryB).toBeTruthy()
     await dayDetail(page).getByRole('button', { name: 'Добавить', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Новое событие' })
+    const dialog = page.getByRole('dialog', { name: 'Новая операция' })
     await dialog.getByText('Доход', { exact: true }).click()
     await dialog.getByRole('combobox', { name: 'Категория', exact: true }).selectOption({ label: 'Зарплата' })
     await dialog.getByLabel('Сумма, ₽', { exact: true }).fill('500')
-    const saved = page.waitForResponse((response) => response.url().endsWith('/events') && response.request().method() === 'POST')
-    await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
-    const result = await saved
-    expect(result.ok()).toBeTruthy()
-    expect((await result.json()).category_id).toBe(salaryB.id)
-    await expect(dialog).toBeHidden()
+    const saved = await savePlan(page, dialog, b.headers)
+    expect(saved.category_id).toBe(salaryB.id)
     await assertNoHorizontalOverflow(page)
   } finally { release() }
 })
