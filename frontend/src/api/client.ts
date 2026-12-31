@@ -1,5 +1,6 @@
 import type { ZodType } from 'zod'
 import { apiErrorSchema } from './schemas'
+import { usePwaState } from '../pwa/state'
 import { useAuthStore } from '../stores/authStore'
 import { assertCurrentSession, currentSession, isCurrentSession, sessionRequestSignal, type Session } from './session'
 
@@ -29,7 +30,7 @@ type RequestOptions = Omit<RequestInit, 'body'> & { body?: unknown; session?: Se
 async function request(path: string, options: RequestOptions, noContent = false): Promise<unknown> {
   const { session = currentSession(), body, signal, ...init } = options
   assertCurrentSession(session)
-  if (navigator.onLine === false) throw new ApiError(0, 'OFFLINE', 'Нет сети. Финансовые данные недоступны для обновления; сохранение требует подключения.')
+  if (navigator.onLine === false) throw new ApiError(0, 'OFFLINE', 'Нет сети. Финансовые данные недоступны для обновления. Для этого действия нужна сеть.')
   const active = sessionRequestSignal(signal)
   try {
     const response = await fetch(`${BASE_URL}${path}`, {
@@ -44,7 +45,7 @@ async function request(path: string, options: RequestOptions, noContent = false)
       body: body === undefined ? undefined : JSON.stringify(body),
     }).catch((error: unknown) => {
       assertCurrentSession(session)
-      if (error instanceof TypeError) throw new ApiError(0, 'NETWORK_ERROR', 'Не удалось подключиться к серверу. Показанные данные могли устареть; сохранение требует подключения.')
+      if (error instanceof TypeError) throw new ApiError(0, 'NETWORK_ERROR', 'Не удалось подключиться к серверу. Показанные данные могли устареть.')
       throw error
     })
     assertCurrentSession(session)
@@ -52,7 +53,10 @@ async function request(path: string, options: RequestOptions, noContent = false)
       const raw: unknown = await response.json().catch(() => null)
       assertCurrentSession(session)
       const parsed = apiErrorSchema.safeParse(raw)
-      if (response.status === 401 && session.token && isCurrentSession(session)) useAuthStore.getState().logout()
+      if (response.status === 401 && session.token && isCurrentSession(session)) {
+        usePwaState.setState({ signInAgain: true })
+        useAuthStore.getState().logout()
+      }
       throw parsed.success
         ? new ApiError(response.status, parsed.data.error.code, parsed.data.error.message, parsed.data.error.details)
         : new ApiError(response.status, 'UNKNOWN_ERROR', 'Не удалось обработать ответ сервера')

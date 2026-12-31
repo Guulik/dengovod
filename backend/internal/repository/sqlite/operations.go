@@ -19,6 +19,10 @@ func operationConflict(code, message string) error {
 // ExecuteOperation serializes replay, plan lookup and the financial effect.
 // In particular a retry of an undo must never remove a later confirmation.
 func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domain.OperationCommand, clock func() time.Time) (domain.OperationReceipt, error) {
+	return s.executeOperation(ctx, owner, cmd, clock, nil)
+}
+
+func (s *Store) executeOperation(ctx context.Context, owner uuid.UUID, cmd domain.OperationCommand, clock func() time.Time, agent *agentWrite) (domain.OperationReceipt, error) {
 	var empty domain.OperationReceipt
 	if cmd.CommandID == uuid.Nil {
 		return empty, domain.Validation("command_id", "is required")
@@ -45,6 +49,18 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 		return empty, err
 	}
 	defer tx.Rollback()
+	if agent != nil {
+		if err := agent.begin(ctx, tx, clock, owner, cmd.CommandID, false); err != nil {
+			return empty, err
+		}
+		if cmd.ExpectedDatasetID != uuid.Nil && cmd.ExpectedDatasetID != agent.guard.DatasetID {
+			return empty, operationConflict("DATASET_CHANGED", "command belongs to a different dataset")
+		}
+	} else if cmd.ExpectedDatasetID != uuid.Nil {
+		if err := checkDataset(ctx, tx, cmd.ExpectedDatasetID); err != nil {
+			return empty, err
+		}
+	}
 	var saved, receipt string
 	err = tx.QueryRowContext(ctx, `SELECT canonical_request,receipt_json FROM operation_commands WHERE user_id=? AND command_id=?`, owner, cmd.CommandID).Scan(&saved, &receipt)
 	if err == nil {
@@ -55,16 +71,30 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 		if err := json.Unmarshal([]byte(receipt), &result); err != nil {
 			return empty, err
 		}
+		if agent != nil {
+			if err := agent.replay(clock); err != nil {
+				return empty, err
+			}
+		}
 		return result, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return empty, err
 	}
 
-	now := clock().UTC()
+	now := agent.commandTime(clock)
 	snapshot, err := financialSnapshotTx(ctx, tx, owner)
 	if err != nil {
 		return empty, err
+	}
+	if agent != nil {
+		before, err := projectSavingsTx(ctx, tx, snapshot, now)
+		if err != nil {
+			return empty, err
+		}
+		if err := agent.checkVersion(before); err != nil {
+			return empty, err
+		}
 	}
 	if !cmd.FundingAware && (snapshot.HasSavingsGoals || len(restores) != 0 ||
 		cmd.Plan != nil && cmd.Plan.GoalID != uuid.Nil || cmd.Fact != nil && cmd.Fact.GoalID != uuid.Nil) {
@@ -85,6 +115,9 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 		if cmd.ExpectedVersion != strconv.FormatInt(snapshot.Revision, 10) {
 			return empty, operationConflict("STALE_VERSION", "operation snapshot has changed")
 		}
+		if agent != nil {
+			agent.result.Current = current
+		}
 	}
 	result, err := applyOperation(ctx, tx, snapshot, cmd, current, now)
 	if err != nil {
@@ -97,6 +130,12 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
 	if err := validateOperationChange(ctx, tx, snapshot, after, cmd, current, now); err != nil {
 		return empty, err
 	}
+	if agent != nil {
+		agent.result.After, err = projectSavingsTx(ctx, tx, after, now)
+		if err != nil {
+			return empty, err
+		}
+	}
 	result.Version = strconv.FormatInt(after.Revision, 10)
 	encoded, err := json.Marshal(result)
 	if err != nil {
@@ -106,7 +145,7 @@ func (s *Store) ExecuteOperation(ctx context.Context, owner uuid.UUID, cmd domai
  VALUES(?,?,?,?,?)`, owner, cmd.CommandID, string(request), string(encoded), now); err != nil {
 		return empty, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = agent.finish(tx, clock); err != nil {
 		return empty, err
 	}
 	return result, nil
@@ -125,6 +164,9 @@ func currentOperation(snapshot domain.FinancialSnapshot, key domain.OperationKey
 				o.ScheduledDate = plan.PlanDate()
 				o.DateTo, o.AmountMin = plan.DateTo, plan.AmountMin
 				o.PlannedGoalID = plan.PlannedGoalID
+				if o.Status == domain.OccurrenceConfirmed && plan.AmountMin != nil {
+					o.PlannedAmount = &plan.Amount
+				}
 			}
 			return o
 		}

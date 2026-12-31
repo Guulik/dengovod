@@ -63,11 +63,17 @@ func NewRouter(app *service.App) http.Handler {
 		r.Post("/auth/login", h.login)
 		r.Group(func(r chi.Router) {
 			r.Use(noStore, h.auth)
+			r.Get("/sync/identity", h.syncIdentity)
+			r.Get("/analytics", h.getAnalytics)
+			r.Post("/import/preview", h.previewStatement)
+			r.Get("/planning", h.planning)
+			r.Post("/planning", h.planning)
 			r.Get("/play", h.getPlay)
 			r.Post("/play", h.postPlay)
 			r.Post("/calculators/cushion", calculateCushion)
 			r.Post("/calculators/cushion/calendar", h.calculateCalendarCushion)
 			r.Get("/savings/state", h.savingsState)
+			r.Get("/savings/salary-template", h.salaryTemplate)
 			r.Get("/savings/progress", h.readGoalProgress)
 			r.Post("/savings/progress", h.setGoalProgress)
 			r.Get("/savings/plan", h.readGoalSavingsPlan)
@@ -404,7 +410,7 @@ func calendarWindow(value forecast.Output, version string, days []any, summary a
 	return result
 }
 
-func operationDaysResponse(value forecast.Output) map[string]any {
+func OperationDaysResponse(value forecast.Output) map[string]any {
 	version := strconv.FormatInt(value.Revision, 10)
 	days := make([]any, 0, len(value.Days))
 	for _, day := range value.Days {
@@ -460,7 +466,7 @@ func (h *handler) calendar(w http.ResponseWriter, r *http.Request) {
 			respondError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, operationDaysResponse(value))
+		writeJSON(w, http.StatusOK, OperationDaysResponse(value))
 		return
 	}
 	value, err := h.app.Calendar(r.Context(), userID(r), from, to)

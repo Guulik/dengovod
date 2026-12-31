@@ -5,6 +5,7 @@ import type { SavingsState } from '../../api/savings'
 import { Button, ErrorNotice, Modal } from '../../components/ui'
 import { useUIStore } from '../../stores/uiStore'
 import { SignedAmount } from '../events/Funding'
+import { SalaryTemplate } from './SalaryTemplate'
 import { AllocationForm } from './AllocationForm'
 import { CommandFeedback } from './CommandFeedback'
 import { GoalNameForm } from './GoalNameForm'
@@ -88,6 +89,7 @@ export function GoalDialog({ state, selection: { id, action }, readFailed, close
       })),
     }}
       onConfirm={lines => command.send(state.version, { action, lines }, close)}
+      renderTemplate={fill => <SalaryTemplate apply={lines => { setDirty(true); fill(lines) }} />}
       renderCreate={finish => <GoalNameForm state={state} command={command} inline
         cancel={() => { command.clear(); finish() }} done={(_, created) => { setDirty(true); finish(created) }} />} />
     if (action === 'create') return <GoalNameForm state={state} command={command} done={close} cancel={dismiss} />

@@ -119,7 +119,7 @@ func (h *handler) savingsCommand(kind savings.Kind) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		cmd, err := parseSavingsCommand(kind, data)
+		cmd, err := ParseSavingsCommand(kind, data)
 		if err != nil {
 			respondError(w, err)
 			return
@@ -136,7 +136,7 @@ func (h *handler) savingsCommand(kind savings.Kind) http.HandlerFunc {
 	}
 }
 
-func parseSavingsCommand(kind savings.Kind, data []byte) (savings.Command, error) {
+func ParseSavingsCommand(kind savings.Kind, data []byte) (savings.Command, error) {
 	cmd := savings.Command{Kind: kind}
 	var lines []json.RawMessage
 	required := map[string]any{"command_id": &cmd.ID, "expected_version": &cmd.ExpectedVersion}

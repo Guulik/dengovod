@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
+import { uncertainOperation } from '../../api/outbox'
 import { ApiError, errorMessage } from '../../api/client'
 import { queryKeys, useOperation, type OperationCommand } from '../../api/hooks'
 import { useUIStore } from '../../stores/uiStore'
@@ -78,11 +79,17 @@ export function useOperationCommand() {
       return { ...result, matchesCalendar, hasCalendar }
     } catch (cause) {
       if (!isCurrentSession(session)) return
+      if (cause instanceof ApiError && cause.code === 'QUEUED') {
+        useUIStore.getState().closeEvent()
+        return
+      }
       // A lost or unreadable response may follow a successful commit. Keep the
       // original key and body even if the next attempt is made while offline.
-      if (!(cause instanceof ApiError) || cause.status >= 500 || cause.code === 'NETWORK_ERROR' || cause.code === 'INVALID_RESPONSE') {
+      if (uncertainOperation(cause)) {
         setRetry(command)
-      } else if (cause.code !== 'OFFLINE') {
+      } else if (cause instanceof ApiError && cause.status >= 400) {
+        // A local failure before the retry POST (storage, scope or connection)
+        // says nothing about the outcome of the original request.
         setRetry(undefined)
       }
     } finally {
