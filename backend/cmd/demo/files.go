@@ -87,7 +87,7 @@ func checkFiles(dir, dist string) (tls.Certificate, error) {
 	return cert, nil
 }
 
-var publicFile = regexp.MustCompile(`^(index\.html|sw\.js|pwa-runtime\.js|manifest\.webmanifest|favicon\.svg|icons\.svg|workbox-[a-zA-Z0-9_-]+\.js|pwa-icons/[a-zA-Z0-9_-]+\.png|assets/[a-zA-Z0-9_.-]+\.(js|css|png|svg|jpe?g|webp|woff2?))$`)
+var publicFile = regexp.MustCompile(`^(index\.html|sw\.js|pwa-runtime\.js|theme-init\.js|manifest\.webmanifest|favicon\.svg|icons\.svg|workbox-[a-zA-Z0-9_-]+\.js|pwa-icons/[a-zA-Z0-9_-]+\.png|assets/[a-zA-Z0-9_.-]+\.(js|css|png|svg|jpe?g|webp|woff2?))$`)
 
 // Freeze the small public build at startup. Later replacements, directory
 // listings and files outside the build never participate in HTTP routing.
@@ -121,7 +121,7 @@ func loadDist(dist string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range []string{"/index.html", "/sw.js", "/manifest.webmanifest", "/pwa-runtime.js"} {
+	for _, path := range []string{"/index.html", "/sw.js", "/manifest.webmanifest", "/pwa-runtime.js", "/theme-init.js"} {
 		if len(files[path]) == 0 {
 			return nil, unsafeFiles
 		}

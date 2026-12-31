@@ -46,7 +46,7 @@ func fixture(t *testing.T) (string, string, *http.Client) {
 	t.Setenv("DEMO_DIR", dir)
 	t.Setenv("DEMO_DIST", dist)
 	t.Setenv("DEMO_HTTPS_ADDR", "127.0.0.1:0")
-	for _, name := range []string{"index.html", "manifest.webmanifest", "sw.js", "pwa-runtime.js", "workbox-a1.js", "assets/index-01234567.js", "assets/index-01234567.css"} {
+	for _, name := range []string{"index.html", "manifest.webmanifest", "sw.js", "pwa-runtime.js", "theme-init.js", "workbox-a1.js", "assets/index-01234567.js", "assets/index-01234567.css"} {
 		must(t, os.WriteFile(filepath.Join(dist, name), []byte(name), 0600))
 	}
 	must(t, os.WriteFile(filepath.Join(dir, ".dengovod-demo"), []byte("dengovod-demo-v1\n"), 0600))
@@ -151,7 +151,7 @@ func TestLoopbackDemo(t *testing.T) {
 			t.Fatalf("invalid SPA fallback: %s", path)
 		}
 	}
-	for path, mime := range map[string]string{"/sw.js": "javascript", "/pwa-runtime.js": "javascript", "/manifest.webmanifest": "application/manifest+json", "/assets/index-01234567.css": "text/css"} {
+	for path, mime := range map[string]string{"/sw.js": "javascript", "/pwa-runtime.js": "javascript", "/theme-init.js": "javascript", "/manifest.webmanifest": "application/manifest+json", "/assets/index-01234567.css": "text/css"} {
 		_, h := request(path, "", 200)
 		if !strings.Contains(h.Get("Content-Type"), mime) || strings.Contains(h.Get("Cache-Control"), "immutable") != strings.HasPrefix(path, "/assets/") {
 			t.Fatalf("bad resource headers: %s", path)

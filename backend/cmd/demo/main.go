@@ -45,13 +45,15 @@ func run(ctx context.Context, out io.Writer, args ...string) error {
 		switch args[0] {
 		case "init-db":
 			return initDB(ctx, dir)
+		case "restore-db":
+			return restoreDB(ctx, dir)
 		case "check-db":
 			_, err := checkDB(ctx, dir)
 			return err
 		}
 	}
 	if len(args) != 0 {
-		return errors.New("usage: demo [init-db|check-db]")
+		return errors.New("usage: demo [init-db|check-db|restore-db]")
 	}
 	addr := os.Getenv("DEMO_HTTPS_ADDR")
 	if addr == "" {

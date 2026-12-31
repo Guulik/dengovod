@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/alshatilov/dengovod/backend/internal/backup"
 	"github.com/alshatilov/dengovod/backend/internal/repository/sqlite"
+	"github.com/google/uuid"
 )
 
 var invalidDB = errors.New("missing, incompatible or unrelated demo database")
@@ -57,4 +59,21 @@ func checkDB(ctx context.Context, dir string) (string, error) {
 		return "", invalidDB
 	}
 	return id.String(), nil
+}
+
+// restoreDB runs only in the launcher's staging directory. The supplied
+// snapshot and its original binding are never overwritten.
+func restoreDB(ctx context.Context, dir string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, ".demo-dataset"))
+	if err != nil || len(raw) != 37 {
+		return invalidDB
+	}
+	old, err := uuid.ParseBytes(raw[:36])
+	if err != nil || old.String()+"\n" != string(raw) {
+		return invalidDB
+	}
+	if err := backup.RestoreSnapshot(ctx, filepath.Join(dir, "demo.db"), filepath.Join(dir, "restored.db"), old); err != nil {
+		return invalidDB
+	}
+	return nil
 }

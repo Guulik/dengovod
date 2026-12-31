@@ -142,7 +142,6 @@ check_integrity() {
 }
 
 check_binding() {
-  build_demo
   DEMO_DIR="$stage" "$stage/demo" check-db
 }
 
@@ -157,6 +156,7 @@ backup_demo() {
   # В команде SQLite нет пользовательских путей, даже при кавычках в имени.
   (cd "$stage" && sqlite_read "$db" '.timeout 5000' '.backup demo.db')
   check_integrity
+  build_demo
   check_binding
   checksum > "$stage/manifest"
   link "$stage/manifest" "$dest.sha256"
@@ -175,6 +175,10 @@ restore_demo() {
   cat "$source" > "$stage/demo.db"
   checksum | cmp -s - "$source.sha256" || fail "Неверная контрольная сумма или формат копии."
   check_integrity
+  snapshot_sql 'SELECT dataset_id FROM dataset_identity WHERE singleton=1;' > "$stage/.demo-dataset"
+  build_demo
+  DEMO_DIR="$stage" "$stage/demo" restore-db
+  mv "$stage/restored.db" "$stage/demo.db"
   snapshot_sql 'SELECT dataset_id FROM dataset_identity WHERE singleton=1;' > "$stage/.demo-dataset"
   check_binding
   init_demo restore

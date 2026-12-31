@@ -4,6 +4,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -175,6 +176,45 @@ func Restore(ctx context.Context, file, output string) (result error) {
 	if err != nil {
 		return err
 	}
+	return restore(ctx, output, a.dataset, func(tmp string, expected []definition) error {
+		_, err := a.unpack(ctx, tmp, expected)
+		return err
+	})
+}
+
+// RestoreSnapshot accepts a standalone SQLite snapshot staged by the demo
+// launcher after checksum verification. Never change the supplied file.
+func RestoreSnapshot(ctx context.Context, source, output string, old uuid.UUID) error {
+	path, err := dbPath(source, false)
+	if err != nil {
+		return err
+	}
+	if err := noJournals(path); err != nil {
+		return err
+	}
+	return restore(ctx, output, old, func(tmp string, expected []definition) error {
+		src, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		dst, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(dst, reader{ctx, src})
+		if err = errors.Join(err, dst.Close()); err != nil {
+			return err
+		}
+		id, err := inspect(ctx, tmp, expected)
+		if err != nil || id != old {
+			return errors.Join(ErrInvalid, err)
+		}
+		return standalone(ctx, tmp)
+	})
+}
+
+func restore(ctx context.Context, output string, old uuid.UUID, prepare func(string, []definition) error) (result error) {
 	target, err := dbPath(output, true)
 	if err != nil {
 		return err
@@ -201,10 +241,10 @@ func Restore(ctx context.Context, file, output string) (result error) {
 		return err
 	}
 	tmp := filepath.Join(work, "restore.db")
-	if _, err := a.unpack(ctx, tmp, expected); err != nil {
+	if err := prepare(tmp, expected); err != nil {
 		return err
 	}
-	next, err := newDataset(ctx, tmp, a.dataset)
+	next, err := newDataset(ctx, tmp, old)
 	if err != nil {
 		return err
 	}

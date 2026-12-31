@@ -125,3 +125,20 @@ func TestRejectFileAliasesWithoutTouchingTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeBootstrapRequiredAndExact(t *testing.T) {
+	_, dist, _ := fixture(t)
+	path := filepath.Join(dist, "theme-init.js")
+	must(t, os.Remove(path))
+	if _, err := loadDist(dist); err == nil {
+		t.Fatal("accepted build missing the theme bootstrap")
+	}
+	must(t, os.WriteFile(path, []byte("init"), 0600))
+	if _, err := loadDist(dist); err != nil {
+		t.Fatal(err)
+	}
+	must(t, os.WriteFile(filepath.Join(dist, "theme-initXjs"), []byte("init"), 0600))
+	if _, err := loadDist(dist); err == nil {
+		t.Fatal("accepted another top-level script")
+	}
+}
