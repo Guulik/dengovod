@@ -1,12 +1,14 @@
 import type { Money } from '../api/schemas'
 
+export function formatKopecks(amount: bigint): string {
+  const [whole, fraction] = kopecksToInput(amount).split(',')
+  const integer = new Intl.NumberFormat('ru-RU').format(BigInt(whole))
+  const sign = whole === '-0' ? '-' : ''
+  return `${sign}${integer}${fraction ? `,${fraction}` : ''}\u00a0₽`
+}
+
 export function formatMoney(money: Money, compact = false): string {
-  if (!compact) {
-    const [whole, fraction] = kopecksToInput(money.amount).split(',')
-    const integer = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(BigInt(whole))
-    const sign = money.amount < 0 && whole === '-0' ? '-' : ''
-    return `${sign}${integer}${fraction ? `,${fraction}` : ''}\u00a0₽`
-  }
+  if (!compact) return formatKopecks(BigInt(money.amount))
   return new Intl.NumberFormat('ru-RU', {
     style: 'currency',
     currency: 'RUB',
@@ -27,7 +29,7 @@ export function parseRubles(value: string): number {
   return Number(amount)
 }
 
-export function kopecksToInput(amount: number): string {
+export function kopecksToInput(amount: number | bigint): string {
   const integer = BigInt(amount)
   const absolute = integer < 0n ? -integer : integer
   const fraction = (absolute % 100n).toString().padStart(2, '0').replace(/0+$/, '')
