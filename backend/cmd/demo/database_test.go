@@ -115,7 +115,7 @@ func TestServeAndCheckRejectUnrelatedDatabase(t *testing.T) {
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal(err)
 			}
-			for _, args := range [][]string{{"check-db"}, nil} {
+			for _, args := range [][]string{{"check-db"}, {"restore-db"}, nil} {
 				if run(ctx, &buf, args...) == nil || buf.Len() != 0 {
 					t.Fatal("accepted unbound dataset or emitted output")
 				}
